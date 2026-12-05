@@ -289,6 +289,33 @@ class RouteControlTest {
     }
 
     /**
+     * A headset whose HFP side arrives before A2DP must leave the voice
+     * route at once: holding IN_COMM with HFP active lets the system raise
+     * SCO, and the headset may then never bring A2DP up.
+     */
+    @Test
+    fun hfpArrivalReleasesVoiceMode() = runTest {
+        val platform = FakePlatform()
+        val control = newControl(platform = platform, scope = this)
+        control.start()
+        runCurrent()
+        control.submit(RouteCommand.SessionStarted)
+        runCurrent()
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, platform.modeValue)
+        platform.devices = arrayOf(device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
+        platform.capturedCallback!!.onAudioDevicesAdded(platform.devices)
+        runCurrent()
+        advanceTimeBy(500L)
+        runCurrent()
+        val state = control.state.value
+        assertTrue(state is RouteState.Ready)
+        assertEquals(AppliedRoute.MEDIA, (state as RouteState.Ready).route)
+        assertEquals(AudioManager.MODE_NORMAL, platform.modeValue)
+        control.close()
+        runCurrent()
+    }
+
+    /**
      * The decision must follow the link, not a copy of it: a stop this
      * controller performs itself leaves the link silent by contract, so a
      * cached flag would strand the route on SCO for the rest of the session.

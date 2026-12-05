@@ -143,9 +143,12 @@ short silence at every Bluetooth connect.
 - `Ready(route, profile)` means a route has been **decided**, not that it
   is confirmed: `VOICE_SCO` when the SCO link is active; otherwise
   `VOICE_HANDSET` when no media output device is present ("voice by
-  absence"); otherwise `MEDIA`. While an SCO bring-up is in progress the
-  decision is the non-SCO route, and it changes to `VOICE_SCO` when the
-  link comes up.
+  absence"); otherwise `MEDIA`. A Bluetooth HFP device counts as a media
+  output: Bluetooth activates HFP before A2DP while the mode is not
+  `NORMAL`, so holding `IN_COMMUNICATION` until A2DP appears lets the
+  system raise SCO, and the headset may then hold A2DP off. While an SCO
+  bring-up is in progress the decision is the non-SCO route, and it
+  changes to `VOICE_SCO` when the link comes up.
 - `Fallback(route, profile, reason)` means SCO is requested in preferences
   and not active, **and** a bring-up has failed (or the link dropped) in
   this route session. `route` is whatever was decided (`VOICE_HANDSET` or
@@ -166,8 +169,10 @@ short silence at every Bluetooth connect.
 timeout plus one retry) belongs to the SCO manager and is what leads to
 `Fallback`. The **media-sink settle recheck** (3 s, at most 2 rechecks)
 belongs to `RouteControl`: while the decision is `VOICE_HANDSET` by
-absence, it re-checks whether a media sink has appeared (late A2DP
-enumeration). It never produces `Fallback` by itself.
+absence, it re-checks whether a media sink has appeared without a device
+callback (late enumeration). A Bluetooth headset no longer depends on
+it, since its HFP side already counts as a media sink. It never produces
+`Fallback` by itself.
 
 **Inputs are sampled at decision time.** Every decision re-reads both of
 its inputs — the media-sink query and `ScoLink.isActive()` — instead of

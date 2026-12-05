@@ -84,6 +84,7 @@ Records kept for their reasoning; none of them is current.
 | [history/step5a-retrospective/](history/step5a-retrospective/README.md) | Why the first step-5a attempt shipped dead voice and was reset; the spec edits it led to |
 | [history/lost-handle-semantics/](history/lost-handle-semantics/README.md) | Why replacing model objects with handles (step 2), then handles with IDs and values (step 7), each lost a property callers relied on; the reading-state rules that came from it |
 | [history/speaker-call-volume/](history/speaker-call-volume/README.md) | Why speaker-mode voice followed the media volume under call mode from `v0.27.11`: a hardcoded voice stream lost when `AudioHandler` was deleted, then written into the spec |
+| [history/hfp-sco-capture/](history/hfp-sco-capture/README.md) | Why connecting a Bluetooth headset could leave the session stuck on SCO from `v0.25.0`: holding call mode during the connection made Bluetooth activate HFP first, and only A2DP counted as a media sink |
 
 ## Overview
 

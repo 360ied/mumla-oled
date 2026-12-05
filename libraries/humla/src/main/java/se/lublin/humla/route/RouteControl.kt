@@ -719,6 +719,11 @@ internal class RouteControl(
             for (device in outputs) {
                 if (device == null) continue
                 when (device.type) {
+                    // HFP counts as a media sink: Bluetooth activates HFP
+                    // without waiting for A2DP while the mode is not NORMAL,
+                    // so holding IN_COMM until A2DP appears lets the system
+                    // raise SCO first, and the headset may then hold A2DP off.
+                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
                     AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
                     AudioDeviceInfo.TYPE_BLE_HEADSET,
                     AudioDeviceInfo.TYPE_BLE_SPEAKER,
