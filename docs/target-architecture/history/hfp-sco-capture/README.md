@@ -123,8 +123,9 @@ Effects on other cases:
 
 - When a fix cleans up after a platform reaction (tearing down a link,
   rechecking later), find what caused the reaction. Here the app's own
-  mode hold caused it, and removing the hold during the connection
-  removed the need for most of the cleanup.
+  mode hold caused it, and ending the hold when HFP arrives stops the
+  reaction instead of cleaning up after it. The earlier cleanups stay as
+  a backstop.
 - `MODE_IN_COMMUNICATION` is an input to other system components, not
   only to the streams. Holding it is a decision, even "temporarily while
   we wait".
