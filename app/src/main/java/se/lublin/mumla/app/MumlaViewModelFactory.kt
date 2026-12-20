@@ -44,9 +44,7 @@ import se.lublin.humla.model.Server
 import se.lublin.humla.state.WhisperTarget
 import se.lublin.mumla.TalkKeyEvent
 import se.lublin.mumla.container
-import se.lublin.mumla.preference.CrashReportsViewModel
-import se.lublin.mumla.util.CrashReporter
-import se.lublin.mumla.util.CrashReportSeenStore
+import se.lublin.mumla.util.CrashLog
 import se.lublin.mumla.util.MumlaTrustStore
 
 /**
@@ -88,9 +86,6 @@ class MumlaViewModelFactory private constructor(
                 events = container.runtime.events,
                 denyFormatter = container.denyFormatter,
                 actions = mainActions(),
-            )
-            modelClass.isAssignableFrom(CrashReportsViewModel::class.java) -> CrashReportsViewModel(
-                clientState = client.state,
             )
             modelClass.isAssignableFrom(ChannelViewModel::class.java) -> ChannelViewModel(
                 clientState = client.state,
@@ -242,31 +237,11 @@ class MumlaViewModelFactory private constructor(
             }
 
             override suspend fun newestUnseenCrashReport(drain: Boolean): String? {
-                if (drain) {
-                    try {
-                        CrashReporter.drainExitInfo(appContext)
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "Crash re-drain failed", e)
-                    }
-                }
-                val entries = CrashReporter.store(appContext).list()
-                val newest = entries.firstOrNull() ?: return null
-                val lastSeen = try {
-                    CrashReportSeenStore.getLastSeen(appContext)
-                } catch (e: Throwable) {
-                    Log.w(TAG, "Could not read crash seen-store", e)
-                    null
-                }
-                return if (lastSeen == newest.id) null else newest.id
+                if (drain) CrashLog.recordExits(appContext)
+                return CrashLog.newestUnseen(appContext)?.id
             }
 
-            override suspend fun markCrashReportSeen(id: String) {
-                try {
-                    CrashReportSeenStore.setLastSeen(appContext, id)
-                } catch (e: Throwable) {
-                    Log.w(TAG, "Could not write crash seen-store", e)
-                }
-            }
+            override suspend fun markCrashReportSeen(id: String) = CrashLog.markSeen(appContext, id)
 
             override fun clearChatNotifications() {
                 container.messageNotifications.clear()

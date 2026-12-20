@@ -27,7 +27,7 @@ import se.lublin.mumla.AppContainer
 import se.lublin.mumla.R
 import se.lublin.mumla.Settings
 import se.lublin.mumla.container
-import se.lublin.mumla.util.CrashReporter
+import se.lublin.mumla.util.CrashLog
 
 open class MumlaApplication : Application() {
     lateinit var container: AppContainer
@@ -35,7 +35,7 @@ open class MumlaApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        CrashReporter.install(this)
+        CrashLog.install(this)
         container = createContainer()
         val settings = container.settings
         applyTheme(settings)

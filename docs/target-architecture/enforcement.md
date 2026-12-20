@@ -111,7 +111,6 @@ all at real boundaries:
 libraries/humla/src/main/java/se/lublin/humla/net/TransportImpl.kt
 libraries/humla/src/main/java/se/lublin/humla/net/HumlaSSLSocketFactory.kt
 libraries/humla/src/main/java/se/lublin/humla/route/RouteControl.kt
-app/src/main/java/se/lublin/mumla/util/CrashReporter.kt
 app/src/main/java/se/lublin/mumla/AppContainer.kt
 ```
 
@@ -119,7 +118,6 @@ app/src/main/java/se/lublin/mumla/AppContainer.kt
 - `HumlaSSLSocketFactory`: TLS callbacks on the socket thread.
 - `RouteControl`: owns its `HandlerThread` and the handler for platform
   callbacks.
-- `CrashReporter`: the uncaught-exception handler.
 - `AppContainer`: the startup settings read.
 
 The planned list above also named `HumlaTCP.kt` and `VoiceEngine.kt`.
