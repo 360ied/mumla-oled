@@ -4,7 +4,7 @@
 # [native] exceptions follow the same ratchet (removals only).
 app/src/main/java/se/lublin/mumla/AppContainer.kt  2
 app/src/main/java/se/lublin/mumla/util/CrashReporter.kt  6
-libraries/humla/src/main/java/se/lublin/humla/net/HumlaSSLSocketFactory.kt  5
+libraries/humla/src/main/java/se/lublin/humla/net/HumlaSSLSocketFactory.kt  3
 libraries/humla/src/main/java/se/lublin/humla/net/TransportImpl.kt  1
 libraries/humla/src/main/java/se/lublin/humla/route/RouteControl.kt  2
 

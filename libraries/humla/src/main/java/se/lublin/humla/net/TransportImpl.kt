@@ -181,7 +181,6 @@ class TransportImpl internal constructor(
             resolveIfNeeded()
             val factory = createFactory()
             val expectedHost = resolvedHostRef.get()
-            factory.setExpectedHost(expectedHost)
             val created = factory.createSocket(expectedHost, resolvedPortRef.get(), CONNECT_TIMEOUT_MS)
             val socket = try {
                 created.keepAlive = true
@@ -190,8 +189,7 @@ class TransportImpl internal constructor(
                 try {
                     created.startHandshake()
                 } catch (e: javax.net.ssl.SSLHandshakeException) {
-                    // Handshake allocated the socket; close it before mapping
-                    // the failure (verifyIdentity path below already closes).
+                    // Close the socket before mapping the failure.
                     try {
                         created.close()
                     } catch (ignored: Exception) {
@@ -200,10 +198,9 @@ class TransportImpl internal constructor(
                 }
                 created
             } catch (e: javax.net.ssl.SSLHandshakeException) {
-                val chain = factory.getServerChain()
-                if (chain != null) {
-                    val recorded = factory.getLastHandshakeFailure()
-                    val failure = classifyFailure(factory, recorded, expectedHost)
+                val chain = factory.serverChain
+                val failure = factory.lastFailure
+                if (chain != null && failure != HandshakeFailure.NONE) {
                     throw TransportException(
                         ClientError.Trust(
                             chain = kotlinx.collections.immutable.persistentListOf(*chain),
@@ -225,25 +222,6 @@ class TransportImpl internal constructor(
                 } catch (ignored: Exception) {
                 }
                 throw TransportException(ClientError.Connection("Connect failed: ${e.message}", e))
-            }
-            if (!verifyIdentity(factory, socket, expectedHost)) {
-                try {
-                    socket.close()
-                } catch (ignored: Exception) {
-                }
-                val chain = factory.getServerChain()
-                val failure = factory.getLastHandshakeFailure()
-                throw TransportException(
-                    ClientError.Trust(
-                        chain = if (chain != null) {
-                            kotlinx.collections.immutable.persistentListOf(*chain)
-                        } else {
-                            kotlinx.collections.immutable.persistentListOf()
-                        },
-                        failure = failure,
-                        verifiedHost = expectedHost,
-                    ),
-                )
             }
             socket.soTimeout = READ_TIMEOUT_MS
             start(socket.inputStream, socket.outputStream, socket)
@@ -281,57 +259,6 @@ class TransportImpl internal constructor(
             // Platform/provider bugs fail loud instead of reconnect-looping.
             throw e
         }
-    }
-
-    private fun verifyIdentity(
-        factory: HumlaSSLSocketFactory,
-        socket: javax.net.ssl.SSLSocket,
-        expectedHost: String,
-    ): Boolean {
-        val leaf = presentedLeaf(factory, socket) ?: run {
-            factory.setLastHandshakeFailure(HandshakeFailure.HOSTNAME_MISMATCH)
-            return false
-        }
-        if (TlsHostnameVerifier.isOnionHost(expectedHost)) return true
-        if (factory.isPinnedLeaf(leaf)) return true
-        if (TlsHostnameVerifier.verifyHostname(expectedHost, leaf)) return true
-        factory.setLastHandshakeFailure(HandshakeFailure.HOSTNAME_MISMATCH)
-        return false
-    }
-
-    private fun presentedLeaf(
-        factory: HumlaSSLSocketFactory,
-        socket: javax.net.ssl.SSLSocket,
-    ): java.security.cert.X509Certificate? {
-        val chain = factory.getServerChain()
-        if (chain != null && chain.isNotEmpty() && chain[0] != null) return chain[0]
-        try {
-            val session = socket.session ?: return null
-            val peers = session.peerCertificates ?: return null
-            for (peer in peers) {
-                if (peer is java.security.cert.X509Certificate) return peer
-            }
-        } catch (e: javax.net.ssl.SSLPeerUnverifiedException) {
-            return null
-        }
-        return null
-    }
-
-    private fun classifyFailure(
-        factory: HumlaSSLSocketFactory,
-        recorded: HandshakeFailure?,
-        expectedHost: String,
-    ): HandshakeFailure {
-        if (recorded != null && recorded != HandshakeFailure.NONE) return recorded
-        val chain = factory.getServerChain()
-        val leaf = if (chain != null && chain.isNotEmpty()) chain[0] else null
-        if (leaf != null && !TlsHostnameVerifier.isOnionHost(expectedHost) &&
-            !TlsHostnameVerifier.verifyHostname(expectedHost, leaf)
-        ) {
-            factory.setLastHandshakeFailure(HandshakeFailure.HOSTNAME_MISMATCH)
-            return HandshakeFailure.HOSTNAME_MISMATCH
-        }
-        return HandshakeFailure.UNTRUSTED_ISSUER
     }
 
     // Cached wire-type lookup: HumlaTCPMessageType order IS the wire value

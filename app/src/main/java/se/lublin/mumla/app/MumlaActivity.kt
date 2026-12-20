@@ -70,7 +70,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import se.lublin.humla.model.Server
-import se.lublin.humla.net.TlsHostnameVerifier
+import se.lublin.humla.net.HostNames
 import se.lublin.humla.protobuf.Mumble
 import se.lublin.humla.util.MumbleURLParser
 import se.lublin.mumla.BuildConfig
@@ -881,7 +881,7 @@ class MumlaActivity : BaseActivity(), AdapterView.OnItemClickListener,
 
     /** CA-valid cert for the wrong host: no Allow, no pinning — disconnect only. */
     private fun showMismatchDialog(prompt: TrustPrompt) {
-        val claimed = TlsHostnameVerifier.claimedNames(prompt.certificate)
+        val claimed = HostNames.claimedNames(prompt.certificate)
         val names = if (claimed.isEmpty()) getString(R.string.unknown) else TextUtils.join(", ", claimed)
         val layout = layoutInflater.inflate(R.layout.certificate_info, null)
         val textView = layout.findViewById<TextView>(R.id.certificate_info_text)

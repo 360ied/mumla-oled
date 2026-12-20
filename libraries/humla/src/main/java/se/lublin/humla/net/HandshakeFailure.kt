@@ -25,7 +25,7 @@ import java.security.cert.X509Certificate
 /**
  * Why a TLS handshake failed identity verification. The reason travels
  * alongside the certificate chain (see
- * {@link HumlaSSLSocketFactory#getLastHandshakeFailure()}) so the UI can show
+ * {@link HumlaSSLSocketFactory#lastFailure}) so the UI can show
  * distinct dialogs instead of one generic "untrusted certificate" prompt.
  */
 enum class HandshakeFailure {

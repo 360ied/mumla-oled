@@ -37,7 +37,7 @@ import se.lublin.humla.client.ConnectTarget
 import se.lublin.humla.client.ServerEndpoint
 import se.lublin.humla.model.Server
 import se.lublin.humla.net.HandshakeFailure
-import se.lublin.humla.net.TlsHostnameVerifier
+import se.lublin.humla.net.HostNames
 import se.lublin.humla.state.SessionEvent
 import se.lublin.humla.state.SessionEventRecord
 import se.lublin.mumla.TalkKeyEvent
@@ -382,7 +382,7 @@ class MainViewModel(
         if (state !is ClientState.Failed) return null
         val trust = state.error as? ClientError.Trust ?: return null
         val certificate = trust.chain.firstOrNull() ?: return null
-        val host = TlsHostnameVerifier.canonicalizeHost(
+        val host = HostNames.canonicalizeHost(
             trust.verifiedHost ?: state.target.server.host,
         ) ?: return null
         val pinned = actions.pinnedCertificate(host)

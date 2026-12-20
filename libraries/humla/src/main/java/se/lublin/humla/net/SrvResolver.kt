@@ -75,8 +75,8 @@ class SrvResolver(
         if (port != 0) return SrvTarget(host, port)
         // contains(":") is subsumed by isIpLiteral (true for IPv6) but kept
         // explicit at the call site for readability.
-        if (TlsHostnameVerifier.isIpLiteral(host) || host.contains(":") ||
-            TlsHostnameVerifier.isOnionHost(host)
+        if (HostNames.isIpLiteral(host) || host.contains(":") ||
+            HostNames.isOnionHost(host)
         ) {
             return SrvTarget(host, Constants.DEFAULT_PORT)
         }
