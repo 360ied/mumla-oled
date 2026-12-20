@@ -52,30 +52,16 @@ import se.lublin.humla.net.VoiceStatus
 import kotlin.math.min
 
 /**
- * Kotlin VoiceEngine facade (step 5a.4; step 5b AAudio streams).
+ * The call's voice: implements [VoiceLifecycle] and [VoiceLink] over the
+ * native engine, and opens the AAudio streams for the current route.
  *
- * Implements the call's [VoiceLifecycle] and [VoiceLink].
- * Owns the application-scoped native voice engine (output engine, rings,
- * policy cell, UDP socket and receive thread, notifier) across sessions.
- * Takes over the service-lifetime [TalkActivity] publisher from 5a.3a.
+ * Everything here runs on the call thread. The native engine calls the
+ * [NativeVoiceEngine.Listener] methods from the thread where each event
+ * happens; those either publish thread-safe flows or post to [scope].
  *
- * Voice stays native-direct throughout: the receive thread and the tunnel
- * caller push straight into the owned rings; removals arrive as control
- * items on the tunnel ring from the session message coroutine. AAudio
- * callbacks drive render and capture natively; the JNI render and capture
- * entries exist only so host and interop tests exercise the same bodies.
- *
- * `Start` carries the session's UDP address plus the call's
- * per-session decisions, fixed once: keys (when CryptSetup arrived) and
- * the UDP format fixed by the first `Version`. Voice follows the call's
- * `SetVoiceRoute`; `Stop` stops and closes the AAudio streams first, then
- * stops native, clears both engines/rings and delivers the final empty
- * talk snapshot via the notifier (the only `talkActivity` writer), and
- * resets the route to tunnel with the socket closed. Engines keep their
- * state across route changes (no clear on pipeline rebuild).
- *
- * Android-touching by design: stream routing, capture effects, and the
- * drop log all use platform APIs.
+ * `Start` carries the session's UDP address, keys, and UDP format. `Stop`
+ * closes the streams, then stops native, which reports an empty talk table
+ * and self not talking.
  */
 class VoiceEngine @JvmOverloads constructor(
     private val tunnelSink: (ByteArray) -> Unit = {},
@@ -104,7 +90,7 @@ class VoiceEngine @JvmOverloads constructor(
         private const val REOPEN_FAILURE_WINDOW_MS = 5_000L
     }
 
-    /** Service-lifetime talk levels; the native notifier is the only writer from 5a.4. */
+    /** Talk levels, reported by native render and capture. */
     val talkActivity: StateFlow<TalkActivity> = talkPublisher.talkActivity
 
     internal data class BuiltPipeline(
@@ -160,11 +146,6 @@ class VoiceEngine @JvmOverloads constructor(
     // both filter and gate; harness has no collector to provide the pair).
     private var lastTestMuted: IntArray = intArrayOf()
     private var lastTestKnown: IntArray = intArrayOf()
-
-    private var lastLoggedDroppedInbound = 0L
-    private var lastLoggedDroppedTunnel = 0L
-    private var lastLoggedDroppedJitter = 0L
-    private var lastLoggedDroppedOutbound = 0L
 
     init {
         // Voice follows route state (route.md): open capture and render in
@@ -396,14 +377,8 @@ class VoiceEngine @JvmOverloads constructor(
                 lastStart = null
                 lastReopenAt = null
                 lastReopenGeneration = null
-                // Streams first (stop, release effects, close), then native
-                // stop (joins send/receive/notifier, clears both engines/rings,
-                // delivers the final empty snapshot via the notifier and
-                // resets the route to tunnel): the talk clear is the
-                // notifier's own delivery after the last render, so no
-                // Kotlin writer can resurrect or duplicate it (voice.md).
-                // Closing the streams guarantees no callback is live when
-                // native destroy runs.
+                // Streams first, so no callback runs; then native stop
+                // closes the socket and reports nobody talking.
                 try {
                     tearDownPipeline()
                 } catch (e: Exception) {
@@ -496,7 +471,7 @@ class VoiceEngine @JvmOverloads constructor(
 
     override fun removeUser(session: Int) {
         try {
-            engineNative?.pushRemoveUser(session)
+            engineNative?.removeUser(session)
         } catch (e: Exception) {
             loggerFine("Dropping removeUser: $e")
         }
@@ -518,19 +493,15 @@ class VoiceEngine @JvmOverloads constructor(
         } catch (e: Exception) {
             loggerFine("Dropping capture frame: $e")
         }
-        // Drop counts ride the render path (nativeRender refreshes them);
-        // no status refresh here to keep the realtime thread allocation-free.
     }
 
     private fun sendUdpPing(timestampMicros: Long) {
         if (!usingUdp || !running) return
         val engine = engineNative ?: return
-        // The control thread only enqueues; the send thread frames and
-        // sends the ping, so nothing here blocks or allocates a datagram.
         try {
-            engine.enqueuePing(timestampMicros)
+            engine.sendPing(timestampMicros)
         } catch (e: Exception) {
-            loggerFine("Dropping ping enqueue: $e")
+            loggerFine("Dropping ping: $e")
         }
     }
 
@@ -554,18 +525,14 @@ class VoiceEngine @JvmOverloads constructor(
         }
     }
 
-    // Native callbacks run on native threads; everything that touches state
-    // posts to the call thread. Native delivers each disconnect generation
-    // once, even during silence.
-    override fun onStreamDisconnect(generation: Long) {
+    // AAudio's error thread: the reopen runs on the call thread.
+    override fun onStreamDisconnect(generation: Long, error: Int) {
+        Log.w(TAG, "Voice stream error $error (generation $generation)")
         scope.launch { handleDisconnect(generation) }
     }
 
+    // Capture callback: hand the packet to the TCP connection.
     override fun onTunnelPacket(packet: ByteArray) {
-        if (packet.isEmpty()) {
-            loggerFine("Dropping empty tunnel packet from send thread")
-            return
-        }
         try {
             tunnelSink(packet)
         } catch (e: Exception) {
@@ -573,63 +540,25 @@ class VoiceEngine @JvmOverloads constructor(
         }
     }
 
-    override fun onTalkSnapshot(
-        sessions: IntArray,
-        states: IntArray,
-        droppedInbound: Long,
-        droppedTunnel: Long,
-        droppedJitter: Long,
-        selfTalking: Boolean
-    ) {
+    // Render callback, or the call thread when native clears.
+    override fun onTalk(sessions: IntArray, states: IntArray) {
         val levels = HashMap<Int, TalkState>(sessions.size)
-        val count = min(sessions.size, states.size)
-        var index = 0
-        while (index < count) {
-            // TALK_PASSIVE (2) never arrives: the engine strips passive
-            // before publish, so absence is the only passive. Unknown
-            // ordinals must not insert an entry either.
+        for (index in 0 until min(sessions.size, states.size)) {
+            // Passive never arrives: absence is passive.
             val state = when (states[index]) {
                 0 -> TalkState.TALKING
                 1 -> TalkState.SHOUTING
                 3 -> TalkState.WHISPERING
-                else -> {
-                    Log.w(TAG, "Unknown talk state ordinal: " + states[index])
-                    null
-                }
+                else -> null
             }
-            if (state != null) {
-                levels[sessions[index]] = state
-            }
-            index++
+            if (state != null) levels[sessions[index]] = state
         }
-        // Step 5a.4: the notifier is the only writer, publishing remote and
-        // self atomically so collectors never see a half-applied snapshot.
-        talkPublisher.updateAll(levels, selfTalking)
-        scope.launch { onDrops(droppedInbound, droppedTunnel, droppedJitter) }
+        talkPublisher.setUsers(levels)
     }
 
-    private fun onDrops(droppedInbound: Long, droppedTunnel: Long, droppedJitter: Long) {
-        val droppedOutbound = try {
-            engineNative?.lastDroppedOutbound() ?: lastLoggedDroppedOutbound
-        } catch (e: Exception) {
-            lastLoggedDroppedOutbound
-        }
-        if (droppedInbound != lastLoggedDroppedInbound ||
-            droppedTunnel != lastLoggedDroppedTunnel ||
-            droppedJitter != lastLoggedDroppedJitter ||
-            droppedOutbound != lastLoggedDroppedOutbound
-        ) {
-            lastLoggedDroppedInbound = droppedInbound
-            lastLoggedDroppedTunnel = droppedTunnel
-            lastLoggedDroppedJitter = droppedJitter
-            lastLoggedDroppedOutbound = droppedOutbound
-            Log.w(
-                TAG, "Voice I/O drops: inbound=" + droppedInbound +
-                    " tunnel=" + droppedTunnel + " jitter=" + droppedJitter +
-                    " outbound=" + droppedOutbound
-            )
-        }
-        refreshStatus()
+    // Capture callback, or the call thread when native clears.
+    override fun onSelfTalking(talking: Boolean) {
+        talkPublisher.setSelfTalking(talking)
     }
 
     /**
@@ -957,21 +886,6 @@ class VoiceEngine @JvmOverloads constructor(
             bitrate = effective?.bitrate ?: prev.bitrate,
             framesPerPacket = effective?.framesPerPacket ?: prev.framesPerPacket,
             running = running,
-            droppedOutbound = try {
-                engineNative?.lastDroppedOutbound() ?: prev.droppedOutbound
-            } catch (e: Exception) {
-                prev.droppedOutbound
-            },
-            droppedInbound = try {
-                engineNative?.lastDroppedInbound() ?: prev.droppedInbound
-            } catch (e: Exception) {
-                prev.droppedInbound
-            },
-            droppedJitter = try {
-                engineNative?.lastDroppedJitter() ?: prev.droppedJitter
-            } catch (e: Exception) {
-                prev.droppedJitter
-            },
             lastError = prev.lastError,
         )
     }

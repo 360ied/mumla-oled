@@ -286,9 +286,9 @@ public class MurmurConnectTest {
         InteropClient.awaitUser(recovered, "InteropBob", "receiver sees sender after restart");
         final se.lublin.humla.voice.VoiceEngine receiverVoice = aliceHandle.getVoice();
         receiverVoice.setFilterForTests(new int[0], new int[]{bobId});
-        // Step 5a.4: the sender drives the native capture entry directly;
-        // the send thread tunnels through the live session transport (wired
-        // in InteropClient), and the receiver renders the shared engine.
+        // The sender drives the native capture entry directly; capture
+        // tunnels through the live session transport (wired in
+        // InteropClient), and the receiver renders the shared engine.
         final se.lublin.humla.voice.VoiceEngine senderVoice = bobHandle.getVoice();
         senderVoice.setFilterForTests(new int[0], new int[0]);
         short[] sine = new short[480];
@@ -322,7 +322,7 @@ public class MurmurConnectTest {
             }
             Thread.sleep(50);
         }
-        assertTrue("notifier must report the sender talking after restart", sawSender);
+        assertTrue("render must report the sender talking after restart", sawSender);
     }
 
     @Test
@@ -483,7 +483,7 @@ public class MurmurConnectTest {
         // Step 5a.4 done-when: voice from a peer over the tunnel plays
         // non-silent PCM through the shared native voice path. Both clients
         // force TCP; the sender drives the native capture entry with
-        // synthetic PCM, the send thread tunnels it, the native receive
+        // synthetic PCM, capture tunnels it, the native receive
         // parses and filters, and the test renders the shared engine.
         // No AudioRecord/AudioTrack exists on the host.
         CallHandle receiverHandle = connectHandle(
@@ -506,9 +506,8 @@ public class MurmurConnectTest {
         final se.lublin.humla.voice.VoiceEngine senderVoice = senderHandle.getVoice();
         senderVoice.setFilterForTests(new int[0], new int[0]);
         // 30 frames of 440 Hz sine at 48 kHz: continuous mode transmits
-        // everything, so encoding needs no VAD warmup. Step 5a.4 drives the
-        // native capture entry; the send thread tunnels via InteropClient's
-        // sink and the receiver renders the shared engine.
+        // everything, so encoding needs no VAD warmup. Capture tunnels via
+        // InteropClient's sink and the receiver renders the shared engine.
         short[] sine = new short[480];
         for (int i = 0; i < sine.length; i++) {
             sine[i] = (short) (10000.0 * Math.sin(2.0 * Math.PI * 440.0 * i / 48000.0));
@@ -534,8 +533,8 @@ public class MurmurConnectTest {
         }
         assertTrue("native render must play non-silent PCM, peak=" + peak,
                 peak > 100);
-        // The sender's talk level arrives through the service-lifetime
-        // publisher fed by the shared notifier.
+        // The sender's talk level arrives through the publisher, reported
+        // by native render.
         boolean sawSender = false;
         deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (!sawSender && System.nanoTime() < deadline) {
@@ -545,7 +544,7 @@ public class MurmurConnectTest {
             }
             Thread.sleep(50);
         }
-        assertTrue("notifier must report the sender talking", sawSender);
+        assertTrue("render must report the sender talking", sawSender);
         // Both directions over the tunnel: reverse Alice -> Bob through the
         // same native path.
         final int receiverId = receiverSession.getSessionState().getValue().getServer().getSelfSession();
@@ -576,8 +575,8 @@ public class MurmurConnectTest {
     public void udpVoicePlaysThroughNativeReceive() throws Exception {
         // Step 5a.4 done-when: voice from a peer over UDP plays non-silent
         // PCM through the shared native voice path. The sender drives the
-        // native capture entry with synthetic PCM; the send thread encrypts
-        // and sends on the shared socket; the native receive thread
+        // native capture entry with synthetic PCM; capture encrypts and
+        // sends on the shared socket; the native receive thread
         // decrypts, parses, and filters; the test renders the shared engine
         // directly. No AudioRecord/AudioTrack exists on the host.
         CallHandle receiverHandle = connectHandle(
@@ -628,7 +627,7 @@ public class MurmurConnectTest {
             }
             Thread.sleep(50);
         }
-        assertTrue("notifier must report the sender talking", sawSender);
+        assertTrue("render must report the sender talking", sawSender);
         // Both directions over UDP: reverse Alice -> Bob through the same
         // native path (sender gate already open via setFilterForTests).
         final int receiverId = receiverSession.getSessionState().getValue().getServer().getSelfSession();
@@ -699,7 +698,7 @@ public class MurmurConnectTest {
         }
         assertTrue("open gate must transmit, peak=" + peak, peak > 100);
         // Drain the burst so the mute phase starts silent: render until the
-        // inbound ring and jitter empty (no new captures during the drain).
+        // jitter buffers empty (no new captures during the drain).
         // Without this, leftover baseline voice would play into the mute
         // window and falsely trip the silence assert.
         long drainDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);

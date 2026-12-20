@@ -110,19 +110,15 @@ class AppContainerLifecycleTest {
         override fun start(host: String, port: Int): Boolean = true
         override fun stop() = Unit
         override fun reset() = Unit
-        override fun enqueuePing(timestampMicros: Long): Boolean = true
+        override fun sendPing(timestampMicros: Long): Boolean = true
         override fun captureFrame(pcm: ShortArray?, offset: Int, length: Int) = Unit
         override fun queueTunnelled(packet: ByteArray?): Boolean = true
-        override fun pushRemoveUser(session: Int): Boolean = true
+        override fun removeUser(session: Int) = Unit
         override fun render(out: ShortArray?, offset: Int, length: Int): Int = 0
         override fun openStreams(inputPreset: Int, usage: Int): LongArray? = longArrayOf(1L, 1L)
         override fun startStreams(): Boolean = true
         override fun stopStreams() = Unit
         override fun closeStreams() = Unit
-        override fun lastDroppedInbound(): Long = 0
-        override fun lastDroppedTunnel(): Long = 0
-        override fun lastDroppedJitter(): Long = 0
-        override fun lastDroppedOutbound(): Long = 0
         override fun getStats(): IntArray? = null
         override fun destroy() = Unit
     }

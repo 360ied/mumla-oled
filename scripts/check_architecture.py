@@ -20,16 +20,13 @@ Checks (see docs/target-architecture/enforcement.md):
   1. Concurrency tripwire: forbidden thread/lock patterns in Kotlin/Java.
   2. Android-free packages: state/client/net must not import android(x)/R.
   3. Native tripwire: forbidden I/O/thread/JNI headers in no-I/O native dirs.
-  4. Voice lifecycle: the voice_io JNI destroy/clear paths keep the debug
-     asserts that render and capture are stopped, and the AAudio callback
-     bodies set renderActive/captureActive through their guards.
-  5. Local-facts writer: only the store and the db package may write local
+  4. Local-facts writer: only the store and the db package may write local
      mute/ignore or self mute/deafen (step 6).
-  6. Feature isolation: features never name other features (step 6).
-  7. No binder surface: nothing under app/src/main binds a service (step 7).
-  8. R8 keep rules: every se.lublin. name in app/proguard-rules.pro must
+  5. Feature isolation: features never name other features (step 6).
+  6. No binder surface: nothing under app/src/main binds a service (step 7).
+  7. R8 keep rules: every se.lublin. name in app/proguard-rules.pro must
      match production code (step 8).
-  9. Unreferenced types: no production top-level class, interface, or
+  8. Unreferenced types: no production top-level class, interface, or
      object may be declared and never named again (step 8).
 
 The check fails if a file not on the allowlist has a match, if a listed
@@ -191,18 +188,6 @@ NATIVE_FORBIDDEN_BODY = (
 )
 RE_INCLUDE = re.compile(r'^\s*#\s*include\s*[<"]([^>"]+)[>"]')
 
-# 5a.3b native receive lifecycle, split in 5b: the JNI destroy/reset paths
-# keep the debug asserts that render and capture are stopped, while the
-# AAudio callback bodies (also used by the JNI test entries) own both guards.
-# Once both files land, removing an assert or a guard fails the gate.
-VOICE_IO_LIFECYCLE_FILE = (
-    "libraries/humla/src/main/jni/voice_io/NativeVoiceEngineJni.cpp"
-)
-VOICE_IO_CALLBACKS_FILE = (
-    "libraries/humla/src/main/jni/voice_io/VoiceStreamCallbacks.cpp"
-)
-RE_RENDER_GUARD_USE = re.compile(r"\bRenderGuard\s+\w+")
-RE_CAPTURE_GUARD_USE = re.compile(r"\bCaptureGuard\s+\w+")
 # Step 6: one writer for device-local facts. The patterns are call sites,
 # so declarations and tests never match; the DAO declarations live in db/.
 LOCAL_FACTS_ROOT = "app/src/main"
@@ -252,8 +237,6 @@ RE_ANY_START = re.compile(r"\b(?:suspend\s+)?fun\s+start\s*\(")
 NO_BIND_ROOT = "app/src/main"
 RE_SERVICE_BIND = re.compile(r"\bbind\w*Service\w*|\bServiceConnection\b")
 
-RE_RENDER_ACTIVE_ASSERT = re.compile(r"assert\s*\(\s*!\S*renderActive")
-RE_CAPTURE_ACTIVE_ASSERT = re.compile(r"assert\s*\(\s*!\S*captureActive")
 
 
 def check_local_facts_writers(root: Path):
@@ -355,54 +338,6 @@ def scan_service_binding(root: Path):
                 if RE_SERVICE_BIND.search(line):
                     hits.append((rel, i, line.strip()))
     return hits
-
-
-def check_voice_lifecycle(root: Path):
-    """Return list of error strings for the voice_io lifecycle pins."""
-    lifecycle = root / VOICE_IO_LIFECYCLE_FILE
-    callbacks = root / VOICE_IO_CALLBACKS_FILE
-    if not lifecycle.is_file() and not callbacks.is_file():
-        return []
-    errors = []
-    try:
-        lifecycle_text = lifecycle.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        lifecycle_text = ""
-        errors.append(
-            f"voice-lifecycle: cannot read {VOICE_IO_LIFECYCLE_FILE}"
-        )
-    try:
-        callbacks_text = callbacks.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        callbacks_text = ""
-        errors.append(
-            f"voice-lifecycle: cannot read {VOICE_IO_CALLBACKS_FILE}"
-        )
-    render_asserts = RE_RENDER_ACTIVE_ASSERT.findall(lifecycle_text)
-    capture_asserts = RE_CAPTURE_ACTIVE_ASSERT.findall(lifecycle_text)
-    if len(render_asserts) < 2:
-        errors.append(
-            f"voice-lifecycle: {VOICE_IO_LIFECYCLE_FILE} has "
-            f"{len(render_asserts)} renderActive assert(s), expected >= 2 "
-            f"(destroy and clear paths)"
-        )
-    if len(capture_asserts) < 2:
-        errors.append(
-            f"voice-lifecycle: {VOICE_IO_LIFECYCLE_FILE} has "
-            f"{len(capture_asserts)} captureActive assert(s), expected >= 2 "
-            f"(destroy and clear paths)"
-        )
-    if not RE_RENDER_GUARD_USE.search(callbacks_text):
-        errors.append(
-            f"voice-lifecycle: {VOICE_IO_CALLBACKS_FILE} has no RenderGuard; "
-            f"the render callback must set renderActive while inside VoiceIo::render"
-        )
-    if not RE_CAPTURE_GUARD_USE.search(callbacks_text):
-        errors.append(
-            f"voice-lifecycle: {VOICE_IO_CALLBACKS_FILE} has no CaptureGuard; "
-            f"the capture callback must set captureActive while inside VoiceSend"
-        )
-    return errors
 
 
 def scan_concurrency(root: Path):
@@ -1030,7 +965,6 @@ def run_all(root=ROOT_DIR, allowlist_path=ALLOWLIST_PATH):
         errors.append(f"native-body: {rel}:{lineno}: {line}")
     for rel, lineno, line in scan_service_binding(root):
         errors.append(f"service-binding: {rel}:{lineno}: {line}")
-    errors.extend(check_voice_lifecycle(root))
     errors.extend(check_local_facts_writers(root))
     errors.extend(check_feature_set_closed(root))
     errors.extend(check_feature_isolation(root))

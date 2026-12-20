@@ -45,21 +45,14 @@ enum class UdpFormat {
     }
 }
 
-/**
- * Voice side of the call. Implemented by the VoiceEngine
- * (step 5a.3b native receive and transport).
- */
+/** Voice side of the call. Implemented by the VoiceEngine. */
 interface VoiceLink {
     fun setKeys(keys: CryptKeys)
     fun setDecryptIv(iv: ByteString)
     fun encryptIv(): ByteString
     fun submit(command: VoiceCommand)
     fun queueTunnelled(packet: ByteArray)
-    /**
-     * Another user left: reaches the render thread as a control item on
-     * the tunnel ring, ordered after that user's queued tunnelled voice.
-     * Called on the session message coroutine, the tunnel ring's producer.
-     */
+    /** Another user left: drop their voice from the mixer. */
     fun removeUser(session: Int)
     val events: SharedFlow<VoiceEvent>
     val status: StateFlow<VoiceStatus>
@@ -70,7 +63,7 @@ sealed interface VoiceCommand {
     data class SetVoiceRoute(val udp: Boolean) : VoiceCommand
     data class SendPing(val timestampMicros: Long) : VoiceCommand
     /**
-     * Start network voice (5a.3b facade). Carries the session's UDP
+     * Start network voice. Carries the session's UDP
      * address plus the call's per-session decisions, fixed once:
      * the keys (when CryptSetup already arrived) and the UDP format fixed
      * by the first Version (issue 17). No route: voice follows the
@@ -118,9 +111,6 @@ data class VoiceStatus(
     val bitrate: Int = 40000,
     val framesPerPacket: Int = 2,
     val running: Boolean = false,
-    val droppedOutbound: Long = 0,
-    val droppedInbound: Long = 0,
-    val droppedJitter: Long = 0,
     val lastError: String? = null,
 ) {
     companion object {

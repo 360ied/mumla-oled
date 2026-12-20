@@ -35,9 +35,8 @@ import se.lublin.humla.net.UdpFormat
 import se.lublin.humla.net.VoiceCommand
 
 /**
- * Facade tests for step 5a.3b with an injected fake engine (no native
- * library): lifecycle ordering, route following, send routing, policy
- * push, removal delegation, talk mapping, and status.
+ * VoiceEngine with a fake native engine: lifecycle ordering, route
+ * following, policy push, removal, talk mapping, and status.
  */
 class VoiceEngineTest {
     internal class FakeEngineNative : EngineNative {
@@ -53,7 +52,7 @@ class VoiceEngineTest {
         var settingsHalfDuplex = false
         var voiceRouteUdp = false
         var rnnoiseModel: ByteArray? = null
-        var enqueuedPings = mutableListOf<Long>()
+        val sentPings = mutableListOf<Long>()
         var capturedFrames = 0
         var keys: Triple<ByteArray, ByteArray, ByteArray>? = null
         var decryptIv: ByteArray? = null
@@ -65,7 +64,6 @@ class VoiceEngineTest {
         val tunnelled = mutableListOf<ByteArray>()
         val removed = mutableListOf<Int>()
         var cryptStats = intArrayOf(1, 2, 3, 4)
-        var droppedOutbound = 0L
         var destroyed = false
         // Step 5b stream calls, shared with the route-following tests.
         val streamOpens = mutableListOf<Pair<Int, Int>>()
@@ -105,8 +103,8 @@ class VoiceEngineTest {
             return true
         }
 
-        override fun enqueuePing(timestampMicros: Long): Boolean {
-            enqueuedPings.add(timestampMicros)
+        override fun sendPing(timestampMicros: Long): Boolean {
+            sentPings.add(timestampMicros)
             return true
         }
 
@@ -144,9 +142,8 @@ class VoiceEngineTest {
             return true
         }
 
-        override fun pushRemoveUser(session: Int): Boolean {
+        override fun removeUser(session: Int) {
             removed.add(session)
-            return true
         }
 
         override fun render(out: ShortArray?, offset: Int, length: Int): Int = 0
@@ -170,10 +167,6 @@ class VoiceEngineTest {
         override fun closeStreams() {
             streamCloses++
         }
-        override fun lastDroppedInbound(): Long = 0
-        override fun lastDroppedTunnel(): Long = 0
-        override fun lastDroppedJitter(): Long = 0
-        override fun lastDroppedOutbound(): Long = droppedOutbound
         override fun getStats(): IntArray = cryptStats
         override fun destroy() {
             destroyed = true
@@ -246,7 +239,7 @@ class VoiceEngineTest {
         engine.startVoice("example.org", 64738, protobufFormat(), keys())
         engine.submit(VoiceCommand.SetVoiceRoute(true))
         engine.submit(VoiceCommand.SendPing(12345L))
-        assertEquals(listOf(12345L), fake.enqueuedPings)
+        assertEquals(listOf(12345L), fake.sentPings)
     }
 
     @Test
@@ -294,19 +287,14 @@ class VoiceEngineTest {
     }
 
     @Test
-    fun `talk snapshot maps ordinals and drops unknown`() {
+    fun `talk table maps ordinals and drops unknown`() {
         val publisher = TalkActivityPublisher()
         val engine = VoiceEngine(
             talkPublisher = publisher,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
             engineFactory = { FakeEngineNative() },
         )
-        engine.onTalkSnapshot(
-            intArrayOf(1, 2, 3, 4, 5),
-            intArrayOf(0, 1, 3, 2, 99),
-            0L, 0L, 0L,
-            false,
-        )
+        engine.onTalk(intArrayOf(1, 2, 3, 4, 5), intArrayOf(0, 1, 3, 2, 99))
         val users = publisher.talkActivity.value.users
         assertEquals(TalkState.TALKING, users[1])
         assertEquals(TalkState.SHOUTING, users[2])
@@ -314,9 +302,9 @@ class VoiceEngineTest {
         // PASSIVE (2) and unknown ordinals never insert: absence is passive.
         assertFalse(users.containsKey(4))
         assertFalse(users.containsKey(5))
-        engine.onTalkSnapshot(intArrayOf(), intArrayOf(), 0L, 0L, 0L, false)
+        engine.onTalk(intArrayOf(), intArrayOf())
         assertTrue(publisher.talkActivity.value.users.isEmpty())
-        engine.onTalkSnapshot(intArrayOf(), intArrayOf(), 0L, 0L, 0L, true)
+        engine.onSelfTalking(true)
         assertTrue(publisher.talkActivity.value.selfTalking)
         engine.onTunnelPacket(byteArrayOf(1, 2, 3))
     }
@@ -360,7 +348,7 @@ class VoiceEngineTest {
         assertTrue(engine.status.value.running)
         assertTrue(fake.started.isEmpty())
         assertEquals(1, fake.formatUdp)
-        // Session start drains stale state like Start (notifier restart).
+        // Session start drains stale state like Start.
         assertEquals(1, fake.resetCalls)
     }
 

@@ -133,8 +133,7 @@ class MurmurVoiceGateInteropTest {
                 if (e is kotlinx.coroutines.CancellationException) throw e
             }
         }
-        // Settings ride the same production path into
-        // the native SettingsCell (serialized on the voice control thread).
+        // Settings ride the same production path into the native controls.
         val settingsFanout = collectorScope.launch {
             try {
                 settingsFlow.collect { senderVoice.setSettings(it) }

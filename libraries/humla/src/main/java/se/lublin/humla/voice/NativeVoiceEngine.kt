@@ -17,20 +17,13 @@
 
 package se.lublin.humla.voice
 
-import java.util.concurrent.atomic.AtomicLong
 import se.lublin.humla.HumlaNative
 
 /**
- * Native voice engine surface (step 5a.3b facade, 5a.4 send half).
- *
- * One application-scoped object owns the output engine, both inbound rings,
- * the sender-filter policy cell, the capture gate and settings cells, the
- * UDP receive half, the capture/send half, and the talk notifier. Voice
- * stays native-direct: the receive thread and the tunnel caller push
- * straight into the owned rings, capture pushes into the outbound ring. The
- * only Kotlin calls are pings, resync, unavailability (receive thread),
- * tunnelled packets (send thread), and talk snapshots with self-talking
- * (notifier thread). Render and capture never call into Kotlin.
+ * The native voice engine: mixer, UDP socket and receive thread, capture,
+ * and the AAudio streams. Calls come from the call thread; the native side
+ * calls [NativeVoiceEngine.Listener] from wherever the event happens (the
+ * receive thread, the audio callbacks, or the call thread itself).
  */
 interface EngineNative {
     fun setFormat(udpFormat: Int)
@@ -44,306 +37,145 @@ interface EngineNative {
     fun start(host: String, port: Int): Boolean
     fun stop()
     fun reset()
-    fun enqueuePing(timestampMicros: Long): Boolean
+    fun sendPing(timestampMicros: Long): Boolean
     fun captureFrame(pcm: ShortArray?, offset: Int, length: Int)
     fun queueTunnelled(packet: ByteArray?): Boolean
-    fun pushRemoveUser(session: Int): Boolean
+    fun removeUser(session: Int)
     fun render(out: ShortArray?, offset: Int, length: Int): Int
-    // Step 5b AAudio streams. Open returns the input session ID and the new
-    // stream generation, or null when either stream fails to open.
+    // Open returns the input session ID and the new stream generation, or
+    // null when either stream fails to open.
     fun openStreams(inputPreset: Int, usage: Int): LongArray?
     fun startStreams(): Boolean
     fun stopStreams()
     fun closeStreams()
-    fun lastDroppedInbound(): Long
-    fun lastDroppedTunnel(): Long
-    fun lastDroppedJitter(): Long
-    fun lastDroppedOutbound(): Long
     fun getStats(): IntArray?
     fun destroy()
 }
 
-/**
- * JNI over the unified native voice engine context.
- */
-class NativeVoiceEngine : EngineNative {
+class NativeVoiceEngine(listener: Listener) : EngineNative {
     companion object {
-        @JvmStatic
-        private external fun nativeCreate(listener: Any): Long
-
-        @JvmStatic
-        private external fun nativeDestroy(handle: Long)
-
-        @JvmStatic
-        private external fun nativeSetFormat(handle: Long, udpFormat: Int)
-
-        @JvmStatic
-        private external fun nativeSetPolicy(handle: Long, muted: IntArray?, known: IntArray?, transmitAllowed: Boolean, pttPressed: Boolean, voiceTarget: Int, bitrate: Int, framesPerPacket: Int)
-
-        @JvmStatic
-        private external fun nativeSetSettings(handle: Long, inputMode: Int, vadMax: Float, vadMin: Float, amplitudeBoost: Float, adaptiveLeveler: Boolean, halfDuplex: Boolean)
-
-        @JvmStatic
-        private external fun nativeSetVoiceRoute(handle: Long, udp: Boolean)
-
-        @JvmStatic
-        private external fun nativeSetRnnoiseModel(handle: Long, model: ByteArray?): Boolean
-
-        @JvmStatic
-        private external fun nativeEnqueuePing(handle: Long, timestampMicros: Long): Boolean
-
-        @JvmStatic
-        private external fun nativeCaptureFrame(handle: Long, pcm: ShortArray?, offset: Int, length: Int)
-
-        @JvmStatic
-        private external fun nativeSetKeys(
-            handle: Long,
-            key: ByteArray?,
-            eiv: ByteArray?,
-            div: ByteArray?
-        ): Boolean
-
-        @JvmStatic
-        private external fun nativeSetDecryptIv(handle: Long, div: ByteArray?): Boolean
-
-        @JvmStatic
-        private external fun nativeGetEncryptIv(handle: Long): ByteArray?
-
-        @JvmStatic
-        private external fun nativeStart(handle: Long, host: String, port: Int): Boolean
-
-        @JvmStatic
-        private external fun nativeStop(handle: Long)
-
-        @JvmStatic
-        private external fun nativeReset(handle: Long)
-
-        @JvmStatic
-        private external fun nativeQueueTunnelled(handle: Long, packet: ByteArray?): Boolean
-
-        @JvmStatic
-        private external fun nativePushRemoveUser(handle: Long, session: Int): Boolean
-
-        @JvmStatic
-        private external fun nativeRender(handle: Long, out: ShortArray?, offset: Int, length: Int): Int
-
-        @JvmStatic
-        private external fun nativeOpenStreams(handle: Long, inputPreset: Int, usage: Int): LongArray?
-
-        @JvmStatic
-        private external fun nativeStartStreams(handle: Long): Boolean
-
-        @JvmStatic
-        private external fun nativeStopStreams(handle: Long)
-
-        @JvmStatic
-        private external fun nativeCloseStreams(handle: Long)
-
-        @JvmStatic
-        private external fun nativeLastDroppedInbound(handle: Long): Long
-
-        @JvmStatic
-        private external fun nativeLastDroppedTunnel(handle: Long): Long
-
-        @JvmStatic
-        private external fun nativeLastDroppedJitter(handle: Long): Long
-
-        @JvmStatic
-        private external fun nativeLastDroppedOutbound(handle: Long): Long
-
-        @JvmStatic
-        private external fun nativeGetStats(handle: Long): IntArray?
+        @JvmStatic private external fun nativeCreate(listener: Any): Long
+        @JvmStatic private external fun nativeDestroy(handle: Long)
+        @JvmStatic private external fun nativeSetFormat(handle: Long, udpFormat: Int)
+        @JvmStatic private external fun nativeSetPolicy(handle: Long, muted: IntArray?, known: IntArray?, transmitAllowed: Boolean, pttPressed: Boolean, voiceTarget: Int, bitrate: Int, framesPerPacket: Int)
+        @JvmStatic private external fun nativeSetSettings(handle: Long, inputMode: Int, vadMax: Float, vadMin: Float, amplitudeBoost: Float, adaptiveLeveler: Boolean, halfDuplex: Boolean)
+        @JvmStatic private external fun nativeSetVoiceRoute(handle: Long, udp: Boolean)
+        @JvmStatic private external fun nativeSetRnnoiseModel(handle: Long, model: ByteArray?): Boolean
+        @JvmStatic private external fun nativeSendPing(handle: Long, timestampMicros: Long): Boolean
+        @JvmStatic private external fun nativeCaptureFrame(handle: Long, pcm: ShortArray?, offset: Int, length: Int)
+        @JvmStatic private external fun nativeSetKeys(handle: Long, key: ByteArray?, eiv: ByteArray?, div: ByteArray?): Boolean
+        @JvmStatic private external fun nativeSetDecryptIv(handle: Long, div: ByteArray?): Boolean
+        @JvmStatic private external fun nativeGetEncryptIv(handle: Long): ByteArray?
+        @JvmStatic private external fun nativeStart(handle: Long, host: String, port: Int): Boolean
+        @JvmStatic private external fun nativeStop(handle: Long)
+        @JvmStatic private external fun nativeReset(handle: Long)
+        @JvmStatic private external fun nativeQueueTunnelled(handle: Long, packet: ByteArray?): Boolean
+        @JvmStatic private external fun nativeRemoveUser(handle: Long, session: Int)
+        @JvmStatic private external fun nativeRender(handle: Long, out: ShortArray?, offset: Int, length: Int): Int
+        @JvmStatic private external fun nativeOpenStreams(handle: Long, inputPreset: Int, usage: Int): LongArray?
+        @JvmStatic private external fun nativeStartStreams(handle: Long): Boolean
+        @JvmStatic private external fun nativeStopStreams(handle: Long)
+        @JvmStatic private external fun nativeCloseStreams(handle: Long)
+        @JvmStatic private external fun nativeGetStats(handle: Long): IntArray?
     }
 
-    private val nativeHandle = AtomicLong(0)
-    private val listener: Listener?
+    private var handle: Long
 
-    constructor(listener: Listener?) {
+    init {
         HumlaNative.ensureLoaded()
-        this.listener = listener
-        nativeHandle.set(nativeCreate(listener as Any))
-        if (nativeHandle.get() == 0L) {
-            throw IllegalStateException("Native voice engine creation failed")
-        }
-    }
-
-    /** Public for unit testing handle guards without native loading. */
-    constructor(handle: Long) {
-        listener = null
-        nativeHandle.set(handle)
+        handle = nativeCreate(listener)
+        check(handle != 0L) { "Native voice engine creation failed" }
     }
 
     override fun setFormat(udpFormat: Int) {
-        val handle = nativeHandle.get()
-        if (handle != 0L) {
-            nativeSetFormat(handle, udpFormat)
-        }
+        if (handle != 0L) nativeSetFormat(handle, udpFormat)
     }
 
     override fun setPolicy(muted: IntArray?, known: IntArray?, transmitAllowed: Boolean, pttPressed: Boolean, voiceTarget: Int, bitrate: Int, framesPerPacket: Int) {
-        val handle = nativeHandle.get()
-        if (handle != 0L) {
-            nativeSetPolicy(handle, muted, known, transmitAllowed, pttPressed, voiceTarget, bitrate, framesPerPacket)
-        }
+        if (handle != 0L) nativeSetPolicy(handle, muted, known, transmitAllowed, pttPressed, voiceTarget, bitrate, framesPerPacket)
     }
 
     override fun setSettings(inputMode: Int, vadMax: Float, vadMin: Float, amplitudeBoost: Float, adaptiveLeveler: Boolean, halfDuplex: Boolean) {
-        val handle = nativeHandle.get()
-        if (handle != 0L) {
-            nativeSetSettings(handle, inputMode, vadMax, vadMin, amplitudeBoost, adaptiveLeveler, halfDuplex)
-        }
+        if (handle != 0L) nativeSetSettings(handle, inputMode, vadMax, vadMin, amplitudeBoost, adaptiveLeveler, halfDuplex)
     }
 
     override fun setVoiceRoute(udp: Boolean) {
-        val handle = nativeHandle.get()
-        if (handle != 0L) {
-            nativeSetVoiceRoute(handle, udp)
-        }
+        if (handle != 0L) nativeSetVoiceRoute(handle, udp)
     }
 
-    override fun setRnnoiseModel(model: ByteArray?): Boolean {
-        val handle = nativeHandle.get()
-        return handle != 0L && nativeSetRnnoiseModel(handle, model)
-    }
+    override fun setRnnoiseModel(model: ByteArray?): Boolean =
+        handle != 0L && nativeSetRnnoiseModel(handle, model)
 
-    override fun enqueuePing(timestampMicros: Long): Boolean {
-        val handle = nativeHandle.get()
-        return handle != 0L && nativeEnqueuePing(handle, timestampMicros)
-    }
+    override fun setKeys(key: ByteArray?, eiv: ByteArray?, div: ByteArray?): Boolean =
+        handle != 0L && nativeSetKeys(handle, key, eiv, div)
 
-    override fun captureFrame(pcm: ShortArray?, offset: Int, length: Int) {
-        val handle = nativeHandle.get()
-        if (handle != 0L && pcm != null && offset >= 0 && length > 0 &&
-            offset <= pcm.size && length <= pcm.size - offset
-        ) {
-            nativeCaptureFrame(handle, pcm, offset, length)
-        }
-    }
+    override fun setDecryptIv(div: ByteArray?): Boolean =
+        handle != 0L && nativeSetDecryptIv(handle, div)
 
-    override fun setKeys(key: ByteArray?, eiv: ByteArray?, div: ByteArray?): Boolean {
-        val handle = nativeHandle.get()
-        return handle != 0L && nativeSetKeys(handle, key, eiv, div)
-    }
+    override fun getEncryptIv(): ByteArray? =
+        if (handle != 0L) nativeGetEncryptIv(handle) else null
 
-    override fun setDecryptIv(div: ByteArray?): Boolean {
-        val handle = nativeHandle.get()
-        return handle != 0L && nativeSetDecryptIv(handle, div)
-    }
-
-    override fun getEncryptIv(): ByteArray? {
-        val handle = nativeHandle.get()
-        return if (handle != 0L) nativeGetEncryptIv(handle) else null
-    }
-
-    override fun start(host: String, port: Int): Boolean {
-        val handle = nativeHandle.get()
-        return handle != 0L && nativeStart(handle, host, port)
-    }
+    override fun start(host: String, port: Int): Boolean =
+        handle != 0L && nativeStart(handle, host, port)
 
     override fun stop() {
-        val handle = nativeHandle.get()
-        if (handle != 0L) {
-            nativeStop(handle)
-        }
+        if (handle != 0L) nativeStop(handle)
     }
 
     override fun reset() {
-        val handle = nativeHandle.get()
-        if (handle != 0L) {
-            nativeReset(handle)
-        }
+        if (handle != 0L) nativeReset(handle)
     }
 
-    override fun queueTunnelled(packet: ByteArray?): Boolean {
-        val handle = nativeHandle.get()
-        return handle != 0L && nativeQueueTunnelled(handle, packet)
+    override fun sendPing(timestampMicros: Long): Boolean =
+        handle != 0L && nativeSendPing(handle, timestampMicros)
+
+    override fun captureFrame(pcm: ShortArray?, offset: Int, length: Int) {
+        if (handle != 0L) nativeCaptureFrame(handle, pcm, offset, length)
     }
 
-    override fun pushRemoveUser(session: Int): Boolean {
-        val handle = nativeHandle.get()
-        return handle != 0L && nativePushRemoveUser(handle, session)
+    override fun queueTunnelled(packet: ByteArray?): Boolean =
+        handle != 0L && nativeQueueTunnelled(handle, packet)
+
+    override fun removeUser(session: Int) {
+        if (handle != 0L) nativeRemoveUser(handle, session)
     }
 
-    override fun render(out: ShortArray?, offset: Int, length: Int): Int {
-        val handle = nativeHandle.get()
-        if (handle != 0L && out != null && offset >= 0 && length > 0 &&
-            offset <= out.size && length <= out.size - offset
-        ) {
-            return nativeRender(handle, out, offset, length)
-        }
-        return 0
-    }
+    override fun render(out: ShortArray?, offset: Int, length: Int): Int =
+        if (handle != 0L) nativeRender(handle, out, offset, length) else 0
 
-    override fun openStreams(inputPreset: Int, usage: Int): LongArray? {
-        val handle = nativeHandle.get()
-        return if (handle != 0L) nativeOpenStreams(handle, inputPreset, usage) else null
-    }
+    override fun openStreams(inputPreset: Int, usage: Int): LongArray? =
+        if (handle != 0L) nativeOpenStreams(handle, inputPreset, usage) else null
 
-    override fun startStreams(): Boolean {
-        val handle = nativeHandle.get()
-        return handle != 0L && nativeStartStreams(handle)
-    }
+    override fun startStreams(): Boolean = handle != 0L && nativeStartStreams(handle)
 
     override fun stopStreams() {
-        val handle = nativeHandle.get()
-        if (handle != 0L) {
-            nativeStopStreams(handle)
-        }
+        if (handle != 0L) nativeStopStreams(handle)
     }
 
     override fun closeStreams() {
-        val handle = nativeHandle.get()
-        if (handle != 0L) {
-            nativeCloseStreams(handle)
-        }
+        if (handle != 0L) nativeCloseStreams(handle)
     }
 
-    override fun lastDroppedInbound(): Long {
-        val handle = nativeHandle.get()
-        return if (handle != 0L) nativeLastDroppedInbound(handle) else 0
-    }
-
-    override fun lastDroppedTunnel(): Long {
-        val handle = nativeHandle.get()
-        return if (handle != 0L) nativeLastDroppedTunnel(handle) else 0
-    }
-
-    override fun lastDroppedJitter(): Long {
-        val handle = nativeHandle.get()
-        return if (handle != 0L) nativeLastDroppedJitter(handle) else 0
-    }
-
-    override fun lastDroppedOutbound(): Long {
-        val handle = nativeHandle.get()
-        return if (handle != 0L) nativeLastDroppedOutbound(handle) else 0
-    }
-
-    override fun getStats(): IntArray? {
-        val handle = nativeHandle.get()
-        return if (handle != 0L) nativeGetStats(handle) else null
-    }
+    override fun getStats(): IntArray? = if (handle != 0L) nativeGetStats(handle) else null
 
     override fun destroy() {
-        val handle = nativeHandle.get()
-        nativeHandle.set(0)
-        if (handle != 0L) {
-            nativeDestroy(handle)
-        }
+        val h = handle
+        handle = 0
+        if (h != 0L) nativeDestroy(h)
     }
 
+    /** Called by native code on the thread where each event happens. */
     interface Listener {
         fun onUdpPing(timestampMicros: Long, serverVersionV2: Long, maxBandwidth: Int)
         fun onCryptResync()
         fun onUdpUnavailable()
-        fun onTalkSnapshot(
-            sessions: IntArray,
-            states: IntArray,
-            droppedInbound: Long,
-            droppedTunnel: Long,
-            droppedJitter: Long,
-            selfTalking: Boolean
-        )
+        /** The whole remote talk table (render callback, or the call thread on clear). */
+        fun onTalk(sessions: IntArray, states: IntArray)
+        /** The user's own talk state flipped (capture callback, or the call thread on clear). */
+        fun onSelfTalking(talking: Boolean)
+        /** A framed voice packet for the TCP tunnel (capture callback). */
         fun onTunnelPacket(packet: ByteArray)
-        fun onStreamDisconnect(generation: Long)
+        /** A stream of the given pair failed (AAudio's error thread). */
+        fun onStreamDisconnect(generation: Long, error: Int)
     }
 }

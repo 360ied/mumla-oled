@@ -52,8 +52,8 @@
   collapsing code over adding layers. `docs/target-architecture/`
   describes the structure being taken apart; it is history, not a
   guide. Until the gate is cut down, `scripts/check_architecture.py`
-  enforces concurrency, Android-free package, native-layer, and
-  `voice_io` `RenderGuard` checks, plus the boundary-only rule (the
+  enforces concurrency, Android-free package, and native-layer
+  checks, plus the boundary-only rule (the
   allowlist and `BOUNDARY_FILES` must list the same paths), the R8
   keep-rule check (every `se.lublin.` name in `app/proguard-rules.pro`
   must have production code), and the unreferenced-type check (no

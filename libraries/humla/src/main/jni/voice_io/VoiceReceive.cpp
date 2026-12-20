@@ -48,8 +48,8 @@ constexpr size_t kMaxDatagram = 2048;
 
 } // namespace
 
-VoiceReceive::VoiceReceive(VoiceIo* io, PolicyCell* policy)
-    : m_io(io), m_policy(policy) {}
+VoiceReceive::VoiceReceive(VoiceIo* io, const SenderFilter* filter)
+    : m_io(io), m_filter(filter) {}
 
 VoiceReceive::~VoiceReceive() { stop(); }
 
@@ -107,35 +107,14 @@ bool VoiceReceive::handlePlaintext(const uint8_t* data, size_t length) {
     if (parsed.kind != voice_codec::ParsedDatagram::VOICE) {
         return true;
     }
-    PolicySnapshot snapshot;
-    if (m_policy != nullptr) {
-        // Seqlock reader: retry while the writer is publishing or a
-        // concurrent publish landed mid-copy (voice.md policy handoff).
-        // Both callers are non-realtime and the writer holds no locks, so
-        // this terminates after at most a few copies.
-        while (!m_policy->tryRead(&snapshot)) {
-        }
-    }
-    mumla::audio::InboundPacket survivors[voice_codec::kMaxFramesPerDatagram];
-    size_t survivorCount = 0;
     for (size_t i = 0; i < parsed.frameCount; ++i) {
         const auto& frame = parsed.frames[i];
-        if (m_policy != nullptr && PolicyCell::shouldDrop(snapshot, frame.session)) {
+        if (m_filter != nullptr && m_filter->shouldDrop(frame.session)) {
             continue;
         }
         if (m_io != nullptr) {
-            m_io->pushInbound(frame);
+            m_io->queue(frame);
         }
-        if (survivorCount < voice_codec::kMaxFramesPerDatagram) {
-            survivors[survivorCount++] = frame;
-        }
-    }
-    if (m_voiceSink && survivorCount > 0) {
-        // Tunnel flag: queueTunnelled runs on the session coroutine (tunnel
-        // ring, ordered after removals); the receive loop runs UDP
-        // (inbound ring). Distinguishing here keeps one wake path per ring.
-        // handlePlaintext is the UDP path; tunnel uses handleTunnelled.
-        m_voiceSink(survivors, survivorCount, false);
     }
     return true;
 }
@@ -163,56 +142,6 @@ bool VoiceReceive::handleCrypted(const uint8_t* data, size_t length) {
     return false;
 }
 
-bool VoiceReceive::handleTunnelled(const uint8_t* data, size_t length) {
-    if (data == nullptr || length == 0 || length > kMaxDatagram) {
-        return false;
-    }
-    voice_codec::ParsedDatagram parsed;
-    if (!voice_codec::parseDatagram(m_format, data, length, &parsed)) {
-        return false;
-    }
-    if (parsed.kind == voice_codec::ParsedDatagram::PING) {
-        if (m_pingSink) {
-            PingReport report;
-            report.timestampMicros = parsed.pingTimestamp;
-            report.serverVersionV2 = parsed.serverVersionV2;
-            report.maxBandwidth = parsed.maxBandwidthPerUser;
-            m_pingSink(report);
-        }
-        return true;
-    }
-    if (parsed.kind != voice_codec::ParsedDatagram::VOICE) {
-        return true;
-    }
-    PolicySnapshot snapshot;
-    if (m_policy != nullptr) {
-        // Seqlock reader: retry while the writer is publishing or a
-        // concurrent publish landed mid-copy (voice.md policy handoff).
-        // Both callers are non-realtime and the writer holds no locks, so
-        // this terminates after at most a few copies.
-        while (!m_policy->tryRead(&snapshot)) {
-        }
-    }
-    mumla::audio::InboundPacket survivors[voice_codec::kMaxFramesPerDatagram];
-    size_t survivorCount = 0;
-    for (size_t i = 0; i < parsed.frameCount; ++i) {
-        const auto& frame = parsed.frames[i];
-        if (m_policy != nullptr && PolicyCell::shouldDrop(snapshot, frame.session)) {
-            continue;
-        }
-        if (m_io != nullptr) {
-            m_io->pushTunnel(frame);
-        }
-        if (survivorCount < voice_codec::kMaxFramesPerDatagram) {
-            survivors[survivorCount++] = frame;
-        }
-    }
-    if (m_voiceSink && survivorCount > 0) {
-        m_voiceSink(survivors, survivorCount, true);
-    }
-    return true;
-}
-
 bool VoiceReceive::sendDatagram(const uint8_t* plain, size_t length) {
     const int sock = m_sock.load(std::memory_order_acquire);
     if (sock < 0 || !m_running.load(std::memory_order_acquire)) {
@@ -226,7 +155,7 @@ bool VoiceReceive::sendDatagram(const uint8_t* plain, size_t length) {
         return false;
     }
     const ssize_t sent =
-        send(sock, reinterpret_cast<const char*>(crypted), length + 4, 0);
+        send(sock, reinterpret_cast<const char*>(crypted), length + 4, MSG_DONTWAIT);
     return sent == static_cast<ssize_t>(length + 4);
 }
 
@@ -299,7 +228,6 @@ void VoiceReceive::stop() {
 }
 
 void VoiceReceive::loop(int sock) {
-    if (m_onStart) m_onStart();
     uint8_t crypted[kMaxDatagram + 4];
     uint8_t plain[kMaxDatagram + 4];
     while (m_running.load(std::memory_order_acquire)) {
@@ -334,7 +262,6 @@ void VoiceReceive::loop(int sock) {
             if (m_resyncSink) m_resyncSink();
         }
     }
-    if (m_onExit) m_onExit();
 }
 
 } // namespace voice_io
