@@ -105,7 +105,6 @@ class RouteThreadConfinementTest {
 
         override val hasManager: Boolean = true
         override var mode: Int = AudioManager.MODE_NORMAL
-        override var bluetoothScoOn: Boolean = false
         override fun getOutputDevices(): Array<AudioDeviceInfo> = emptyArray()
         override fun registerDeviceCallback(callback: AudioDeviceCallback, handler: Handler) {
             this.callback = callback
@@ -116,9 +115,6 @@ class RouteThreadConfinementTest {
             if (this.callback === callback) this.callback = null
         }
 
-        override fun getCommunicationDevice(): AudioDeviceInfo? = null
-        override fun clearCommunicationDevice() {}
-        override fun stopBluetoothSco() {}
         override fun isSystemScoOn(): Boolean = false
         override fun clearSystemSco() {}
 

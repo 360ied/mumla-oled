@@ -12,7 +12,7 @@
 ```
 
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg)](LICENSE)
-[![Platform: Android 11+](https://img.shields.io/badge/Platform-Android%2011%2B%20(API%2030%2B)-green.svg)](https://developer.android.com)
+[![Platform: Android 12+](https://img.shields.io/badge/Platform-Android%2012%2B%20(API%2031%2B)-green.svg)](https://developer.android.com)
 [![Target SDK: 36](https://img.shields.io/badge/Target%20SDK-36%20(Android%2016)-orange.svg)](https://developer.android.com)
 
 **Mumla OLED** is Mumble for modern Android.
@@ -54,7 +54,7 @@ Half of modernizing an old Android codebase is deleting things that have no busi
 - **Goodbye BouncyCastle.** Pulling in 3,000 DEX classes and over a megabyte of bytecode just to generate a self-signed X.509 client cert was insane. Replaced with standard platform Conscrypt / Java SE and a tiny in-tree ASN.1 DER encoder.
 - **No OS fingerprinting.** The client no longer tattles your Android version and device build string to every Mumble server on handshake.
 - **Cut the deadweight.** Deleted the broken Tor/Orbot SOCKS proxy plumbing, deleted the dead public server browser, and replaced the old Java OCB2 implementation with native C++ OCB2-AES128 over JNI.
-- **Modern Android under the hood.** Floor raised to **Android 11 (API 30)**, targeting **Android 16 (API 36)**. The old `AsyncTask`, raw SQLite, `SharedPreferences` blob, and `Handler`/`synchronized` soup in the service layer have been replaced with a `LifecycleService` running Kotlin coroutines and `Flow`, Room (`MumlaDatabase`), Preferences DataStore, Hilt, and an exponential-backoff `NetworkCallback` reconnect engine that survives Wi-Fi-to-cellular handoffs without leaking wake locks.
+- **Modern Android under the hood.** Floor raised to **Android 12 (API 31)**, targeting **Android 16 (API 36)**. The old `AsyncTask`, raw SQLite, `SharedPreferences` blob, and `Handler`/`synchronized` soup in the service layer have been replaced with a `LifecycleService` running Kotlin coroutines and `Flow`, Room (`MumlaDatabase`), Preferences DataStore, Hilt, and an exponential-backoff `NetworkCallback` reconnect engine that survives Wi-Fi-to-cellular handoffs without leaking wake locks.
 
 ---
 

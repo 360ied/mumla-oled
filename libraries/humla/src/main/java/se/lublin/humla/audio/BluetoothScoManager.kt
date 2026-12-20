@@ -18,15 +18,10 @@
 package se.lublin.humla.audio
 
 import android.Manifest
-import android.annotation.TargetApi
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.os.Build
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CoroutineScope
@@ -45,19 +40,13 @@ import se.lublin.humla.route.RouteThread
  * silent without a state callback. This manager hides that behind a small state
  * machine with a connect timeout, one retry, and automatic fallback reporting.
  *
- * SCO link bring-up runs on one of two platform backends by API level:
- * API 31+ uses `setCommunicationDevice()` with a
- * `TYPE_BLUETOOTH_SCO` device from
- * `getAvailableCommunicationDevices()`, observed via
- * `OnCommunicationDeviceChangedListener`. API 30 uses the legacy
- * `startBluetoothSco()`/`stopBluetoothSco()` pair, observed via
- * the `ACTION_SCO_AUDIO_STATE_UPDATED` broadcast. Both backends share
- * the same state machine, timeout, retry budget, and epoch guards below.
+ * Bring-up selects a `TYPE_BLUETOOTH_SCO` device from
+ * `getAvailableCommunicationDevices()` with `setCommunicationDevice()` and
+ * observes it via `OnCommunicationDeviceChangedListener`.
  *
  * Threading: confined to the route thread (docs/target-architecture/route.md,
  * Thread). Control calls arrive from the route controller on it, and the
- * manager's timers, S+ device listener, and API 30 broadcast receiver are
- * all delivered on it, so no two of them ever run at once. Nothing reads
+ * manager's timers and device listener are delivered on it, so no two of them ever run at once. Nothing reads
  * the manager from another thread: off-thread callers use the controller's
  * published route state.
  * Confinement removes concurrency, not queued work: a platform event or
@@ -124,9 +113,7 @@ class BluetoothScoManager : ScoLink {
     private val audioManager: AudioManager
     private val listener: ScoLink.Listener
 
-    // Thread the manager's timers and platform observers run on: the
-    // dispatcher backs scoScope, the executor the S+ device listener, and
-    // the handler the API 30 broadcast receiver.
+    // Thread the manager's timers and device listener run on.
     private val thread: RouteThread
 
     // Handler timeout becomes a cancellable child (withTimeout-style
@@ -147,17 +134,7 @@ class BluetoothScoManager : ScoLink {
     private var generation = 0
     private var routeHeld = false
 
-    // S+-only listener type is deliberately erased to Any: naming
-    // AudioManager.OnCommunicationDeviceChangedListener in a field
-    // descriptor risks class verification failure on API 30, where the
-    // nested class does not exist. Only the S+ methods below ever cast it
-    // back, and they run solely behind an SDK_INT >= S dispatch.
-    private var deviceListener: Any? = null
-
-    // Legacy backend (API 30): broadcast receiver for
-    // ACTION_SCO_AUDIO_STATE_UPDATED. Only one backend is ever active (dispatch on
-    // SDK_INT), but teardown clears both for safety.
-    private var scoReceiver: BroadcastReceiver? = null
+    private var deviceListener: AudioManager.OnCommunicationDeviceChangedListener? = null
 
     // The route thread the manager is confined to; budgets default to
     // production and are narrowed by the JVM tests.
@@ -268,15 +245,7 @@ class BluetoothScoManager : ScoLink {
     // the work it leaves queued: listener events and the timeout.
     private fun attemptBringUp() {
         attempts++
-        val epoch = generation
-        // Dual backend: communication-device path on S+, legacy
-        // startBluetoothSco path on 30. The inline SDK_INT guard is also
-        // what satisfies lint's NewApi check for the modern call below.
-        val failure = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            bringUpModern(epoch)
-        } else {
-            bringUpLegacy(epoch)
-        }
+        val failure = bringUp(generation)
         if (failure != null) {
             fail(failure)
         }
@@ -287,9 +256,7 @@ class BluetoothScoManager : ScoLink {
     }
 
     // Returns a REASON_* on failure, null on success.
-    // Modern backend (S+): callers guarantee SDK_INT >= S via attemptBringUp.
-    @TargetApi(Build.VERSION_CODES.S)
-    private fun bringUpModern(epoch: Int): String? {
+    private fun bringUp(epoch: Int): String? {
         val sco: AudioDeviceInfo?
         try {
             sco = findScoDevice()
@@ -347,30 +314,15 @@ class BluetoothScoManager : ScoLink {
 
     // Whether SCO audio is currently routed, independent of the state
     // machine. Fail-closed false: doubt falls through to event-driven setup.
-    private fun isScoActiveNow(): Boolean {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                return isScoActiveNowModern()
-            }
-            return audioManager.isBluetoothScoOn
-        } catch (e: Exception) {
-            return false
-        }
+    private fun isScoActiveNow(): Boolean = try {
+        audioManager.communicationDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+    } catch (e: Exception) {
+        false
     }
 
-    // Modern active check (S+): callers guarantee the version via isScoActiveNow.
-    @TargetApi(Build.VERSION_CODES.S)
-    private fun isScoActiveNowModern(): Boolean {
-        val current = audioManager.communicationDevice
-        return current != null && current.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-    }
-
-    // Modern device query (S+): callers guarantee the version via
-    // bringUpModern/isScoDeviceAvailableModern (both @TargetApi(S)).
     // Null-element guard stays despite the @NonNull element type: an OEM
     // HAL may return nulls, which must stay fail-closed, not warn away.
     @Suppress("SENSELESS_COMPARISON")
-    @TargetApi(Build.VERSION_CODES.S)
     private fun findScoDevice(): AudioDeviceInfo? {
         // Explicitly nullable: the framework annotates this @NonNull, but a
         // null return from an OEM HAL must stay fail-closed, not warn away.
@@ -393,28 +345,17 @@ class BluetoothScoManager : ScoLink {
      * itself (A2DP-first stagger, HALs that surface SCO only in the
      * availability query). Fail-closed false on any error: doubt falls
      * through to event-driven setup, never to a blind bring-up attempt.
-     * S+ queries the communication-device list; pre-S falls back to the
-     * legacy off-call availability flag.
      */
     override fun isScoDeviceAvailable(): Boolean {
         checkOnThread()
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                return isScoDeviceAvailableModern()
-            }
-            return audioManager.isBluetoothScoAvailableOffCall
+        return try {
+            findScoDevice() != null
         } catch (e: Exception) {
-            return false
+            false
         }
     }
 
-    // Modern availability query (S+): callers guarantee the version above.
-    @TargetApi(Build.VERSION_CODES.S)
-    private fun isScoDeviceAvailableModern(): Boolean {
-        return findScoDevice() != null
-    }
-
-    private fun onModernDeviceChanged(device: AudioDeviceInfo?, epoch: Int) {
+    private fun onDeviceChanged(device: AudioDeviceInfo?, epoch: Int) {
         checkOnThread()
         if (epoch != generation) {
             // Queued callback from a torn-down session: a newer start() owns
@@ -430,95 +371,6 @@ class BluetoothScoManager : ScoLink {
         // A system move to a non-SCO device mid-bring-up is left to burn the
         // attempt timeout: selections flap transiently during routing, and
         // failing fast here would turn every blip into a fallback.
-    }
-
-    // Legacy bring-up (API 30): startBluetoothSco is async like the modern
-    // path - the link reports via ACTION_SCO_AUDIO_STATE_UPDATED, watched
-    // with the same timeout/retry budget. Returns REASON_* or null like
-    // bringUpModern. Callers guarantee SDK_INT < S via attemptBringUp.
-    private fun bringUpLegacy(epoch: Int): String? {
-        try {
-            if (!audioManager.isBluetoothScoAvailableOffCall) {
-                return REASON_NO_DEVICE
-            }
-        } catch (e: SecurityException) {
-            Log.w(TAG, "Legacy SCO availability denied", e)
-            return REASON_PERMISSION
-        } catch (e: Exception) {
-            Log.w(TAG, "Legacy SCO availability threw", e)
-            return REASON_ERROR
-        }
-        // registerLegacyReceiver swallows all registration errors to false and
-        // never throws, so no SecurityException catch here (modern path keeps
-        // its own permission mapping).
-        if (!registerDeviceListener()) {
-            return REASON_ERROR
-        }
-        try {
-            audioManager.startBluetoothSco()
-        } catch (e: SecurityException) {
-            Log.w(TAG, "startBluetoothSco denied", e)
-            return REASON_PERMISSION
-        } catch (e: Exception) {
-            Log.w(TAG, "startBluetoothSco threw", e)
-            return REASON_ERROR
-        }
-        try {
-            audioManager.isBluetoothScoOn = true
-        } catch (e: SecurityException) {
-            Log.w(TAG, "SCO flag set denied after start; stopping link", e)
-            try {
-                audioManager.stopBluetoothSco()
-            } catch (ignored: Exception) {
-                Log.w(TAG, "SCO stop after flag failure threw", ignored)
-            }
-            return REASON_PERMISSION
-        } catch (e: Exception) {
-            Log.w(TAG, "SCO flag set threw after start; stopping link", e)
-            try {
-                audioManager.stopBluetoothSco()
-            } catch (ignored: Exception) {
-                Log.w(TAG, "SCO stop after flag failure threw", ignored)
-            }
-            return REASON_ERROR
-        }
-        routeHeld = true
-        // No fast-path here (unlike the modern backend): isBluetoothScoOn
-        // is the request flag just set above, so reading it back would
-        // always report "active" and complete before the link exists -
-        // cancelling the timeout and disabling the retry/failure net.
-        // Always await the CONNECTED broadcast.
-        armTimeout(epoch)
-        return null
-    }
-
-    // Legacy broadcast mapping: CONNECTED while starting completes the
-    // bring-up; a drop or error while active falls back. A legacy ERROR
-    // while STARTING is terminal link failure (unlike transient modern
-    // selection flaps): fail fast instead of burning the attempt timeout.
-    // A mid-bring-up DISCONNECTED still burns the timeout — the legacy
-    // stack may flap before the first CONNECTED.
-    private fun onLegacyScoStateChanged(scoState: Int, epoch: Int) {
-        checkOnThread()
-        if (epoch != generation) {
-            return
-        }
-        if (state == ScoState.STARTING &&
-            scoState == AudioManager.SCO_AUDIO_STATE_ERROR
-        ) {
-            fail(REASON_ERROR)
-            return
-        }
-        if (state == ScoState.STARTING &&
-            scoState == AudioManager.SCO_AUDIO_STATE_CONNECTED
-        ) {
-            setActive()
-        } else if (state == ScoState.ACTIVE &&
-            (scoState == AudioManager.SCO_AUDIO_STATE_DISCONNECTED ||
-                scoState == AudioManager.SCO_AUDIO_STATE_ERROR)
-        ) {
-            dropActiveLink()
-        }
     }
 
     private fun onConnectTimeout(epoch: Int) {
@@ -613,40 +465,14 @@ class BluetoothScoManager : ScoLink {
     }
 
     private fun releaseRoute(): Boolean {
-        var ok = true
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                releaseRouteModern()
-            } else {
-                // Stop-then-clear: stopping first tears down the link, and
-                // clearing the routing flag second mirrors start (start-then-
-                // flag) in reverse.
-                try {
-                    audioManager.stopBluetoothSco()
-                } catch (ignored: Exception) {
-                    Log.w(TAG, "Legacy SCO stop threw", ignored)
-                    ok = false
-                }
-                try {
-                    audioManager.isBluetoothScoOn = false
-                } catch (ignored: Exception) {
-                    Log.w(TAG, "Legacy SCO routing clear threw", ignored)
-                    ok = false
-                }
-            }
+        return try {
+            audioManager.clearCommunicationDevice()
+            true
         } catch (e: Exception) {
             Log.w(TAG, "SCO route release threw", e)
-            ok = false
+            false
         }
-        return ok
     }
-
-    // Modern route release (S+): callers guarantee the version above.
-    @TargetApi(Build.VERSION_CODES.S)
-    private fun releaseRouteModern() {
-        audioManager.clearCommunicationDevice()
-    }
-
     // Arms this attempt's timeout, replacing any earlier one. stop(),
     // fail(), setActive() and dropActiveLink() cancel it; onConnectTimeout
     // still re-checks the epoch, so a timer that escapes a cancel is a no-op.
@@ -663,46 +489,25 @@ class BluetoothScoManager : ScoLink {
         timeoutJob = null
     }
 
-    // BLUETOOTH_CONNECT is an API 31+ runtime permission; below S the legacy
-    // BLUETOOTH/BLUETOOTH_ADMIN manifest grants apply and no runtime check
-    // exists (the permission string is unknown there and would always check
-    // DENIED, falsely failing every bring-up with REASON_PERMISSION).
     private fun hasConnectPermission(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            return true
-        }
         return context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) ==
             PackageManager.PERMISSION_GRANTED
     }
 
-    // Idempotent teardown: safe from bring-up and teardown paths.
-    // Returns false when registration threw, in which case bring-up must fail
-    // fast: without an observer nothing can ever report the link connected.
-    // Dispatches on SDK_INT: modern communication-device listener on S+,
-    // legacy SCO broadcast receiver on 30.
+    // Idempotent. Returns false when registration threw, in which case
+    // bring-up must fail fast: without an observer nothing can ever report
+    // the link connected.
     private fun registerDeviceListener(): Boolean {
-        if (deviceListener != null || scoReceiver != null) {
+        if (deviceListener != null) {
             return true
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            return registerModernListener()
-        }
-        return registerLegacyReceiver()
-    }
-
-    // Modern observer (S+): callers guarantee the version above.
-    @TargetApi(Build.VERSION_CODES.S)
-    private fun registerModernListener(): Boolean {
         val epoch = generation
         val listenerObj = AudioManager.OnCommunicationDeviceChangedListener { device ->
-            onModernDeviceChanged(device, epoch)
+            onDeviceChanged(device, epoch)
         }
         deviceListener = listenerObj
         try {
-            audioManager.addOnCommunicationDeviceChangedListener(
-                thread.executor,
-                listenerObj
-            )
+            audioManager.addOnCommunicationDeviceChangedListener(thread.executor, listenerObj)
         } catch (e: SecurityException) {
             Log.w(TAG, "addOnCommunicationDeviceChangedListener denied", e)
             deviceListener = null
@@ -715,75 +520,14 @@ class BluetoothScoManager : ScoLink {
         return true
     }
 
-    // Legacy observer (API 30): SCO audio-state broadcast. The inline
-    // SDK_INT dispatch in registerDeviceListener is what keeps this off S+,
-    // and context-registered system broadcasts need no exported flag below
-    // 33 (the flagless overload is used deliberately to avoid an androidx
-    // dependency in this module). Delivered on the manager's thread handler.
-    private fun registerLegacyReceiver(): Boolean {
-        val epoch = generation
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                val scoState = intent?.getIntExtra(
-                    AudioManager.EXTRA_SCO_AUDIO_STATE,
-                    AudioManager.SCO_AUDIO_STATE_ERROR
-                ) ?: return
-                onLegacyScoStateChanged(scoState, epoch)
-            }
-        }
-        scoReceiver = receiver
-        try {
-            context.registerReceiver(
-                receiver,
-                IntentFilter(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED),
-                null,
-                thread.handler
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "SCO receiver registration threw", e)
-            scoReceiver = null
-            return false
-        }
-        return true
-    }
-
-    /** Unregisters and clears both observer backends; idempotent. */
+    /** Unregisters the device listener; idempotent. */
     private fun teardownObservers() {
-        val current = deviceListener
-        val receiver = scoReceiver
+        val current = deviceListener ?: return
         deviceListener = null
-        scoReceiver = null
-        if (current != null) {
-            // Guarded: the listener class and remove call exist only on S+.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                try {
-                    removeModernListener(current)
-                } catch (e: Exception) {
-                    Log.w(TAG, "Device listener removal threw", e)
-                }
-            }
+        try {
+            audioManager.removeOnCommunicationDeviceChangedListener(current)
+        } catch (e: Exception) {
+            Log.w(TAG, "Device listener removal threw", e)
         }
-        if (receiver != null) {
-            try {
-                context.unregisterReceiver(receiver)
-            } catch (e: Exception) {
-                Log.w(TAG, "SCO receiver removal threw", e)
-            }
-        }
-    }
-
-    // Modern removal (S+): callers guarantee the version above. Takes Any
-    // so no field or method signature names the S+-only listener type
-    // (class-verification safety on API 30); the cast only ever executes
-    // on S+. The explicit check (rather than relying on the caller's
-    // catch) keeps a wiring bug from surfacing as a ClassCastException.
-    @TargetApi(Build.VERSION_CODES.S)
-    private fun removeModernListener(listener: Any) {
-        val modern = listener as? AudioManager.OnCommunicationDeviceChangedListener
-        if (modern == null) {
-            Log.w(TAG, "Device listener has unexpected type; skipping removal")
-            return
-        }
-        audioManager.removeOnCommunicationDeviceChangedListener(modern)
     }
 }

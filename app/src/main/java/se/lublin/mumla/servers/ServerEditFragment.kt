@@ -217,7 +217,7 @@ class ServerEditFragment : DialogFragment() {
     private fun getServer(): Server? {
         // NPE-exact: the original dereferenced getArguments() unconditionally.
         val args = arguments ?: throw NullPointerException("arguments")
-        // BundleCompat backports the API 33 typed getParcelable to minSdk 30.
+        // BundleCompat backports the API 33 typed getParcelable to minSdk 31.
         return BundleCompat.getParcelable(args, ARGUMENT_SERVER, Server::class.java)
     }
 

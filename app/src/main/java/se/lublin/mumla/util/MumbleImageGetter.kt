@@ -224,7 +224,7 @@ class MumbleImageGetter(context: Context) : Html.ImageGetter {
             return sb.toString()
         }
 
-        // No SDK_INT gate needed: minSdk 30 always has java.util.Base64
+        // No SDK_INT gate needed: minSdk 31 always has java.util.Base64
         // (API 26+; the note below is history). The catch (Throwable) blocks
         // still deliberately cover the JVM unit-test path, where
         // android.util.Base64 is stubbed out on the desktop JVM.

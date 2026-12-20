@@ -17,29 +17,18 @@
 
 package se.lublin.humla.audio
 
-import android.annotation.TargetApi
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.os.Build
 import android.os.Handler
-import android.util.Log
-import androidx.annotation.VisibleForTesting
 
 /**
  * Platform port behind the route policy.
  *
  * Wraps the AudioManager surface the route code touches so the controller
  * is testable on the plain JVM with fakes (plus TestScope for timers — no
- * Robolectric, no shadows). The S+ vs legacy split stays inside the
- * production implementation; callers never check SDK versions.
+ * Robolectric, no shadows).
  *
- * Core route members ([hasManager], [mode], [getOutputDevices],
- * [registerDeviceCallback], [unregisterDeviceCallback], [isSystemScoOn],
- * [clearSystemSco]) serve production. [getCommunicationDevice],
- * [bluetoothScoOn], [clearCommunicationDevice] and [stopBluetoothSco]
- * are a test-only seam mirroring the manager's primitives (fakes probe
- * ordering through them; no production caller uses them directly).
  */
 internal interface AudioPlatform {
     /** False before onCreate wires the real manager, or when lookup failed. */
@@ -57,37 +46,14 @@ internal interface AudioPlatform {
     /** No-op when absent (mirrors the former safe-call). */
     fun unregisterDeviceCallback(callback: AudioDeviceCallback)
 
-    /** S+ communication device; null on pre-S or when absent. Test-only seam. */
-    @TargetApi(Build.VERSION_CODES.S)
-    @VisibleForTesting
-    fun getCommunicationDevice(): AudioDeviceInfo?
-
-    /** Legacy SCO flag; false when absent. Test-only seam. */
-    @VisibleForTesting
-    var bluetoothScoOn: Boolean
-
-    /** S+ route clear; no-op on pre-S or when absent. Test-only seam. */
-    @TargetApi(Build.VERSION_CODES.S)
-    @VisibleForTesting
-    fun clearCommunicationDevice()
-
-    /** Legacy SCO stop; no-op when absent. Test-only seam. */
-    @VisibleForTesting
-    fun stopBluetoothSco()
-
     /**
-     * System-raised SCO state behind the S+ / legacy split: the S+ device
-     * path when available, the legacy SCO flag below. Fail-closed (false)
-     * when the manager is absent; HAL throws propagate to the caller,
-     * which treats them as absent too.
+     * Whether the communication device is SCO. False when the manager is
+     * absent; HAL throws propagate to the caller, which treats them as
+     * absent too.
      */
     fun isSystemScoOn(): Boolean
 
-    /**
-     * Clears a system-raised SCO link before a media pipeline starts, via
-     * the S+ device path or the legacy stop-then-clear sequence. No-op when
-     * the manager is absent.
-     */
+    /** Clears a system-raised SCO link before a media pipeline starts. */
     fun clearSystemSco()
 }
 
@@ -123,58 +89,10 @@ internal class AndroidAudioPlatform(private val manager: AudioManager?) : AudioP
         manager?.unregisterAudioDeviceCallback(callback)
     }
 
-    @TargetApi(Build.VERSION_CODES.S)
-    override fun getCommunicationDevice(): AudioDeviceInfo? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            return null
-        }
-        return manager?.communicationDevice
-    }
-
-    override var bluetoothScoOn: Boolean
-        get() = manager?.isBluetoothScoOn == true
-        set(value) {
-            manager?.isBluetoothScoOn = value
-        }
-
-    @TargetApi(Build.VERSION_CODES.S)
-    override fun clearCommunicationDevice() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-            return
-        }
-        manager?.clearCommunicationDevice()
-    }
-
-    override fun stopBluetoothSco() {
-        manager?.stopBluetoothSco()
-    }
-
-    override fun isSystemScoOn(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val info = manager?.communicationDevice
-            return info != null && info.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
-        }
-        return manager?.isBluetoothScoOn == true
-    }
+    override fun isSystemScoOn(): Boolean =
+        manager?.communicationDevice?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
 
     override fun clearSystemSco() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            manager?.clearCommunicationDevice()
-            return
-        }
-        // Stop-then-clear, mirroring the manager's own release: stopping
-        // first tears down the link, clearing the routing flag second
-        // matches the documented start order in reverse. Isolated per-step
-        // containment so a throwing stop never skips the flag clear.
-        try {
-            manager?.stopBluetoothSco()
-        } catch (e: Exception) {
-            Log.w(TAG, "stopBluetoothSco failed", e)
-        }
-        try {
-            manager?.isBluetoothScoOn = false
-        } catch (e: Exception) {
-            Log.w(TAG, "clear SCO flag failed", e)
-        }
+        manager?.clearCommunicationDevice()
     }
 }

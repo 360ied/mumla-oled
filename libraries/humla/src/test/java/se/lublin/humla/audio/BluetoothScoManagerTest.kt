@@ -19,7 +19,6 @@ package se.lublin.humla.audio
 
 import android.Manifest
 import android.app.Application
-import android.content.Intent
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Handler
@@ -99,7 +98,6 @@ class BluetoothScoManagerTest {
         audioManager = app.getSystemService(AudioManager::class.java)
         platform = Shadow.extract(audioManager)
         platform.setAvailableCommunicationDevices(listOf(scoDevice))
-        platform.setIsBluetoothScoAvailableOffCall(true)
         manager = BluetoothScoManager(app, listener, routeThread(), TIMEOUT_MS, 2)
     }
 
@@ -318,39 +316,6 @@ class BluetoothScoManagerTest {
         }
         assertTrue("nothing changed", manager.isIdle())
     }
-
-    @Test
-    @Config(sdk = [30])
-    fun legacyBroadcastConnectsOnRouteHandler() {
-        manager.start()
-        idle()
-        assertTrue("SCO requested", audioManager.isBluetoothScoOn)
-        assertEquals(1, shadowOf(app).registeredReceivers.size)
-
-        app.sendBroadcast(scoState(AudioManager.SCO_AUDIO_STATE_CONNECTED))
-        assertTrue("delivered through the handler, not inline", events.isEmpty())
-        idle()
-
-        assertEquals(listOf("connected active=true"), events)
-    }
-
-    @Test
-    @Config(sdk = [30])
-    fun legacyErrorWhileStartingFailsFastAndReleases() {
-        manager.start()
-        idle()
-
-        app.sendBroadcast(scoState(AudioManager.SCO_AUDIO_STATE_ERROR))
-        idle()
-
-        assertEquals(listOf("failed ${BluetoothScoManager.REASON_ERROR} idle=true"), events)
-        assertFalse("SCO request released", audioManager.isBluetoothScoOn)
-        assertEquals(0, shadowOf(app).registeredReceivers.size)
-    }
-
-    private fun scoState(state: Int): Intent =
-        Intent(AudioManager.ACTION_SCO_AUDIO_STATE_UPDATED)
-            .putExtra(AudioManager.EXTRA_SCO_AUDIO_STATE, state)
 
     private companion object {
         const val TIMEOUT_MS = 8000L

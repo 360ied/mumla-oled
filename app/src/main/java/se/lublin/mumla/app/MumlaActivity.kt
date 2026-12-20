@@ -1096,10 +1096,7 @@ class MumlaActivity : BaseActivity(), AdapterView.OnItemClickListener,
         connectToServerWithPerm()
     }
 
-    // InlinedApi: BLUETOOTH_CONNECT (31) and POST_NOTIFICATIONS (33) are
-    // referenced below but guarded by SDK_INT; the inlined values are safe
-    // on older platforms (unknown permission strings simply check/request
-    // as denied/ignored, and the guards prevent ever reaching them).
+    // InlinedApi: POST_NOTIFICATIONS (33) is referenced below behind an SDK_INT guard.
     @SuppressLint("InlinedApi")
     fun connectToServerWithPerm() {
         if (ContextCompat.checkSelfPermission(
@@ -1117,11 +1114,7 @@ class MumlaActivity : BaseActivity(), AdapterView.OnItemClickListener,
 
         // NPE-exact: the original dereferenced mSettings unconditionally.
         val settings = mSettings ?: throw NullPointerException("mSettings")
-        // BLUETOOTH_CONNECT is an API 31+ runtime permission; below S the
-        // legacy BLUETOOTH/BLUETOOTH_ADMIN manifest grants (maxSdk 30) cover
-        // SCO routing and no runtime ask exists.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            settings.isBluetoothHeadset &&
+        if (settings.isBluetoothHeadset &&
             ContextCompat.checkSelfPermission(
                 this@MumlaActivity,
                 Manifest.permission.BLUETOOTH_CONNECT

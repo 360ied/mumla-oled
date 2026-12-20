@@ -55,10 +55,6 @@ class RouteControlTest {
         override fun unregisterDeviceCallback(callback: AudioDeviceCallback) {
             if (capturedCallback === callback) capturedCallback = null
         }
-        override fun getCommunicationDevice(): AudioDeviceInfo? = null
-        override var bluetoothScoOn: Boolean = false
-        override fun clearCommunicationDevice() {}
-        override fun stopBluetoothSco() {}
         override fun isSystemScoOn(): Boolean = false
         override fun clearSystemSco() {}
     }

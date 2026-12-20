@@ -18,7 +18,6 @@
 package se.lublin.mumla.service
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Notification
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -29,7 +28,6 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.SoundPool
 import android.net.Uri
-import android.os.Build
 import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.util.Log
@@ -71,9 +69,7 @@ class AndroidFeaturePlatform(
         Toast.makeText(context, text, Toast.LENGTH_LONG).show()
     }
 
-    @SuppressLint("InlinedApi")
     override fun hasBluetoothConnectGrant(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
         return ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) ==
             PackageManager.PERMISSION_GRANTED
     }
