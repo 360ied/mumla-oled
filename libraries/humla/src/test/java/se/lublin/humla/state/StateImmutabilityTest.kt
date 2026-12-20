@@ -34,7 +34,6 @@ import se.lublin.humla.client.ClientCertificate
 import se.lublin.humla.client.SessionStats
 import se.lublin.humla.client.TrustStoreRef
 import se.lublin.humla.net.CryptKeys
-import se.lublin.humla.net.VoiceStatus
 import se.lublin.humla.route.RouteState
 import se.lublin.humla.voice.TalkActivity
 import se.lublin.humla.voice.VoicePolicy
@@ -162,7 +161,6 @@ class StateImmutabilityTest {
             SessionStats::class,
             CryptCounts::class,
             CryptKeys::class,
-            VoiceStatus::class,
             TalkActivity::class,
             VoicePolicy::class,
             VoiceSettings::class,

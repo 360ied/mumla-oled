@@ -32,12 +32,15 @@ import se.lublin.humla.client.InMemoryLocalFactsStore
 import se.lublin.humla.client.RouteLifecycle
 import se.lublin.humla.client.ServerEndpoint
 import se.lublin.humla.client.TrustStoreRef
-import se.lublin.humla.client.VoiceLifecycle
 import se.lublin.humla.net.Connection
 import se.lublin.humla.net.CryptKeys
-import se.lublin.humla.net.VoiceCommand
 import se.lublin.humla.net.UdpFormat
+import kotlinx.collections.immutable.persistentSetOf
+import kotlinx.collections.immutable.toPersistentSet
+import se.lublin.humla.voice.InputMode
 import se.lublin.humla.voice.VoiceEngine
+import se.lublin.humla.voice.VoicePolicy
+import se.lublin.humla.voice.VoiceSettings
 import se.lublin.humla.net.VoiceLink
 
 private const val AWAIT_TIMEOUT_NANOS = 30_000_000_000L
@@ -134,7 +137,6 @@ object InteropClient {
             Voice.UDP, Voice.FORCED_TCP -> null
         }
         val voiceLink: VoiceLink = blocked ?: link
-        val voiceLifecycle: VoiceLifecycle = blocked ?: link
         val route = object : RouteLifecycle {
             override fun sessionStarted() = Unit
             override fun sessionEnded() = Unit
@@ -144,7 +146,6 @@ object InteropClient {
             dispatcher = dispatcher,
             connector = Connection.connector,
             voice = voiceLink,
-            voiceLifecycle = voiceLifecycle,
             route = route,
             // The network-available path is pinned by the virtual-time tests.
             networkAvailable = emptyFlow(),
@@ -361,25 +362,16 @@ object InteropClient {
 internal class NoUdpVoice(
     private val delegate: VoiceEngine,
     private val reportSocketFailure: Boolean,
-) : VoiceLink by delegate,
-    VoiceLifecycle by delegate {
-    override fun startVoice(host: String, port: Int, format: UdpFormat, keys: CryptKeys?) {
-        // UDP stays closed for the session: start normally, then force the
-        // tunnel route. A later switch-to-UDP is dropped in submit, so the
-        // socket the blocked mode closes never opens. Format and keys flow
-        // through the normal Start path.
-        delegate.submit(VoiceCommand.Start(host, port, keys, format))
-        delegate.submit(VoiceCommand.SetVoiceRoute(false))
-        if (reportSocketFailure) {
-            delegate.onUdpUnavailable()
-        }
+) : VoiceLink by delegate {
+    override fun start(host: String, port: Int, format: UdpFormat, keys: CryptKeys?) {
+        delegate.start(host, port, format, keys)
+        if (reportSocketFailure) delegate.onUdpUnavailable()
     }
 
-    override fun submit(command: VoiceCommand) {
-        // Blocked modes never route to UDP (see startVoice): drop the
-        // switch so the transport's health rule cannot open the socket.
-        if (command is VoiceCommand.SetVoiceRoute && command.udp) return
-        delegate.submit(command)
+    // UDP stays closed for the session: the transport's switch to UDP is
+    // dropped, so the socket never opens.
+    override fun setUdp(udp: Boolean) {
+        if (!udp) delegate.setUdp(false)
     }
 }
 
@@ -390,6 +382,52 @@ class CallHandle(
     /** The call thread: voice control calls from tests go through it. */
     val dispatcher: kotlinx.coroutines.CoroutineDispatcher,
 ) {
+    private var muted = persistentSetOf<Int>()
+    private var known = persistentSetOf<Int>()
+    private var policy = VoicePolicy(
+        transmitAllowed = true,
+        pttPressed = false,
+        voiceTarget = 0,
+        bitrate = 40000,
+        framesPerPacket = 2,
+        locallyMuted = muted,
+        knownSessions = known,
+    )
+
+    /**
+     * Sets the native sender filter and opens the gate in continuous mode,
+     * so captured frames transmit with no session policy behind them.
+     */
+    fun filter(muted: IntArray, known: IntArray) {
+        policy = policy.copy(locallyMuted = muted.toList().toPersistentSet(), knownSessions = known.toList().toPersistentSet())
+        apply(InputMode.CONTINUOUS)
+    }
+
+    /** Sets the transmit gate, keeping the filter. */
+    fun gate(transmitAllowed: Boolean, pttPressed: Boolean) {
+        policy = policy.copy(transmitAllowed = transmitAllowed, pttPressed = pttPressed)
+        kotlinx.coroutines.runBlocking(dispatcher) { voice.setPolicy(policy) }
+    }
+
+    fun pushToTalk() = apply(InputMode.PUSH_TO_TALK)
+
+    private fun apply(mode: InputMode) {
+        val settings = VoiceSettings(
+            inputMode = mode,
+            vadMax = 1.0f,
+            vadMin = 0.7f,
+            amplitudeBoost = 1.0f,
+            targetBitrate = 40000,
+            targetFramesPerPacket = 2,
+            halfDuplex = false,
+            adaptiveLeveler = true,
+        )
+        kotlinx.coroutines.runBlocking(dispatcher) {
+            voice.setPolicy(policy)
+            voice.setSettings(settings)
+        }
+    }
+
     fun disconnectAndClose() {
         try {
             client.disconnect()

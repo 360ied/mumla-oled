@@ -18,8 +18,6 @@
 package se.lublin.humla.net
 
 import com.google.protobuf.ByteString
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.StateFlow
 import se.lublin.humla.client.CryptCounts
 
 /**
@@ -45,51 +43,44 @@ enum class UdpFormat {
     }
 }
 
-/** Voice side of the call. Implemented by the VoiceEngine. */
+/**
+ * The call's voice. Every method runs on the call thread, and [listener]
+ * is called back on it.
+ */
 interface VoiceLink {
+    /** Set by the call before the first session. */
+    var listener: Listener?
+
+    /**
+     * Start network voice with the session's UDP address, the UDP format
+     * fixed by the server's Version, and the keys if CryptSetup already
+     * arrived. Voice starts on the TCP tunnel; [setUdp] moves it.
+     */
+    fun start(host: String, port: Int, format: UdpFormat, keys: CryptKeys?)
+    fun stop()
+    /** Send voice over UDP (opening the socket) or through the TCP tunnel. */
+    fun setUdp(udp: Boolean)
+    fun sendPing(timestampMicros: Long)
     fun setKeys(keys: CryptKeys)
     fun setDecryptIv(iv: ByteString)
     fun encryptIv(): ByteString
-    fun submit(command: VoiceCommand)
     fun queueTunnelled(packet: ByteArray)
     /** Another user left: drop their voice from the mixer. */
     fun removeUser(session: Int)
-    val events: SharedFlow<VoiceEvent>
-    val status: StateFlow<VoiceStatus>
+    /** Our UDP decrypt counts, reported to the server in TCP pings. */
+    fun localCrypt(): CryptCounts
+    /** Bits per second the encoder sends at its current settings. */
+    fun bandwidth(): Int
+
+    interface Listener {
+        fun onUdpPing(timestampMicros: Long, serverVersionV2: Long?, maxBandwidth: Int?)
+        fun onCryptResyncNeeded()
+        fun onUdpUnavailable()
+    }
 }
 
-/** Commands the call pushes to voice; voice only follows. */
-sealed interface VoiceCommand {
-    data class SetVoiceRoute(val udp: Boolean) : VoiceCommand
-    data class SendPing(val timestampMicros: Long) : VoiceCommand
-    /**
-     * Start network voice. Carries the session's UDP
-     * address plus the call's per-session decisions, fixed once:
-     * the keys (when CryptSetup already arrived) and the UDP format fixed
-     * by the first Version (issue 17). No route: voice follows the
-     * transport's SetVoiceRoute, and Stop resets to tunnel so no route
-     * carries over.
-     */
-    data class Start(
-        val host: String,
-        val port: Int,
-        val keys: CryptKeys?,
-        val format: UdpFormat,
-    ) : VoiceCommand
-    data object Stop : VoiceCommand
-}
-
-/** Events voice pushes to the call. */
+/** Voice problems the chat log shows. */
 sealed interface VoiceEvent {
-    data class UdpPing(
-        val timestampMicros: Long,
-        val serverVersionV2: Long?,
-        val maxBandwidth: Int?,
-    ) : VoiceEvent
-
-    data object CryptResyncRequested : VoiceEvent
-    data object UdpUnavailable : VoiceEvent
-
     /** Capture or playback stream cannot open; the session stays connected. */
     data class PipelineError(val message: String) : VoiceEvent
 
@@ -99,21 +90,4 @@ sealed interface VoiceEvent {
         val bitrate: Int,
         val framesPerPacket: Int,
     ) : VoiceEvent
-}
-
-/**
- * Voice-side status the call merges into SessionStats.
- * Shape matches voice.md: bitrate and framesPerPacket are the encoder's
- * current settings, and every drop count is cumulative for the session.
- */
-data class VoiceStatus(
-    val localCrypt: CryptCounts,
-    val bitrate: Int = 40000,
-    val framesPerPacket: Int = 2,
-    val running: Boolean = false,
-    val lastError: String? = null,
-) {
-    companion object {
-        fun initial(): VoiceStatus = VoiceStatus(localCrypt = CryptCounts.zero())
-    }
 }

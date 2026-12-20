@@ -17,51 +17,42 @@
 
 package se.lublin.humla.voice
 
-import android.util.Log
-import com.google.protobuf.ByteString
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import android.content.Context
 import android.media.AudioManager
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AudioEffect
 import android.os.SystemClock
-import se.lublin.humla.BuildConfig
+import android.util.Log
+import com.google.protobuf.ByteString
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.launch
 import se.lublin.humla.HumlaNative
 import se.lublin.humla.client.CryptCounts
-import se.lublin.humla.client.VoiceLifecycle
+import se.lublin.humla.model.TalkState
+import se.lublin.humla.net.CryptKeys
+import se.lublin.humla.net.UdpFormat
+import se.lublin.humla.net.VoiceEvent
+import se.lublin.humla.net.VoiceLink
+import se.lublin.humla.net.ProtobufMessages
 import se.lublin.humla.route.AppliedRoute
 import se.lublin.humla.route.RoutePreferences
 import se.lublin.humla.route.RouteState
 import se.lublin.humla.route.StreamProfile
-import se.lublin.humla.model.TalkState
-import se.lublin.humla.net.CryptKeys
-import se.lublin.humla.net.UdpFormat
-import se.lublin.humla.net.VoiceCommand
-import se.lublin.humla.net.VoiceEvent
-import se.lublin.humla.net.VoiceLink
-import se.lublin.humla.net.VoiceStatus
-import kotlin.math.min
 
 /**
- * The call's voice: implements [VoiceLifecycle] and [VoiceLink] over the
- * native engine, and opens the AAudio streams for the current route.
+ * The call's voice over the native engine: it starts and stops network
+ * voice for the call and opens the AAudio streams for the current route.
  *
- * Everything here runs on the call thread. The native engine calls the
- * [NativeVoiceEngine.Listener] methods from the thread where each event
- * happens; those either publish thread-safe flows or post to [scope].
- *
- * `Start` carries the session's UDP address, keys, and UDP format. `Stop`
- * closes the streams, then stops native, which reports an empty talk table
- * and self not talking.
+ * Everything here runs on the call thread ([scope]). The native engine
+ * calls the [NativeVoiceEngine.Listener] methods from the thread where
+ * each event happens; the ones the call handles are posted to [scope].
  */
 class VoiceEngine @JvmOverloads constructor(
     private val tunnelSink: (ByteArray) -> Unit = {},
@@ -71,17 +62,13 @@ class VoiceEngine @JvmOverloads constructor(
     private val context: Context? = null,
     private val routeStates: StateFlow<RouteState>? = null,
     private val prefs: StateFlow<RoutePreferences>? = null,
-    // Reopen clock, injectable for tests: production reads the monotonic
-    // elapsed clock; unit tests run with returnDefaultValues (frozen 0),
-    // so they set this to advance past the failure window deterministically.
-    // Control-thread only, like lastReopenAt.
+    // Unit tests run with a frozen SystemClock, so they inject their own.
     internal var clock: () -> Long = { SystemClock.elapsedRealtime() },
-) : VoiceLink, VoiceLifecycle, NativeVoiceEngine.Listener {
+) : VoiceLink, NativeVoiceEngine.Listener {
     companion object {
         private val TAG: String = VoiceEngine::class.java.name
 
-        // AAudio enum values from the NDK's aaudio/AAudio.h (API 30+): the
-        // native open call maps them straight onto the stream builder.
+        // AAudio enum values from the NDK's aaudio/AAudio.h.
         private const val INPUT_PRESET_GENERIC = 1
         private const val INPUT_PRESET_VOICE_COMMUNICATION = 7
         private const val USAGE_MEDIA = 1
@@ -90,8 +77,13 @@ class VoiceEngine @JvmOverloads constructor(
         private const val REOPEN_FAILURE_WINDOW_MS = 5_000L
     }
 
+    override var listener: VoiceLink.Listener? = null
+
     /** Talk levels, reported by native render and capture. */
     val talkActivity: StateFlow<TalkActivity> = talkPublisher.talkActivity
+
+    private val _events = MutableSharedFlow<VoiceEvent>(extraBufferCapacity = 64)
+    val events: SharedFlow<VoiceEvent> = _events.asSharedFlow()
 
     internal data class BuiltPipeline(
         val route: AppliedRoute,
@@ -103,426 +95,164 @@ class VoiceEngine @JvmOverloads constructor(
         val generation: Long,
     )
     private var pipeline: BuiltPipeline? = null
-    // Control-thread-only capture effects, released after the streams stop
-    // and before they close.
+    // Released after the streams stop and before they close.
     private val attachedEffects = mutableListOf<AudioEffect>()
-    // When the last successful disconnect reopen happened and which pair it
-    // built; only a disconnect of that exact generation counts as a failed
-    // reopen. Route/preference rebuilds and failures clear both.
+    // The last disconnect reopen: a second disconnect of the pair it built
+    // within the window means reopening does not help.
     private var lastReopenAt: Long? = null
     private var lastReopenGeneration: Long? = null
 
-    /** Test-only: current pipeline for route-following assertions (issue 03). */
     internal fun pipelineForTests(): BuiltPipeline? = pipeline
 
-    private val _events = MutableSharedFlow<VoiceEvent>(extraBufferCapacity = 64)
-    override val events: SharedFlow<VoiceEvent> = _events.asSharedFlow()
-
-    private val _status = MutableStateFlow(VoiceStatus.initial())
-    override val status: StateFlow<VoiceStatus> = _status.asStateFlow()
-
-    // Call-thread state. Native threads never read these: their callbacks
-    // post back to the call thread.
-    private var usingUdp = false
-    private data class Endpoint(val host: String, val port: Int)
-    private var remote: Endpoint? = null
+    private var native: EngineNative? = null
+    private var nativeFailed = false
+    private var host: String? = null
+    private var port = 0
     private var running = false
-    private var engineNative: EngineNative? = null
-    // Last Start decision plus whether its socket open succeeded: an
-    // identical healthy Start is a no-op, anything else tears the live
-    // pipeline down first so reset() never races in-flight capture.
-    private var lastStart: VoiceCommand.Start? = null
-    private var startHealthy = false
-    // Keys that arrived before the engine existed (CryptSetup can beat the
-    // SYNCED Start), applied with the Start decision.
-    private var pendingKeys: Triple<ByteArray, ByteArray, ByteArray>? = null
-
-    private val _latestPolicy = MutableStateFlow<VoicePolicy?>(null)
-    val latestPolicy: StateFlow<VoicePolicy?> = _latestPolicy.asStateFlow()
-
-    private var latestSettings: VoiceSettings? = null
-
-    // Last filter for test-only gate pushes (single native publish needs
-    // both filter and gate; harness has no collector to provide the pair).
-    private var lastTestMuted: IntArray = intArrayOf()
-    private var lastTestKnown: IntArray = intArrayOf()
+    private var usingUdp = false
+    private var policy: VoicePolicy? = null
+    private var settings: VoiceSettings? = null
 
     init {
-        // Voice follows route state (route.md): open capture and render in
-        // Ready/Fallback, restart on route/profile change, stop on Idle.
-        // Runs on the shared voice control thread, in command order with
-        // Start/Stop, so teardown and destroy serialize without a second
-        // thread. Null in unit tests and the interop harness, which drive
-        // native render/capture directly without AAudio streams.
-        val routes = routeStates
-        if (routes != null) {
-            scope.launch {
-                try {
-                    routes.collect {
-                        tryEnsurePipeline()
-                    }
-                } catch (e: Exception) {
-                    if (e is kotlinx.coroutines.CancellationException) throw e
-                    Log.w(TAG, "Voice route collection ended: $e")
-                }
-            }
-            val prefsFlow = prefs
-            if (prefsFlow != null) {
-                scope.launch {
-                    try {
-                        prefsFlow.collect {
-                            tryEnsurePipeline()
-                        }
-                    } catch (e: Exception) {
-                        if (e is kotlinx.coroutines.CancellationException) throw e
-                        Log.w(TAG, "Voice prefs collection ended: $e")
-                    }
-                }
-            }
+        // Voice follows the route (route.md): open the streams in Ready or
+        // Fallback, rebuild them when the route or the earpiece preference
+        // changes, stop them on Idle. Null in tests without AAudio.
+        if (routeStates != null) {
+            scope.launch { listOfNotNull(routeStates, prefs).merge().collect { ensurePipeline() } }
         }
     }
 
-    /** The mapped session policy for the native filter and gate. Call thread. */
+    /** The native engine, created on first use; null if it cannot load. */
+    private fun engine(): EngineNative? {
+        native?.let { return it }
+        if (nativeFailed) return null
+        HumlaNative.ensureLoaded()
+        return try {
+            engineFactory(this).also { native = it }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Native voice engine creation failed", t)
+            nativeFailed = true
+            _events.tryEmit(VoiceEvent.PipelineError("voice engine unavailable"))
+            null
+        }
+    }
+
+    /** The session's filter, gate, and encoder settings. */
     fun setPolicy(policy: VoicePolicy) {
-        _latestPolicy.value = policy
+        this.policy = policy
         pushPolicy()
-        refreshStatus()
     }
 
-    /** Voice settings for native capture and render. Call thread. */
+    /** The user's capture and playback settings. */
     fun setSettings(settings: VoiceSettings) {
-        latestSettings = settings
+        this.settings = settings
         pushSettings()
-        refreshStatus()
     }
 
-    private fun effectiveHalfDuplex(halfDuplex: Boolean, inputMode: InputMode): Boolean =
-        halfDuplex && inputMode == InputMode.PUSH_TO_TALK
+    override fun start(host: String, port: Int, format: UdpFormat, keys: CryptKeys?) {
+        if (running) stop()
+        val engine = engine() ?: return
+        this.host = host
+        this.port = port
+        running = true
+        usingUdp = false
+        engine.setFormat(if (format == UdpFormat.PROTOBUF) 1 else 0)
+        if (keys != null && keys.isWellFormed()) {
+            engine.setKeys(keys.key.toByteArray(), keys.clientNonce.toByteArray(), keys.serverNonce.toByteArray())
+        }
+        // Without the model the denoiser passes input through.
+        context?.let { ctx ->
+            RnnoiseModel.load(ctx)
+            RnnoiseModel.cached()?.let { engine.setRnnoiseModel(it) }
+        }
+        // No stream is live here, so nothing races the reset.
+        engine.reset()
+        pushPolicy()
+        pushSettings()
+        engine.setVoiceRoute(false)
+        ensurePipeline()
+    }
 
-    /**
-     * Test-only filter push (the interop harness has no PolicyCollector):
-     * publishes the muted/known lists straight to the native cell, plus an
-     * open gate so a test sender transmits without a collector. Production
-     * always goes through [setPolicy] and [setSettings].
-     */
-    fun setFilterForTests(muted: IntArray, known: IntArray) {
-        lastTestMuted = muted.copyOf()
-        lastTestKnown = known.copyOf()
-        // Applied at once on the caller's thread: the harness has no policy
-        // collector, so nothing else writes the native cells meanwhile.
-        try {
-            ensureNative()
-            engineNative?.setPolicy(muted, known, true, false, 0, 40000, 2)
-            engineNative?.setSettings(2, 1.0f, 0.7f, 1.0f, true, false)
-        } catch (e: Exception) {
-            loggerFine("Dropping test filter push: $e")
+    override fun stop() {
+        running = false
+        usingUdp = false
+        host = null
+        // Streams first, so no callback runs; then native stop closes the
+        // socket and reports nobody talking.
+        tearDownPipeline()
+        native?.stop()
+    }
+
+    override fun setUdp(udp: Boolean) {
+        usingUdp = udp
+        val engine = native ?: return
+        engine.setVoiceRoute(udp)
+        // The socket stays open across tunnel switches until stop.
+        val h = host
+        if (udp && running && h != null && !engine.start(h, port)) {
+            scope.launch { listener?.onUdpUnavailable() }
         }
     }
 
-    /** Java-friendly gate push for interop gating tests (no PersistentSet). */
-    fun setGateForTests(transmitAllowed: Boolean, pttPressed: Boolean) {
-        try {
-            ensureNative()
-            engineNative?.setPolicy(lastTestMuted, lastTestKnown, transmitAllowed, pttPressed, 0, 40000, 2)
-        } catch (e: Exception) {
-            loggerFine("Dropping test gate push: $e")
-        }
-    }
-
-    /** Java-friendly settings push for interop PTT tests. */
-    fun setSettingsForTests(inputMode: InputMode, halfDuplex: Boolean) {
-        try {
-            ensureNative()
-            engineNative?.setSettings(
-                when (inputMode) {
-                    InputMode.VOICE_ACTIVITY -> 0
-                    InputMode.PUSH_TO_TALK -> 1
-                    InputMode.CONTINUOUS -> 2
-                },
-                1.0f, 0.7f, 1.0f, true, effectiveHalfDuplex(halfDuplex, inputMode),
-            )
-        } catch (e: Exception) {
-            loggerFine("Dropping test settings push: $e")
-        }
-        latestSettings = VoiceSettings(
-            inputMode = inputMode,
-            vadMax = 1.0f,
-            vadMin = 0.7f,
-            amplitudeBoost = 1.0f,
-            targetBitrate = 40000,
-            targetFramesPerPacket = 2,
-            halfDuplex = halfDuplex,
-            adaptiveLeveler = true,
-        )
-    }
-
-    override fun startVoice(host: String, port: Int, format: UdpFormat, keys: CryptKeys?) {
-        submit(VoiceCommand.Start(host, port, keys, format))
-    }
-
-    override fun stopVoice() {
-        submit(VoiceCommand.Stop)
-    }
-
-    /** Applies one command on the call thread, in order with everything else. */
-    override fun submit(command: VoiceCommand) {
-        when (command) {
-            is VoiceCommand.Start -> {
-                // A debug library-load failure stays loud to the caller.
-                HumlaNative.ensureLoaded()
-                if (!createNativeOnControl()) {
-                    refreshStatus()
-                    return
-                }
-                val engine = engineNative ?: run {
-                    refreshStatus()
-                    return
-                }
-                // A healthy session starting twice with identical decisions
-                // is a no-op; anything else tears the live pipeline down
-                // first, so reset() never races in-flight capture (Stop
-                // always separates production sessions; this covers retries
-                // and harness paths).
-                if (running && lastStart == command && startHealthy) {
-                    refreshStatus()
-                    return
-                }
-                if (running) {
-                    try {
-                        tearDownPipeline()
-                    } catch (e: Exception) {
-                        loggerFine("Dropping pipeline teardown on re-start: $e")
-                    }
-                }
-                lastStart = command
-                startHealthy = false
-                remote = Endpoint(command.host, command.port)
-                running = true
-                try {
-                    engine.setFormat(if (command.format == UdpFormat.PROTOBUF) 1 else 0)
-                } catch (e: Exception) {
-                    loggerFine("Dropping format push: $e")
-                }
-                command.keys?.let {
-                    pendingKeys = Triple(it.key.toByteArray(), it.clientNonce.toByteArray(), it.serverNonce.toByteArray())
-                }
-                val startKeys = pendingKeys
-                if (startKeys != null) {
-                    try {
-                        engine.setKeys(startKeys.first, startKeys.second, startKeys.third)
-                    } catch (e: Exception) {
-                        loggerFine("Dropping Start keys: $e")
-                    }
-                }
-                // RNNoise model (control thread, while capture is stopped):
-                // load once from assets and push to the native input engine.
-                // Missing model leaves the denoiser bypassing (process copies
-                // input, returns -1), which the continuous-mode tests pin.
-                try {
-                    val ctx = context
-                    if (ctx != null) {
-                        RnnoiseModel.load(ctx)
-                        val model = RnnoiseModel.cached()
-                        if (model != null) {
-                            engine.setRnnoiseModel(model)
-                        }
-                    }
-                } catch (e: Exception) {
-                    loggerFine("Dropping RNNoise model push: $e")
-                }
-                // Reset while no render or capture is live (pipelines build
-                // after Start; the previous one joined in its teardown).
-                try {
-                    engine.reset()
-                } catch (e: Exception) {
-                    loggerFine("Dropping engine reset: $e")
-                }
-                pushPolicy()
-                pushSettings()
-                try {
-                    engine.setVoiceRoute(usingUdp)
-                } catch (e: Exception) {
-                    loggerFine("Dropping route push: $e")
-                }
-                try {
-                    tryEnsurePipeline()
-                } catch (e: Exception) {
-                    loggerFine("Dropping pipeline ensure: $e")
-                }
-                if (usingUdp) {
-                    val endpoint = remote
-                    if (endpoint != null) {
-                        try {
-                            if (engine.start(endpoint.host, endpoint.port)) {
-                                startHealthy = true
-                            } else {
-                                if (!_events.tryEmit(VoiceEvent.UdpUnavailable)) {
-                                    loggerFine("Dropping UdpUnavailable (event buffer full)")
-                                }
-                            }
-                        } catch (e: Exception) {
-                            loggerFine("Dropping native start: $e")
-                        }
-                    }
-                } else {
-                    // Tunnelled session: no socket to fail, Start is done.
-                    startHealthy = true
-                }
-            }
-            is VoiceCommand.Stop -> {
-                remote = null
-                usingUdp = false
-                running = false
-                startHealthy = false
-                lastStart = null
-                lastReopenAt = null
-                lastReopenGeneration = null
-                // Streams first, so no callback runs; then native stop
-                // closes the socket and reports nobody talking.
-                try {
-                    tearDownPipeline()
-                } catch (e: Exception) {
-                    loggerFine("Dropping pipeline teardown: $e")
-                }
-                try {
-                    engineNative?.stop()
-                } catch (e: Exception) {
-                    loggerFine("Dropping native stop: $e")
-                }
-            }
-            is VoiceCommand.SetVoiceRoute -> {
-                usingUdp = command.udp
-                try {
-                    engineNative?.setVoiceRoute(command.udp)
-                } catch (e: Exception) {
-                    loggerFine("Dropping route push: $e")
-                }
-                if (command.udp) {
-                    val endpoint = remote
-                    if (running && endpoint != null) {
-                        try {
-                            if (engineNative?.start(endpoint.host, endpoint.port) == false) {
-                                if (!_events.tryEmit(VoiceEvent.UdpUnavailable)) {
-                                    loggerFine("Dropping UdpUnavailable (event buffer full)")
-                                }
-                            }
-                        } catch (e: Exception) {
-                            loggerFine("Dropping native start: $e")
-                        }
-                    }
-                }
-                // The socket stays open across tunnel switches until Stop.
-            }
-            is VoiceCommand.SendPing -> sendUdpPing(command.timestampMicros)
-        }
-        refreshStatus()
+    override fun sendPing(timestampMicros: Long) {
+        if (usingUdp && running) native?.sendPing(timestampMicros)
     }
 
     override fun setKeys(keys: CryptKeys) {
         if (!keys.isWellFormed()) return
-        // Stash first: CryptSetup can beat the SYNCED Start, and the stash
-        // is what apply(Start) falls back to. The live push is best-effort
-        // (no engine yet before the first Start); Start carries the session
-        // keys, so nothing is lost.
-        pendingKeys = Triple(keys.key.toByteArray(), keys.clientNonce.toByteArray(), keys.serverNonce.toByteArray())
-        try {
-            engineNative?.setKeys(
-                keys.key.toByteArray(),
-                keys.clientNonce.toByteArray(),
-                keys.serverNonce.toByteArray(),
-            )
-        } catch (e: Exception) {
-            loggerFine("Dropping native setKeys: $e")
-        }
-        refreshStatus()
+        native?.setKeys(keys.key.toByteArray(), keys.clientNonce.toByteArray(), keys.serverNonce.toByteArray())
     }
 
     override fun setDecryptIv(iv: ByteString) {
-        if (iv.size() != 16) return
-        try {
-            engineNative?.setDecryptIv(iv.toByteArray())
-        } catch (e: Exception) {
-            loggerFine("Dropping native setDecryptIv: $e")
-        }
+        if (iv.size() == 16) native?.setDecryptIv(iv.toByteArray())
     }
 
     override fun encryptIv(): ByteString {
-        return try {
-            val raw = engineNative?.getEncryptIv()
-            if (raw != null && raw.size == 16) ByteString.copyFrom(raw)
-            else ByteString.EMPTY
-        } catch (e: Exception) {
-            ByteString.EMPTY
-        }
+        val raw = native?.getEncryptIv()
+        return if (raw != null && raw.size == 16) ByteString.copyFrom(raw) else ByteString.EMPTY
     }
 
     override fun queueTunnelled(packet: ByteArray) {
-        if (packet.isEmpty()) {
-            loggerFine("Dropping empty tunnelled packet")
-            return
-        }
-        try {
-            engineNative?.queueTunnelled(packet)
-        } catch (e: Exception) {
-            loggerFine("Dropping tunnelled packet: $e")
-        }
-        refreshStatus()
+        if (packet.isNotEmpty()) native?.queueTunnelled(packet)
     }
 
     override fun removeUser(session: Int) {
-        try {
-            engineNative?.removeUser(session)
-        } catch (e: Exception) {
-            loggerFine("Dropping removeUser: $e")
-        }
+        native?.removeUser(session)
     }
 
-    /** Test-only render entry: drives the AAudio callback body through JNI. */
-    fun render(out: ShortArray?, offset: Int, length: Int): Int {
-        return try {
-            engineNative?.render(out, offset, length) ?: 0
-        } catch (e: Exception) {
-            0
-        }
+    override fun localCrypt(): CryptCounts {
+        val s = native?.getStats()
+        return if (s != null && s.size >= 4) CryptCounts(good = s[0], late = s[1], lost = s[2], resync = s[3])
+        else CryptCounts.zero()
     }
 
-    /** Test-only capture entry: drives the AAudio callback body through JNI. */
+    // The effective encoder values (server cap applied) once a policy exists.
+    override fun bandwidth(): Int =
+        ProtobufMessages.calculateAudioBandwidth(policy?.bitrate ?: 40000, policy?.framesPerPacket ?: 2)
+
+    /** Drives the render callback body directly (tests). */
+    fun render(out: ShortArray?, offset: Int, length: Int): Int = native?.render(out, offset, length) ?: 0
+
+    /** Drives the capture callback body directly (tests). */
     fun captureFrame(pcm: ShortArray, offset: Int, length: Int) {
-        try {
-            engineNative?.captureFrame(pcm, offset, length)
-        } catch (e: Exception) {
-            loggerFine("Dropping capture frame: $e")
-        }
+        native?.captureFrame(pcm, offset, length)
     }
 
-    private fun sendUdpPing(timestampMicros: Long) {
-        if (!usingUdp || !running) return
-        val engine = engineNative ?: return
-        try {
-            engine.sendPing(timestampMicros)
-        } catch (e: Exception) {
-            loggerFine("Dropping ping: $e")
-        }
-    }
-
+    // Native receive thread.
     override fun onUdpPing(timestampMicros: Long, serverVersionV2: Long, maxBandwidth: Int) {
-        val v2 = if (serverVersionV2 != 0L) serverVersionV2 else null
-        val bw = if (maxBandwidth != 0) maxBandwidth else null
-        if (!_events.tryEmit(VoiceEvent.UdpPing(timestampMicros, v2, bw))) {
-            loggerFine("Dropping UdpPing (event buffer full)")
-        }
+        val v2 = serverVersionV2.takeIf { it != 0L }
+        val bw = maxBandwidth.takeIf { it != 0 }
+        scope.launch { listener?.onUdpPing(timestampMicros, v2, bw) }
     }
 
+    // Native receive thread.
     override fun onCryptResync() {
-        if (!_events.tryEmit(VoiceEvent.CryptResyncRequested)) {
-            loggerFine("Dropping CryptResyncRequested (event buffer full)")
-        }
+        scope.launch { listener?.onCryptResyncNeeded() }
     }
 
+    // Native receive thread.
     override fun onUdpUnavailable() {
-        if (!_events.tryEmit(VoiceEvent.UdpUnavailable)) {
-            loggerFine("Dropping UdpUnavailable (event buffer full)")
-        }
+        scope.launch { listener?.onUdpUnavailable() }
     }
 
     // AAudio's error thread: the reopen runs on the call thread.
@@ -531,19 +261,20 @@ class VoiceEngine @JvmOverloads constructor(
         scope.launch { handleDisconnect(generation) }
     }
 
-    // Capture callback: hand the packet to the TCP connection.
+    // Capture callback: hand the packet to the TCP connection. A full
+    // outbound queue drops the frame rather than throwing into native.
     override fun onTunnelPacket(packet: ByteArray) {
         try {
             tunnelSink(packet)
         } catch (e: Exception) {
-            loggerFine("Dropping tunnel sink: $e")
+            Log.w(TAG, "Dropping tunnelled voice: $e")
         }
     }
 
     // Render callback, or the call thread when native clears.
     override fun onTalk(sessions: IntArray, states: IntArray) {
         val levels = HashMap<Int, TalkState>(sessions.size)
-        for (index in 0 until min(sessions.size, states.size)) {
+        for (index in 0 until minOf(sessions.size, states.size)) {
             // Passive never arrives: absence is passive.
             val state = when (states[index]) {
                 0 -> TalkState.TALKING
@@ -562,12 +293,10 @@ class VoiceEngine @JvmOverloads constructor(
     }
 
     /**
-     * Opens both AAudio streams for the current route. Runs on the voice
-     * control thread only (route collects, Start, disconnect reopens); the
-     * blocking stream calls never run on main. Returns false when the open
-     * or start failed, so a disconnect reopen can follow the failure table.
+     * Opens both AAudio streams for the current route, or keeps the ones
+     * already open for it. Returns false when the open failed.
      */
-    private fun tryEnsurePipeline(force: Boolean = false): Boolean {
+    private fun ensurePipeline(force: Boolean = false): Boolean {
         if (!force) {
             lastReopenAt = null
             lastReopenGeneration = null
@@ -576,18 +305,9 @@ class VoiceEngine @JvmOverloads constructor(
             tearDownPipeline()
             return true
         }
-        val routes = routeStates ?: return true
-        val state = try {
-            routes.value
-        } catch (e: Exception) {
-            loggerFine("Dropping route read: $e")
-            return true
-        }
-        // Settling keeps current streams (spec route.md: never observed in
-        // practice, never tears down); Idle (and null) stops them.
-        if (state is RouteState.Settling) {
-            return true
-        }
+        val state = routeStates?.value ?: return true
+        // Settling keeps the current streams; Idle stops them.
+        if (state is RouteState.Settling) return true
         val (route, profile) = when (state) {
             is RouteState.Ready -> state.route to state.profile
             is RouteState.Fallback -> state.route to state.profile
@@ -596,67 +316,39 @@ class VoiceEngine @JvmOverloads constructor(
                 return true
             }
         }
-        val earpiece = try {
-            prefs?.value?.earpiece ?: false
-        } catch (e: Exception) {
-            loggerFine("Dropping prefs read: $e")
-            false
-        }
-        val inputPreset = when (route) {
-            AppliedRoute.MEDIA -> INPUT_PRESET_GENERIC
-            else -> INPUT_PRESET_VOICE_COMMUNICATION
-        }
-        // Voice routes hold MODE_IN_COMMUNICATION, and the volume keys and
-        // cues use the call stream there, so playback uses the voice usage
-        // too: a media usage would follow the media volume instead.
-        val usage = when (route) {
-            AppliedRoute.MEDIA -> USAGE_MEDIA
-            else -> USAGE_VOICE_COMMUNICATION
-        }
-        // The earpiece preference only picks the built-in output: speaker
-        // unless the user chose the earpiece. SCO and media sinks clear it.
-        val speakerphone = route == AppliedRoute.VOICE_HANDSET && !earpiece
+        val inputPreset = if (route == AppliedRoute.MEDIA) INPUT_PRESET_GENERIC else INPUT_PRESET_VOICE_COMMUNICATION
+        // Voice routes hold MODE_IN_COMMUNICATION, where the volume keys
+        // follow the call stream, so playback uses the voice usage too.
+        val usage = if (route == AppliedRoute.MEDIA) USAGE_MEDIA else USAGE_VOICE_COMMUNICATION
+        // The built-in output is the speaker unless the user chose the
+        // earpiece. SCO and media sinks clear it.
+        val speakerphone = route == AppliedRoute.VOICE_HANDSET && prefs?.value?.earpiece != true
         val existing = pipeline
         if (!force && existing != null && existing.route == route &&
             existing.profile == profile && existing.inputPreset == inputPreset &&
             existing.usage == usage && existing.speakerphone == speakerphone
         ) {
-            // Re-assert: a failed SCO bring-up clears the call device and
-            // republishes the same route as Fallback. A no-op when it held;
-            // if it was lost, the resulting disconnect reopens the streams.
+            // A failed SCO bring-up republishes the same route as Fallback;
+            // re-assert the output in case the platform dropped it.
             setSpeakerphone(speakerphone)
             return true
         }
         tearDownPipeline()
-        // The route must be final before open: changing speakerphone after
-        // the streams exist can disconnect them, so a speakerphone change
-        // rebuilds the streams.
+        // Changing speakerphone under open streams can disconnect them, so
+        // it is set before they open.
         setSpeakerphone(speakerphone)
-        val engine = engineNative
+        val engine = native
         if (engine == null) {
             failPipeline("voice engine unavailable")
             return false
         }
-        val opened = try {
-            engine.openStreams(inputPreset, usage)
-        } catch (e: Exception) {
-            loggerFine("Dropping stream open: $e")
-            null
-        }
+        val opened = engine.openStreams(inputPreset, usage)
         if (opened == null || opened.size < 2) {
             failPipeline("capture open failed")
             return false
         }
-        // Effects are attached on every route before the streams start and
-        // released after they stop, before they close.
         val effects = attachCaptureEffects(opened[0])
-        val started = try {
-            engine.startStreams()
-        } catch (e: Exception) {
-            loggerFine("Dropping stream start: $e")
-            false
-        }
-        if (!started) {
+        if (!engine.startStreams()) {
             failPipeline("playback open failed")
             return false
         }
@@ -664,105 +356,54 @@ class VoiceEngine @JvmOverloads constructor(
         return true
     }
 
-    /** Stops and closes the live streams, releasing effects between them. */
+    private fun closeStreams() {
+        native?.stopStreams()
+        for (effect in attachedEffects) effect.release()
+        attachedEffects.clear()
+        native?.closeStreams()
+    }
+
     private fun tearDownPipeline() {
         if (pipeline == null) return
         pipeline = null
-        val engine = engineNative
-        try {
-            engine?.stopStreams()
-        } catch (e: Exception) {
-            Log.w(TAG, "Voice stream stop failed: $e")
-        }
-        releaseCaptureEffects()
-        try {
-            engine?.closeStreams()
-        } catch (e: Exception) {
-            Log.w(TAG, "Voice stream close failed: $e")
-        }
+        closeStreams()
     }
 
     /**
-     * Failure table: leave voice without streams, report PipelineError, and
-     * clear the stored record so the next route or preference change rebuilds
-     * instead of returning early on unchanged parameters.
+     * Leaves voice without streams until the next route or preference
+     * change, and tells the chat log. The session stays connected.
      */
     private fun failPipeline(message: String) {
         pipeline = null
         lastReopenAt = null
         lastReopenGeneration = null
-        val engine = engineNative
-        try {
-            engine?.stopStreams()
-        } catch (ignored: Exception) {
-        }
-        releaseCaptureEffects()
-        try {
-            engine?.closeStreams()
-        } catch (ignored: Exception) {
-        }
-        Log.w(TAG, "Voice stream failure; retry on next route event: $message")
-        if (!_events.tryEmit(VoiceEvent.PipelineError(message))) {
-            loggerFine("Dropping PipelineError (event buffer full)")
-        }
+        closeStreams()
+        Log.w(TAG, "Voice streams failed; retrying on the next route change: $message")
+        _events.tryEmit(VoiceEvent.PipelineError(message))
     }
 
+    // Echo cancellation only: native capture already runs RNNoise and the
+    // leveler, and the platform suppressor and AGC fight them.
     private fun attachCaptureEffects(sessionId: Long): List<String> {
-        releaseCaptureEffects()
-        // AAUDIO_SESSION_ID_NONE (and never-allocated IDs) have no session to
-        // attach to. AAudio allocates the ID either way, so production takes
-        // the other path on every route.
-        if (sessionId <= AAUDIO_SESSION_ID_NONE) return emptyList()
-        val id = sessionId.toInt()
-        val names = mutableListOf<String>()
-        // Echo cancellation only. Native capture already runs RNNoise and the
-        // adaptive leveler; stacking the platform noise suppressor and gain
-        // control under them degrades speech (double suppression, competing
-        // gain loops) and raises the noise floor the VAD thresholds expect.
-        // With the leveler off the user has chosen manual gain (amplitude
-        // boost), so platform AGC is not substituted either.
-        tryEffect(
-            "AEC", names,
-            { AcousticEchoCanceler.isAvailable() },
-        ) { AcousticEchoCanceler.create(id) }
-        return names
-    }
-
-    private fun tryEffect(
-        name: String,
-        names: MutableList<String>,
-        available: () -> Boolean,
-        create: () -> AudioEffect?,
-    ) {
-        try {
-            if (!available()) return
-            val effect = create() ?: return
-            if (effect.setEnabled(true) == AudioEffect.SUCCESS) {
-                attachedEffects.add(effect)
-                names.add(name)
-            } else {
-                effect.release()
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Capture effect $name unavailable: $e")
+        if (sessionId <= AAUDIO_SESSION_ID_NONE || !AcousticEchoCanceler.isAvailable()) return emptyList()
+        val aec = try {
+            AcousticEchoCanceler.create(sessionId.toInt())
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Echo canceler unavailable: $e")
+            null
+        } ?: return emptyList()
+        if (aec.setEnabled(true) != AudioEffect.SUCCESS) {
+            aec.release()
+            return emptyList()
         }
+        attachedEffects.add(aec)
+        return listOf("AEC")
     }
 
-    private fun releaseCaptureEffects() {
-        for (effect in attachedEffects) {
-            try {
-                effect.release()
-            } catch (ignored: Exception) {
-            }
-        }
-        attachedEffects.clear()
-    }
-
-    /** One reopen per disconnect, serialized with Start/Stop and route work. */
+    /** One reopen per disconnect; a quick second failure gives up. */
     private fun handleDisconnect(generation: Long) {
         val current = pipeline ?: return
-        if (!running) return
-        if (generation != current.generation) return
+        if (!running || generation != current.generation) return
         val now = clock()
         val reopenedAt = lastReopenAt
         if (reopenedAt != null && lastReopenGeneration == current.generation &&
@@ -771,138 +412,49 @@ class VoiceEngine @JvmOverloads constructor(
             failPipeline("stream reopen failed")
             return
         }
-        if (!tryEnsurePipeline(force = true)) return
+        if (!ensurePipeline(force = true)) return
         lastReopenAt = now
         lastReopenGeneration = pipeline?.generation
     }
 
     private fun setSpeakerphone(on: Boolean) {
-        val ctx = context ?: return
-        try {
-            val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager?
-            if (audioManager == null) return
-            try {
-                audioManager.isSpeakerphoneOn = on
-            } catch (e: Exception) {
-                Log.w(TAG, "VoIP route: setSpeakerphoneOn threw (" + e.message + ")")
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "VoIP route: no AudioManager (" + e.message + ")")
-        }
-    }
-
-    /**
-     * Native creation on the call thread.
-     * Failure maps to PipelineError plus status, exactly like ensureNative's
-     * release path, since a scope-thread throw could never reach the
-     * submitter (see submit).
-     */
-    private fun createNativeOnControl(): Boolean {
-        if (engineNative != null) return true
-        return try {
-            engineNative = engineFactory(this)
-            true
-        } catch (t: Throwable) {
-            Log.w(TAG, "Native voice engine creation failed", t)
-            if (!_events.tryEmit(VoiceEvent.PipelineError("voice engine unavailable"))) {
-                loggerFine("Dropping PipelineError (event buffer full)")
-            }
-            _status.value = _status.value.copy(lastError = "voice engine unavailable")
-            false
-        }
-    }
-
-    private fun ensureNative() {
-        if (engineNative != null) return
-        try {
-            engineNative = engineFactory(this)
-        } catch (t: Throwable) {
-            if (BuildConfig.DEBUG) {
-                throw IllegalStateException("Native voice engine failed to load", t)
-            }
-            if (!_events.tryEmit(VoiceEvent.PipelineError("voice engine unavailable"))) {
-                loggerFine("Dropping PipelineError (event buffer full)")
-            }
-            _status.value = _status.value.copy(lastError = "voice engine unavailable")
-        }
+        val audioManager = context?.getSystemService(Context.AUDIO_SERVICE) as AudioManager? ?: return
+        audioManager.isSpeakerphoneOn = on
     }
 
     private fun pushPolicy() {
-        val policy = _latestPolicy.value ?: return
-        try {
-            engineNative?.setPolicy(
-                policy.locallyMuted.toIntArray(),
-                policy.knownSessions.toIntArray(),
-                policy.transmitAllowed,
-                policy.pttPressed,
-                policy.voiceTarget,
-                policy.bitrate,
-                policy.framesPerPacket,
-            )
-        } catch (e: Exception) {
-            loggerFine("Dropping policy push: $e")
-        }
-    }
-
-    private fun pushSettings() {
-        val settings = latestSettings ?: return
-        try {
-            engineNative?.setSettings(
-                when (settings.inputMode) {
-                    InputMode.VOICE_ACTIVITY -> 0
-                    InputMode.PUSH_TO_TALK -> 1
-                    InputMode.CONTINUOUS -> 2
-                },
-                settings.vadMax,
-                settings.vadMin,
-                settings.amplitudeBoost,
-                settings.adaptiveLeveler,
-                effectiveHalfDuplex(settings.halfDuplex, settings.inputMode),
-            )
-        } catch (e: Exception) {
-            loggerFine("Dropping settings push: $e")
-        }
-    }
-
-    private fun refreshStatus() {
-        val stats = try {
-            engineNative?.getStats()
-        } catch (e: Exception) {
-            null
-        }
-        val crypt = if (stats != null && stats.size >= 4) {
-            CryptCounts(good = stats[0], late = stats[1], lost = stats[2], resync = stats[3])
-        } else {
-            _status.value.localCrypt
-        }
-        // Effective encoder values (server cap applied) when a policy is
-        // published; fall back to the raw targets before the first policy.
-        // Fixes 5a.4 regression where `getCurrentBandwidth` read targets and
-        // over-reported under a cap (issue 15: VoiceStatus replaces handler).
-        val effective = _latestPolicy.value
-        val prev = _status.value
-        _status.value = VoiceStatus(
-            localCrypt = crypt,
-            bitrate = effective?.bitrate ?: prev.bitrate,
-            framesPerPacket = effective?.framesPerPacket ?: prev.framesPerPacket,
-            running = running,
-            lastError = prev.lastError,
+        val p = policy ?: return
+        native?.setPolicy(
+            p.locallyMuted.toIntArray(),
+            p.knownSessions.toIntArray(),
+            p.transmitAllowed,
+            p.pttPressed,
+            p.voiceTarget,
+            p.bitrate,
+            p.framesPerPacket,
         )
     }
 
-    private fun loggerFine(message: String) {
-        java.util.logging.Logger.getLogger(TAG).fine(message)
+    private fun pushSettings() {
+        val s = settings ?: return
+        native?.setSettings(
+            when (s.inputMode) {
+                InputMode.VOICE_ACTIVITY -> 0
+                InputMode.PUSH_TO_TALK -> 1
+                InputMode.CONTINUOUS -> 2
+            },
+            s.vadMax,
+            s.vadMin,
+            s.amplitudeBoost,
+            s.adaptiveLeveler,
+            s.halfDuplex && s.inputMode == InputMode.PUSH_TO_TALK,
+        )
     }
 
     /** Tears voice down for good (tests and the interop harness). */
     fun close() {
-        running = false
-        tearDownPipeline()
-        try {
-            engineNative?.stop()
-            engineNative?.destroy()
-        } catch (ignored: Exception) {
-        }
-        engineNative = null
+        stop()
+        native?.destroy()
+        native = null
     }
 }

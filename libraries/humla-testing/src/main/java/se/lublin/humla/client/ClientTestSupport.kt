@@ -22,11 +22,7 @@ import com.google.protobuf.MessageLite
 import java.util.Collections
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import se.lublin.humla.net.ConnectParams
@@ -34,10 +30,7 @@ import se.lublin.humla.net.Connector
 import se.lublin.humla.net.CryptKeys
 import se.lublin.humla.net.HumlaTCPMessageType
 import se.lublin.humla.net.UdpFormat
-import se.lublin.humla.net.VoiceCommand
-import se.lublin.humla.net.VoiceEvent
 import se.lublin.humla.net.VoiceLink
-import se.lublin.humla.net.VoiceStatus
 import se.lublin.humla.net.Wire
 import se.lublin.humla.protobuf.Mumble
 
@@ -45,39 +38,41 @@ import se.lublin.humla.protobuf.Mumble
  * Fakes shared by the call's virtual-time tests and the app's container tests.
  */
 
-/** Voice link and lifecycle in one; lifecycle calls go to the shared [order] log. */
+/** Voice whose start and stop go to the shared [order] log. */
 class FakeVoice(
     val order: MutableList<String> = Collections.synchronizedList(ArrayList()),
-) : VoiceLink, VoiceLifecycle {
+) : VoiceLink {
+    override var listener: VoiceLink.Listener? = null
     private val startsCount = java.util.concurrent.atomic.AtomicInteger(0)
     private val stopsCount = java.util.concurrent.atomic.AtomicInteger(0)
     val starts: Int get() = startsCount.get()
     val stops: Int get() = stopsCount.get()
     val tunnelled: MutableList<ByteArray> = Collections.synchronizedList(ArrayList())
-
-    private val _events = MutableSharedFlow<VoiceEvent>(extraBufferCapacity = 64)
-    override val events = _events.asSharedFlow()
-    val statusFlow = MutableStateFlow(VoiceStatus.initial())
-    override val status: StateFlow<VoiceStatus> = statusFlow.asStateFlow()
-    val submitted: MutableList<VoiceCommand> = Collections.synchronizedList(ArrayList())
+    /** Every [setUdp] in order. */
+    val udp: MutableList<Boolean> = Collections.synchronizedList(ArrayList())
+    val pings: MutableList<Long> = Collections.synchronizedList(ArrayList())
     val removedUsers: MutableList<Int> = Collections.synchronizedList(ArrayList())
     var lastKeys: CryptKeys? = null
-
-    fun emit(event: VoiceEvent) {
-        check(_events.tryEmit(event))
-    }
-
+    @Volatile var crypt: CryptCounts = CryptCounts.zero()
     val startFormats: MutableList<UdpFormat> = Collections.synchronizedList(ArrayList())
 
-    override fun startVoice(host: String, port: Int, format: UdpFormat, keys: CryptKeys?) {
+    override fun start(host: String, port: Int, format: UdpFormat, keys: CryptKeys?) {
         startsCount.incrementAndGet()
         startFormats.add(format)
         order.add("voice-start")
     }
 
-    override fun stopVoice() {
+    override fun stop() {
         stopsCount.incrementAndGet()
         order.add("voice-stop")
+    }
+
+    override fun setUdp(udp: Boolean) {
+        this.udp.add(udp)
+    }
+
+    override fun sendPing(timestampMicros: Long) {
+        pings.add(timestampMicros)
     }
 
     override fun setKeys(keys: CryptKeys) {
@@ -85,9 +80,6 @@ class FakeVoice(
     }
     override fun setDecryptIv(iv: ByteString) = Unit
     override fun encryptIv(): ByteString = ByteString.copyFrom(ByteArray(16) { 7 })
-    override fun submit(command: VoiceCommand) {
-        submitted.add(command)
-    }
     override fun queueTunnelled(packet: ByteArray) {
         tunnelled.add(packet)
     }
@@ -95,6 +87,9 @@ class FakeVoice(
     override fun removeUser(session: Int) {
         removedUsers.add(session)
     }
+
+    override fun localCrypt(): CryptCounts = crypt
+    override fun bandwidth(): Int = 0
 }
 
 class FakeRoute(val order: MutableList<String>) : RouteLifecycle {

@@ -43,12 +43,13 @@ import se.lublin.humla.voice.InputMode
 import se.lublin.humla.voice.voicePolicy
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import se.lublin.humla.voice.VoicePolicy
 import se.lublin.humla.voice.VoiceSettings
 
 /**
  * Step 5a.4 intent-to-silence traversal over UDP: a live [se.lublin.humla.client.Call] mute and
  * PTT intent flows through a real [PolicyCollector] into the production
- * [se.lublin.humla.voice.VoiceEngine.setPolicy] path (no `*ForTests` seams
+ * [se.lublin.humla.voice.VoiceEngine.setPolicy] path (no test policy
  * on the sender), and the receiver measures silence and recovery.
  *
  * Complements `voiceGatingMutesDeafensAndPtt` (synthetic gate, tunnel):
@@ -57,6 +58,9 @@ import se.lublin.humla.voice.VoiceSettings
  */
 @Category(MurmurInterop::class)
 class MurmurVoiceGateInteropTest {
+    /** The last policy the collector handed to voice. */
+    @Volatile private var sentPolicy: VoicePolicy? = null
+
     private var server: MurmurTestServer? = null
     private val open: MutableList<CallHandle> = ArrayList()
     private val tempStores: MutableList<Path> = ArrayList()
@@ -103,7 +107,7 @@ class MurmurVoiceGateInteropTest {
         val senderVoice = senderHandle.voice
         // Receiver side keeps the test filter (this test pins the sender
         // gate; receiver filtering is pinned by the sender-filter suite).
-        receiverVoice.setFilterForTests(intArrayOf(), intArrayOf(senderId))
+        receiverHandle.filter(intArrayOf(), intArrayOf(senderId))
 
         // Production sender path: the policy mapping over the live session
         // state into the production setPolicy (serialized on the voice
@@ -128,7 +132,10 @@ class MurmurVoiceGateInteropTest {
             try {
                 combine(senderSession.sessionState, settingsFlow, ::voicePolicy)
                     .distinctUntilChanged()
-                    .collect { senderVoice.setPolicy(it) }
+                    .collect {
+                        sentPolicy = it
+                        senderVoice.setPolicy(it)
+                    }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
             }
@@ -142,7 +149,7 @@ class MurmurVoiceGateInteropTest {
             }
         }
         try {
-            assertGate(senderVoice, true, "collector opens gate for synced unmuted session")
+            assertGate(true, "collector opens gate for synced unmuted session")
             // Baseline over UDP through the real collector-fed gate.
             captureSine(senderVoice, 30)
             assertPeak(receiverVoice, true, "open gate transmits over UDP")
@@ -150,7 +157,7 @@ class MurmurVoiceGateInteropTest {
             // Mute via session intent: desired mute closes transmitAllowed
             // without waiting for the server echo.
             senderSession.setSelfMuteDeaf(true, false)
-            assertGate(senderVoice, false, "session mute closes gate")
+            assertGate(false, "session mute closes gate")
             drain(receiverVoice)
             // Skip the first second: mute-edge terminator + PLC tail must
             // drain before silence is pinned.
@@ -159,21 +166,21 @@ class MurmurVoiceGateInteropTest {
 
             // Recovery through the same intent path.
             senderSession.setSelfMuteDeaf(false, false)
-            assertGate(senderVoice, true, "unmute reopens gate")
+            assertGate(true, "unmute reopens gate")
             captureSine(senderVoice, 30)
             assertPeak(receiverVoice, true, "unmuted gate transmits again")
 
             // Deafen via session intent: the transmit gate closes the same
             // way (server echo of self-deafen always closes it).
             senderSession.setSelfMuteDeaf(false, true)
-            assertGate(senderVoice, false, "session deafen closes gate")
+            assertGate(false, "session deafen closes gate")
             drain(receiverVoice)
             skip(receiverVoice, 1)
             assertPeak(receiverVoice, false, "deafened gate stays silent on UDP")
 
             // Recovery through the same intent path.
             senderSession.setSelfMuteDeaf(false, false)
-            assertGate(senderVoice, true, "undeafen reopens gate")
+            assertGate(true, "undeafen reopens gate")
             captureSine(senderVoice, 30)
             assertPeak(receiverVoice, true, "undeafened gate transmits again")
 
@@ -181,12 +188,12 @@ class MurmurVoiceGateInteropTest {
             settingsFlow.value =
                 settingsFlow.value.copy(inputMode = InputMode.PUSH_TO_TALK)
             // The settings hop flows through the same collector + facade.
-            assertGatePtt(senderVoice, false, "PTT idle closes transmission")
+            assertGatePtt(false, "PTT idle closes transmission")
             drain(receiverVoice)
             skip(receiverVoice, 1)
             assertPeak(receiverVoice, false, "PTT idle stays silent")
             senderSession.setPtt(true)
-            assertGatePtt(senderVoice, true, "PTT pressed opens transmission")
+            assertGatePtt(true, "PTT pressed opens transmission")
             captureSine(senderVoice, 30)
             assertPeak(receiverVoice, true, "PTT pressed transmits")
             senderSession.setPtt(false)
@@ -206,20 +213,20 @@ class MurmurVoiceGateInteropTest {
         }
     }
 
-    private fun assertGate(voice: se.lublin.humla.voice.VoiceEngine, open: Boolean, what: String) {
+    private fun assertGate(open: Boolean, what: String) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         while (System.nanoTime() < deadline) {
-            val latest = voice.latestPolicy.value
+            val latest = sentPolicy
             if (latest != null && latest.transmitAllowed == open) return
             Thread.sleep(50)
         }
         throw AssertionError("gate did not ${if (open) "open" else "close"}: $what")
     }
 
-    private fun assertGatePtt(voice: se.lublin.humla.voice.VoiceEngine, talking: Boolean, what: String) {
+    private fun assertGatePtt(talking: Boolean, what: String) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
         while (System.nanoTime() < deadline) {
-            val latest = voice.latestPolicy.value
+            val latest = sentPolicy
             if (latest != null && latest.transmitAllowed && latest.pttPressed == talking) return
             Thread.sleep(50)
         }

@@ -35,8 +35,6 @@ import se.lublin.humla.net.ConnectException
 import se.lublin.humla.net.HandshakeFailure
 import se.lublin.humla.net.HumlaTCPMessageType
 import se.lublin.humla.net.UdpFormat
-import se.lublin.humla.net.VoiceCommand
-import se.lublin.humla.net.VoiceEvent
 import se.lublin.humla.protobuf.Mumble
 import se.lublin.humla.state.SessionEvent
 import se.lublin.humla.state.SessionEventRecord
@@ -66,7 +64,6 @@ class CallTest {
             dispatcher = dispatcher,
             connector = connector,
             voice = voice,
-            voiceLifecycle = voice,
             route = route,
             networkAvailable = network,
             localFactsStore = store,
@@ -119,7 +116,7 @@ class CallTest {
         assertEquals(listOf("route-start", "voice-start"), rig.order)
         // Version 1.5 fixes the protobuf UDP format.
         assertEquals(listOf(UdpFormat.PROTOBUF), rig.voice.startFormats)
-        assertTrue(VoiceCommand.SetVoiceRoute(true) in rig.voice.submitted)
+        assertEquals(listOf(true), rig.voice.udp)
         assertEquals(1, rig.wire.sentOf<Mumble.Ping>(HumlaTCPMessageType.Ping).size)
         assertEquals("127.0.0.1", rig.call.stats.value?.host)
     }
@@ -128,9 +125,9 @@ class CallTest {
         val rig = Rig(this)
         rig.connect(testTarget(forceTcp = true))
         rig.sync()
-        assertTrue(VoiceCommand.SetVoiceRoute(false) in rig.voice.submitted)
+        assertEquals(listOf(false), rig.voice.udp)
         assertEquals(1, rig.wire.sentOf<Mumble.UDPTunnel>(HumlaTCPMessageType.UDPTunnel).size)
-        assertTrue(rig.voice.submitted.none { it is VoiceCommand.SendPing })
+        assertTrue(rig.voice.pings.isEmpty())
     }
 
     @Test fun keepalivePingsFastThenSlow() = runTest {
@@ -162,20 +159,20 @@ class CallTest {
         advanceTimeBy(20_001)
         rig.deliver(HumlaTCPMessageType.Ping, ping)
         assertEquals(false, rig.call.stats.value?.usingUdp)
-        assertEquals(VoiceCommand.SetVoiceRoute(false), rig.voice.submitted.last { it is VoiceCommand.SetVoiceRoute })
+        assertEquals(false, rig.voice.udp.last())
         assertEquals(1, rig.wire.sentOf<Mumble.UDPTunnel>(HumlaTCPMessageType.UDPTunnel).size)
 
-        rig.voice.statusFlow.value = rig.voice.statusFlow.value.copy(localCrypt = CryptCounts(4, 0, 0, 0))
+        rig.voice.crypt = CryptCounts(4, 0, 0, 0)
         rig.deliver(HumlaTCPMessageType.Ping, ping.toBuilder().setGood(4).build())
         assertEquals(true, rig.call.stats.value?.usingUdp)
-        assertEquals(VoiceCommand.SetVoiceRoute(true), rig.voice.submitted.last { it is VoiceCommand.SetVoiceRoute })
+        assertEquals(true, rig.voice.udp.last())
     }
 
     @Test fun udpUnavailableTunnelsAndWarns() = runTest {
         val rig = Rig(this)
         rig.connect()
         rig.sync()
-        rig.voice.emit(VoiceEvent.UdpUnavailable)
+        rig.voice.listener!!.onUdpUnavailable()
         runCurrent()
         assertEquals(false, rig.call.stats.value?.usingUdp)
         assertTrue(rig.events.any { it.event is SessionEvent.ConnectionWarning })

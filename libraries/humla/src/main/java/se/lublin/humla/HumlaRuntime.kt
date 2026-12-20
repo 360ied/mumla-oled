@@ -207,7 +207,6 @@ class HumlaRuntime private constructor(
                 dispatcher = callDispatcher,
                 connector = edges.connector,
                 voice = voice,
-                voiceLifecycle = voice,
                 route = route,
                 networkAvailable = networkAvailable,
                 localFactsStore = inputs.localFacts,

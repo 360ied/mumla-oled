@@ -44,12 +44,8 @@ import se.lublin.humla.net.Connection
 import se.lublin.humla.net.Connector
 import se.lublin.humla.net.CryptKeys
 import se.lublin.humla.net.HumlaTCPMessageType
-import se.lublin.humla.net.ProtobufMessages
 import se.lublin.humla.net.UdpFormat
-import se.lublin.humla.net.VoiceCommand
-import se.lublin.humla.net.VoiceEvent
 import se.lublin.humla.net.VoiceLink
-import se.lublin.humla.net.VoiceStatus
 import se.lublin.humla.net.Wire
 import se.lublin.humla.protobuf.Mumble
 import se.lublin.humla.state.SessionEvent
@@ -85,7 +81,7 @@ import java.time.Clock
 /**
  * The call: connection, session state, keepalive, UDP health, and
  * reconnect, owned by one serial dispatcher. Server messages, intents,
- * voice events, and timers all run on it, so every rule below is plain
+ * voice callbacks, and timers all run on it, so every rule below is plain
  * sequential code over plain fields. The UI reads the published flows.
  */
 class Call(
@@ -93,7 +89,6 @@ class Call(
     dispatcher: CoroutineDispatcher,
     private val connector: Connector,
     private val voice: VoiceLink,
-    private val voiceLifecycle: VoiceLifecycle,
     private val route: RouteLifecycle,
     networkAvailable: Flow<Unit>,
     private val localFactsStore: LocalFactsStore,
@@ -130,8 +125,21 @@ class Call(
         scope.launch {
             networkAvailable.collect { if (_state.value is ClientState.Reconnecting) retry() }
         }
-        scope.launch { voice.events.collect { link?.onVoiceEvent(it) } }
-        scope.launch { voice.status.collect { link?.onVoiceStatus(it) } }
+        voice.listener = object : VoiceLink.Listener {
+            override fun onUdpPing(timestampMicros: Long, serverVersionV2: Long?, maxBandwidth: Int?) {
+                link?.onUdpPing(timestampMicros, serverVersionV2, maxBandwidth)
+            }
+
+            override fun onCryptResyncNeeded() {
+                link?.send(HumlaTCPMessageType.CryptSetup, Mumble.CryptSetup.getDefaultInstance())
+            }
+
+            override fun onUdpUnavailable() {
+                val l = link ?: return
+                l.switchToTunnel("voice reported UDP unavailable")
+                l.emit(listOf(SessionEvent.ConnectionWarning("UDP unavailable, switched to TCP")))
+            }
+        }
     }
 
     fun connect(target: ConnectTarget) {
@@ -256,7 +264,7 @@ class Call(
         // Also wakes a reader parked on a full inbox.
         l.inbox.cancel()
         val wire = l.wire ?: return
-        runCatching { voiceLifecycle.stopVoice() }
+        runCatching { voice.stop() }
         runCatching { route.sessionEnded() }
         wire.close()
         _sessionState.value = emptySessionState()
@@ -560,7 +568,7 @@ class Call(
                         return
                     }
                     // After this user's queued tunnelled voice, on the same thread.
-                    runCatching { voice.removeUser(msg.session) }
+                    voice.removeUser(msg.session)
                     val users = s.server.users
                     val actor = if (msg.hasActor()) users[msg.actor]?.name else null
                     apply(applyUserRemove(s, msg, users[msg.session]?.name, actor))
@@ -608,26 +616,25 @@ class Call(
             val format = udpFormat ?: UdpFormat.DEFAULT
             udpFormat = format
             runCatching { route.sessionStarted() }
-            runCatching { voiceLifecycle.startVoice(w.host, w.port, format, cryptKeys) }
-            voice.submit(VoiceCommand.SetVoiceRoute(usingUdp))
+            runCatching { voice.start(w.host, w.port, format, cryptKeys) }
+            voice.setUdp(usingUdp)
             if (target.forceTcp) send(HumlaTCPMessageType.UDPTunnel, Connection.tunnelRequest())
             if (link !== this) return
             pingJob = scope.launch {
                 while (true) {
                     ping()
-                    delay(nextPingDelaySeconds(elapsedMicros(), stats.remoteCrypt.good, localGood(), usingUdp, target.forceTcp) * 1000L)
+                    delay(nextPingDelaySeconds(elapsedMicros(), stats.remoteCrypt.good, stats.localCrypt.good, usingUdp, target.forceTcp) * 1000L)
                 }
             }
             if (facts.selfMuted || facts.selfDeafened) selfMuteDeaf(facts.selfMuted, facts.selfDeafened)
         }
 
-        fun localGood(): Int = voice.status.value.localCrypt.good
-
         fun ping() {
             if (link !== this) return
             val t = elapsedMicros()
-            if (!target.forceTcp) voice.submit(VoiceCommand.SendPing(t))
-            val local = voice.status.value.localCrypt
+            if (!target.forceTcp) voice.sendPing(t)
+            val local = voice.localCrypt()
+            updateStats(stats.copy(localCrypt = local, currentBandwidth = voice.bandwidth()))
             send(
                 HumlaTCPMessageType.Ping,
                 Mumble.Ping.newBuilder().setTimestamp(t).setGood(local.good).setLate(local.late)
@@ -639,13 +646,13 @@ class Call(
             val elapsed = elapsedMicros()
             val remote = CryptCounts(msg.good, msg.late, msg.lost, msg.resync)
             updateStats(stats.copy(tcpLatencyMicros = elapsed - msg.timestamp, remoteCrypt = remote))
-            val local = localGood()
+            val local = voice.localCrypt().good
             if ((remote.good == 0 || local == 0) && usingUdp && elapsed > UDP_GIVEUP_MICROS) {
                 switchToTunnel("no good packets (remote=${remote.good} local=$local)")
             } else if (!target.forceTcp && !usingUdp && remote.good > 3 && local > 3) {
                 usingUdp = true
                 updateStats(stats.copy(usingUdp = true))
-                voice.submit(VoiceCommand.SetVoiceRoute(true))
+                voice.setUdp(true)
                 logger.fine("Switching back to UDP mode")
             }
         }
@@ -654,7 +661,7 @@ class Call(
             if (!usingUdp) return
             usingUdp = false
             updateStats(stats.copy(usingUdp = false))
-            voice.submit(VoiceCommand.SetVoiceRoute(false))
+            voice.setUdp(false)
             logger.info("Switching to TCP mode ($reason)")
             send(HumlaTCPMessageType.UDPTunnel, Connection.tunnelRequest())
         }
@@ -679,31 +686,14 @@ class Call(
             }
         }
 
-        fun onVoiceEvent(event: VoiceEvent) {
+        fun onUdpPing(timestampMicros: Long, serverVersionV2: Long?, maxBandwidth: Int?) {
             if (wire == null) return
-            when (event) {
-                is VoiceEvent.UdpPing -> {
-                    updateStats(stats.copy(udpLatencyMicros = elapsedMicros() - event.timestampMicros))
-                    // Protobuf pings may carry the server version and bandwidth cap.
-                    var info = s.server.info
-                    event.serverVersionV2?.let { info = info.copy(versionV2 = it) }
-                    event.maxBandwidth?.let { info = info.copy(maxBandwidth = it) }
-                    if (info != s.server.info) update(s.copy(server = s.server.copy(info = info)))
-                }
-                is VoiceEvent.CryptResyncRequested ->
-                    send(HumlaTCPMessageType.CryptSetup, Mumble.CryptSetup.getDefaultInstance())
-                is VoiceEvent.UdpUnavailable -> {
-                    switchToTunnel("voice reported UDP unavailable")
-                    emit(listOf(SessionEvent.ConnectionWarning("UDP unavailable, switched to TCP")))
-                }
-                is VoiceEvent.PipelineError, is VoiceEvent.EncoderLimited -> Unit
-            }
-        }
-
-        fun onVoiceStatus(v: VoiceStatus) {
-            val bandwidth = runCatching { ProtobufMessages.calculateAudioBandwidth(v.bitrate, v.framesPerPacket) }
-                .getOrDefault(stats.currentBandwidth)
-            updateStats(stats.copy(localCrypt = v.localCrypt, currentBandwidth = bandwidth))
+            updateStats(stats.copy(udpLatencyMicros = elapsedMicros() - timestampMicros))
+            // Protobuf pings may carry the server version and bandwidth cap.
+            var info = s.server.info
+            serverVersionV2?.let { info = info.copy(versionV2 = it) }
+            maxBandwidth?.let { info = info.copy(maxBandwidth = it) }
+            if (info != s.server.info) update(s.copy(server = s.server.copy(info = info)))
         }
 
         fun selfMuteDeaf(mute: Boolean, deaf: Boolean) {

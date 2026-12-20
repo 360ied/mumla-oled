@@ -285,12 +285,12 @@ public class MurmurConnectTest {
         final int bobId = bobSession.getSessionState().getValue().getServer().getSelfSession();
         InteropClient.awaitUser(recovered, "InteropBob", "receiver sees sender after restart");
         final se.lublin.humla.voice.VoiceEngine receiverVoice = aliceHandle.getVoice();
-        receiverVoice.setFilterForTests(new int[0], new int[]{bobId});
+        aliceHandle.filter(new int[0], new int[]{bobId});
         // The sender drives the native capture entry directly; capture
         // tunnels through the live session transport (wired in
         // InteropClient), and the receiver renders the shared engine.
         final se.lublin.humla.voice.VoiceEngine senderVoice = bobHandle.getVoice();
-        senderVoice.setFilterForTests(new int[0], new int[0]);
+        bobHandle.filter(new int[0], new int[0]);
         short[] sine = new short[480];
         for (int i = 0; i < sine.length; i++) {
             sine[i] = (short) (10000.0 * Math.sin(2.0 * Math.PI * 440.0 * i / 48000.0));
@@ -502,9 +502,9 @@ public class MurmurConnectTest {
         // plus an open gate for the sender so its capture transmits without
         // a collector.
         final se.lublin.humla.voice.VoiceEngine receiverVoice = receiverHandle.getVoice();
-        receiverVoice.setFilterForTests(new int[0], new int[]{senderId});
+        receiverHandle.filter(new int[0], new int[]{senderId});
         final se.lublin.humla.voice.VoiceEngine senderVoice = senderHandle.getVoice();
-        senderVoice.setFilterForTests(new int[0], new int[0]);
+        senderHandle.filter(new int[0], new int[0]);
         // 30 frames of 440 Hz sine at 48 kHz: continuous mode transmits
         // everything, so encoding needs no VAD warmup. Capture tunnels via
         // InteropClient's sink and the receiver renders the shared engine.
@@ -549,8 +549,8 @@ public class MurmurConnectTest {
         // same native path.
         final int receiverId = receiverSession.getSessionState().getValue().getServer().getSelfSession();
         InteropClient.awaitUser(senderSession, "InteropAlice", "sender sees receiver");
-        senderVoice.setFilterForTests(new int[0], new int[]{receiverId});
-        receiverVoice.setFilterForTests(new int[0], new int[0]);
+        senderHandle.filter(new int[0], new int[]{receiverId});
+        receiverHandle.filter(new int[0], new int[0]);
         for (int i = 0; i < 30; i++) {
             receiverVoice.captureFrame(sine, 0, sine.length);
         }
@@ -593,9 +593,9 @@ public class MurmurConnectTest {
         InteropClient.awaitUsingUdp(senderSession, true, "sender on UDP", 15L);
 
         final se.lublin.humla.voice.VoiceEngine receiverVoice = receiverHandle.getVoice();
-        receiverVoice.setFilterForTests(new int[0], new int[]{senderId});
+        receiverHandle.filter(new int[0], new int[]{senderId});
         final se.lublin.humla.voice.VoiceEngine senderVoice = senderHandle.getVoice();
-        senderVoice.setFilterForTests(new int[0], new int[0]);
+        senderHandle.filter(new int[0], new int[0]);
         short[] sine = new short[480];
         for (int i = 0; i < sine.length; i++) {
             sine[i] = (short) (10000.0 * Math.sin(2.0 * Math.PI * 440.0 * i / 48000.0));
@@ -629,10 +629,10 @@ public class MurmurConnectTest {
         }
         assertTrue("render must report the sender talking", sawSender);
         // Both directions over UDP: reverse Alice -> Bob through the same
-        // native path (sender gate already open via setFilterForTests).
+        // native path (sender gate already open via filter).
         final int receiverId = receiverSession.getSessionState().getValue().getServer().getSelfSession();
-        senderVoice.setFilterForTests(new int[0], new int[]{receiverId});
-        receiverVoice.setFilterForTests(new int[0], new int[0]);
+        senderHandle.filter(new int[0], new int[]{receiverId});
+        receiverHandle.filter(new int[0], new int[0]);
         for (int i = 0; i < 30; i++) {
             receiverVoice.captureFrame(sine, 0, sine.length);
         }
@@ -672,9 +672,9 @@ public class MurmurConnectTest {
         final int senderId = senderSession.getSessionState().getValue().getServer().getSelfSession();
         InteropClient.awaitUser(receiverSession, "InteropBob", "receiver sees sender");
         final se.lublin.humla.voice.VoiceEngine receiverVoice = receiverHandle.getVoice();
-        receiverVoice.setFilterForTests(new int[0], new int[]{senderId});
+        receiverHandle.filter(new int[0], new int[]{senderId});
         final se.lublin.humla.voice.VoiceEngine senderVoice = senderHandle.getVoice();
-        senderVoice.setFilterForTests(new int[0], new int[0]);
+        senderHandle.filter(new int[0], new int[0]);
         short[] sine = new short[480];
         for (int i = 0; i < sine.length; i++) {
             sine[i] = (short) (10000.0 * Math.sin(2.0 * Math.PI * 440.0 * i / 48000.0));
@@ -709,7 +709,7 @@ public class MurmurConnectTest {
         // Mute closes the gate: terminator only, then silence. Push a closed
         // gate (transmitAllowed false) and capture; the receiver must stay
         // silent (peak <= 100) over 3 s of render.
-        senderVoice.setGateForTests(false, false);
+        senderHandle.gate(false, false);
         for (int i = 0; i < 30; i++) {
             senderVoice.captureFrame(sine, 0, sine.length);
         }
@@ -736,7 +736,7 @@ public class MurmurConnectTest {
         assertTrue("muted gate must stay silent, peak=" + mutePeak + " self=" + muteSelf, mutePeak <= 100);
         // Deafen closes the same gate (server also stops forwarding, but the
         // client-side gate is what this pins): same closed gate stays silent.
-        senderVoice.setGateForTests(false, false);
+        senderHandle.gate(false, false);
         for (int i = 0; i < 10; i++) {
             senderVoice.captureFrame(sine, 0, sine.length);
         }
@@ -760,8 +760,8 @@ public class MurmurConnectTest {
         assertTrue("deafened gate must stay silent, peak=" + deafPeak, deafPeak <= 100);
         // Push-to-talk: PTT mode with pttPressed false stays silent; pressed
         // transmits. Settings switch to PTT, gate carries pttPressed.
-        senderVoice.setSettingsForTests(se.lublin.humla.voice.InputMode.PUSH_TO_TALK, false);
-        senderVoice.setGateForTests(true, false);
+        senderHandle.pushToTalk();
+        senderHandle.gate(true, false);
         for (int i = 0; i < 10; i++) {
             senderVoice.captureFrame(sine, 0, sine.length);
         }
@@ -783,7 +783,7 @@ public class MurmurConnectTest {
             }
         }
         assertTrue("PTT idle must stay silent, peak=" + pttIdlePeak, pttIdlePeak <= 100);
-        senderVoice.setGateForTests(true, true);
+        senderHandle.gate(true, true);
         for (int i = 0; i < 30; i++) {
             senderVoice.captureFrame(sine, 0, sine.length);
         }

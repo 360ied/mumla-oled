@@ -17,27 +17,7 @@
 
 package se.lublin.humla.client
 
-import se.lublin.humla.net.CryptKeys
-import se.lublin.humla.net.UdpFormat
-
-/**
- * Platform lifecycle boundaries the client sequences but never implements.
- * See docs/target-architecture/client.md#humlaclient.
- *
- * Android-free: small interfaces so the client runs in plain JVM tests
- * with fakes. The app wires the real VoiceEngine/RouteControl in step 4+.
- */
-interface VoiceLifecycle {
-    /**
-     * Start network voice with the session's UDP address, the UDP format,
-     * and the latest keys (null when CryptSetup has not arrived yet; the
-     * CryptSetup path installs them then). The route is not an argument:
-     * voice follows the call's `SetVoiceRoute`.
-     */
-    fun startVoice(host: String, port: Int, format: UdpFormat, keys: CryptKeys?)
-    fun stopVoice()
-}
-
+/** The audio route's side of the call: a session holds the route. */
 interface RouteLifecycle {
     fun sessionStarted()
     fun sessionEnded()

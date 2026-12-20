@@ -64,7 +64,7 @@ class VoiceEngineStreamTest {
         }
 
         fun start() {
-            engine.startVoice(
+            engine.start(
                 "example.org", 64738, UdpFormat.PROTOBUF, null,
             )
         }
@@ -90,7 +90,7 @@ class VoiceEngineStreamTest {
         h.start()
         h.ready()
         assertEquals(1, h.fake.streamOpens.size)
-        h.engine.stopVoice()
+        h.engine.stop()
         h.engine.onStreamDisconnect(1L, 0)
         assertEquals(1, h.fake.streamOpens.size)
     }
@@ -183,7 +183,6 @@ class VoiceEngineStreamTest {
         assertEquals(1, h.fake.streamStops)
         assertEquals(1, h.fake.streamCloses)
         assertTrue(h.pipelineErrors().any { it.message == "playback open failed" })
-        assertTrue(h.engine.status.value.running) // session stays up
     }
 
     @Test
