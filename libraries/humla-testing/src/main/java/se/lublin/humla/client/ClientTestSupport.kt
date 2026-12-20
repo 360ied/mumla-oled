@@ -22,8 +22,6 @@ import com.google.protobuf.MessageLite
 import java.util.Collections
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,22 +29,20 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import se.lublin.humla.net.ConnectParams
+import se.lublin.humla.net.Connector
 import se.lublin.humla.net.CryptKeys
 import se.lublin.humla.net.HumlaTCPMessageType
-import se.lublin.humla.net.Inbound
-import se.lublin.humla.net.Transport
-import se.lublin.humla.net.TransportFactory
-import se.lublin.humla.net.TransportStats
 import se.lublin.humla.net.UdpFormat
 import se.lublin.humla.net.VoiceCommand
 import se.lublin.humla.net.VoiceEvent
 import se.lublin.humla.net.VoiceLink
 import se.lublin.humla.net.VoiceStatus
+import se.lublin.humla.net.Wire
 import se.lublin.humla.protobuf.Mumble
 
 /**
- * Fakes and the per-step invariant harness shared by the client and session
- * virtual-time tests (docs/target-architecture/testing.md#virtual-time-tests).
+ * Fakes shared by the call's virtual-time tests and the app's container tests.
  */
 
 /** Voice link and lifecycle in one; lifecycle calls go to the shared [order] log. */
@@ -61,8 +57,15 @@ class FakeVoice(
 
     private val _events = MutableSharedFlow<VoiceEvent>(extraBufferCapacity = 64)
     override val events = _events.asSharedFlow()
-    private val _status = MutableStateFlow(VoiceStatus.initial())
-    override val status: StateFlow<VoiceStatus> = _status.asStateFlow()
+    val statusFlow = MutableStateFlow(VoiceStatus.initial())
+    override val status: StateFlow<VoiceStatus> = statusFlow.asStateFlow()
+    val submitted: MutableList<VoiceCommand> = Collections.synchronizedList(ArrayList())
+    val removedUsers: MutableList<Int> = Collections.synchronizedList(ArrayList())
+    var lastKeys: CryptKeys? = null
+
+    fun emit(event: VoiceEvent) {
+        check(_events.tryEmit(event))
+    }
 
     val startFormats: MutableList<UdpFormat> = Collections.synchronizedList(ArrayList())
 
@@ -77,15 +80,21 @@ class FakeVoice(
         order.add("voice-stop")
     }
 
-    override fun setKeys(keys: CryptKeys) = Unit
+    override fun setKeys(keys: CryptKeys) {
+        lastKeys = keys
+    }
     override fun setDecryptIv(iv: ByteString) = Unit
-    override fun encryptIv(): ByteString = ByteString.EMPTY
-    override fun submit(command: VoiceCommand) = Unit
+    override fun encryptIv(): ByteString = ByteString.copyFrom(ByteArray(16) { 7 })
+    override fun submit(command: VoiceCommand) {
+        submitted.add(command)
+    }
     override fun queueTunnelled(packet: ByteArray) {
         tunnelled.add(packet)
     }
 
-    override fun removeUser(session: Int) = Unit
+    override fun removeUser(session: Int) {
+        removedUsers.add(session)
+    }
 }
 
 class FakeRoute(val order: MutableList<String>) : RouteLifecycle {
@@ -103,44 +112,52 @@ class FakeRoute(val order: MutableList<String>) : RouteLifecycle {
     }
 }
 
-class FakeTransport(
-    val usingUdp: Boolean = true,
-) : Transport {
-    val inboundChannel = Channel<Inbound>(1024)
-    override val inbound = inboundChannel
-    private val _stats = MutableStateFlow(TransportStats.initial(usingUdp))
-    override val stats: StateFlow<TransportStats> = _stats.asStateFlow()
-    private val _keys = MutableStateFlow<CryptKeys?>(null)
-    override val cryptKeys: StateFlow<CryptKeys?> = _keys.asStateFlow()
-    private val done = CompletableDeferred<ClientError>()
-    override val failure: kotlinx.coroutines.Deferred<ClientError> get() = done
+/**
+ * A control channel the test drives: [deliver] plays a server message to
+ * the call, [fail] drops the connection, [sent] records what the call wrote.
+ * Deliveries before the call starts reading are held, like socket buffers.
+ */
+class FakeWire(
+    override val host: String = "127.0.0.1",
+    override val port: Int = 64738,
+) : Wire {
+    private var sink: Wire.Sink? = null
+    private val held = ArrayList<(Wire.Sink) -> Unit>()
     val sent = Collections.synchronizedList(ArrayList<Pair<HumlaTCPMessageType, MessageLite>>())
-    var closed = false
-    var keepaliveStarts = 0
-    val keepaliveStarted: Boolean get() = keepaliveStarts > 0
-    override val remoteHost: String = "127.0.0.1"
-    override val remotePort: Int = 64738
-    // Non-default, so tests can see it forwarded to voice at start.
-    override var udpFormat: UdpFormat = UdpFormat.PROTOBUF
+    val tunnelled = Collections.synchronizedList(ArrayList<ByteArray>())
+    @Volatile var closed = false
+    override fun start(sink: Wire.Sink) {
+        val pending = synchronized(held) {
+            this.sink = sink
+            held.toList().also { held.clear() }
+        }
+        pending.forEach { it(sink) }
+    }
 
-    override fun send(message: MessageLite, type: HumlaTCPMessageType) {
+    private fun play(action: (Wire.Sink) -> Unit) {
+        val current = synchronized(held) { sink ?: null.also { held.add(action) } }
+        if (current != null) action(current)
+    }
+
+    override fun send(type: HumlaTCPMessageType, message: MessageLite) {
         sent.add(type to message)
     }
 
-    override fun sendTunnelled(packet: ByteArray) = Unit
+    override fun sendTunnel(packet: ByteArray) {
+        tunnelled.add(packet)
+    }
 
     override fun close() {
         closed = true
-        inboundChannel.close()
     }
 
-    override fun startKeepalive() {
-        keepaliveStarts += 1
-    }
+    fun deliver(type: HumlaTCPMessageType, message: MessageLite) = play { it.onMessage(type, message) }
 
-    fun fail(error: ClientError) {
-        done.complete(error)
-    }
+    fun deliver(message: Pair<HumlaTCPMessageType, MessageLite>) = deliver(message.first, message.second)
+
+    fun deliverTunnel(packet: ByteArray) = play { it.onTunnel(packet) }
+
+    fun fail(error: ClientError) = play { it.onFailed(error) }
 
     /** Messages of [type] sent so far, in order. */
     @Suppress("UNCHECKED_CAST")
@@ -148,62 +165,26 @@ class FakeTransport(
         synchronized(sent) { sent.filter { it.first == type }.map { it.second as T } }
 }
 
-class FakeFactory(
-    var transports: ArrayDeque<FakeTransport> = ArrayDeque(),
-    var throwOnCreate: Throwable? = null,
-    var createGate: CompletableDeferred<Unit>? = null,
-    var swallowGateCancel: Boolean = false,
-    val created: MutableList<CreateArgs> = Collections.synchronizedList(ArrayList()),
-) : TransportFactory {
-    data class CreateArgs(
-        val host: String,
-        val port: Int,
-        val certSize: Int?,
-        val trustPath: String?,
-        val trustPassword: String?,
-        val trustFormat: String?,
-        val forceTcp: Boolean,
-    )
+/** Hands out queued [FakeWire]s (fresh ones when empty), or throws [throwOnConnect]. */
+class FakeConnector(
+    val wires: ArrayDeque<FakeWire> = ArrayDeque(),
+    var throwOnConnect: Throwable? = null,
+    var gate: CompletableDeferred<Unit>? = null,
+) : Connector {
+    val connects: MutableList<ConnectParams> = Collections.synchronizedList(ArrayList())
+    val opened: MutableList<FakeWire> = Collections.synchronizedList(ArrayList())
 
-    override suspend fun create(
-        parentScope: CoroutineScope,
-        host: String,
-        port: Int,
-        certificate: ByteArray?,
-        certificatePassword: String?,
-        trustStorePath: String?,
-        trustStorePassword: String?,
-        trustStoreFormat: String?,
-        forceTcp: Boolean,
-        voice: VoiceLink,
-    ): Transport {
-        created.add(
-            CreateArgs(
-                host, port, certificate?.size, trustStorePath,
-                trustStorePassword, trustStoreFormat, forceTcp,
-            ),
-        )
-        val gate = createGate
-        if (gate != null) {
-            try {
-                gate.await()
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                if (!swallowGateCancel) throw e
-            }
-        }
-        val ex = throwOnCreate
-        if (ex != null) throw ex
-        return if (transports.isNotEmpty()) transports.removeFirst() else FakeTransport(!forceTcp)
+    override suspend fun connect(params: ConnectParams): Wire {
+        connects.add(params)
+        gate?.await()
+        throwOnConnect?.let { throw it }
+        val wire = synchronized(wires) { wires.removeFirstOrNull() } ?: FakeWire()
+        opened.add(wire)
+        return wire
     }
-}
 
-class FakeNetwork : NetworkMonitor {
-    private val _available = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
-    override val available = _available.asSharedFlow()
-
-    suspend fun emitAvailable() {
-        _available.emit(Unit)
-    }
+    /** The most recently opened wire. */
+    val last: FakeWire get() = opened.last()
 }
 
 fun testTarget(forceTcp: Boolean = true, username: String = "alice"): ConnectTarget = ConnectTarget(
@@ -249,65 +230,25 @@ fun reject(reason: String = "bad pw"): Mumble.Reject = Mumble.Reject.newBuilder(
     .build()
 
 /**
- * The sync sequence a Murmur server sends after Authenticate, as the session
- * sees it (CryptSetup and Ping are consumed by the transport). Self is
- * session 1 in channel 0.
+ * The sync sequence a Murmur server sends after Authenticate (without
+ * CryptSetup). Self is session 1 in channel 0.
  */
-fun syncSequence(selfName: String = "alice"): List<Inbound.Message> = listOf(
-    Inbound.Message(
-        HumlaTCPMessageType.Version,
+fun syncSequence(selfName: String = "alice"): List<Pair<HumlaTCPMessageType, MessageLite>> = listOf(
+    HumlaTCPMessageType.Version to
         Mumble.Version.newBuilder().setVersionV2(0x0001000500000000L).setRelease("1.5").build(),
-    ),
-    Inbound.Message(
-        HumlaTCPMessageType.CodecVersion,
+    HumlaTCPMessageType.CodecVersion to
         Mumble.CodecVersion.newBuilder().setAlpha(0).setBeta(0).setPreferAlpha(true).setOpus(true).build(),
-    ),
-    Inbound.Message(HumlaTCPMessageType.ChannelState, channelState(0, "Root")),
-    Inbound.Message(HumlaTCPMessageType.ChannelState, channelState(1, "Lobby", parent = 0)),
-    Inbound.Message(
-        HumlaTCPMessageType.PermissionQuery,
+    HumlaTCPMessageType.ChannelState to channelState(0, "Root"),
+    HumlaTCPMessageType.ChannelState to channelState(1, "Lobby", parent = 0),
+    HumlaTCPMessageType.PermissionQuery to
         Mumble.PermissionQuery.newBuilder().setChannelId(0).setPermissions(0x1).build(),
-    ),
-    Inbound.Message(HumlaTCPMessageType.UserState, userState(2, "bob", 1)),
-    Inbound.Message(HumlaTCPMessageType.UserState, userState(1, selfName, 0)),
-    Inbound.Message(HumlaTCPMessageType.ServerSync, serverSync(1)),
-    Inbound.Message(
-        HumlaTCPMessageType.ServerConfig,
+    HumlaTCPMessageType.UserState to userState(2, "bob", 1),
+    HumlaTCPMessageType.UserState to userState(1, selfName, 0),
+    HumlaTCPMessageType.ServerSync to serverSync(1),
+    HumlaTCPMessageType.ServerConfig to
         Mumble.ServerConfig.newBuilder().setAllowHtml(true).setMessageLength(5000).build(),
-    ),
 )
 
-
-/** No-op voice lifecycle for the client's JVM tests. */
-class NoopVoiceLifecycle : VoiceLifecycle {
-    private val startsCount = java.util.concurrent.atomic.AtomicInteger(0)
-    private val stopsCount = java.util.concurrent.atomic.AtomicInteger(0)
-    val starts: Int get() = startsCount.get()
-    val stops: Int get() = stopsCount.get()
-
-    override fun startVoice(host: String, port: Int, format: UdpFormat, keys: CryptKeys?) {
-        startsCount.incrementAndGet()
-    }
-
-    override fun stopVoice() {
-        stopsCount.incrementAndGet()
-    }
-}
-
-class NoopRouteLifecycle : RouteLifecycle {
-    private val startsCount = java.util.concurrent.atomic.AtomicInteger(0)
-    private val endsCount = java.util.concurrent.atomic.AtomicInteger(0)
-    val starts: Int get() = startsCount.get()
-    val ends: Int get() = endsCount.get()
-
-    override fun sessionStarted() {
-        startsCount.incrementAndGet()
-    }
-
-    override fun sessionEnded() {
-        endsCount.incrementAndGet()
-    }
-}
 
 /** Test-only single-server store. serverId is intentionally ignored: one
  * instance holds one server's facts. */

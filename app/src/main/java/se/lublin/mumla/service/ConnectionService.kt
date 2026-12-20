@@ -97,7 +97,7 @@ class ConnectionService : Service() {
             scope = serviceScope
             serviceScope.launch {
                 combine(
-                    app.runtime.client.state,
+                    app.runtime.call.state,
                     app.connectionNotification.notification,
                 ) { state, notification -> state to notification }
                     .collect { (state, notification) -> onConnectionState(state, notification) }
@@ -141,7 +141,7 @@ class ConnectionService : Service() {
         lockedFor = null
         releaseLocks()
         try {
-            val client = applicationContext.container.runtime.client
+            val client = applicationContext.container.runtime.call
             val state = client.state.value
             if (state !is ClientState.Idle && state !is ClientState.Failed) {
                 client.disconnect()

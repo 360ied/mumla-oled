@@ -51,7 +51,7 @@ class PolicyCollector(
     /**
      * Minimal session-state source: the current session's state flow, or
      * null when disconnected. Keeps the collector Android-free and
-     * testable without HumlaClient.
+     * testable without the call.
      */
     fun interface FlowOfStates {
         fun states(): Flow<SessionState?>

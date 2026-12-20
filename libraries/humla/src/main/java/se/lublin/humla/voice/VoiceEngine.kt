@@ -61,7 +61,7 @@ import kotlin.math.min
 /**
  * Kotlin VoiceEngine facade (step 5a.4; step 5b AAudio streams).
  *
- * Implements the client's [VoiceLifecycle] and the transport's [VoiceLink].
+ * Implements the call's [VoiceLifecycle] and [VoiceLink].
  * Owns the application-scoped native voice engine (output engine, rings,
  * policy cell, UDP socket and receive thread, notifier) across sessions.
  * Takes over the service-lifetime [TalkActivity] publisher from 5a.3a.
@@ -72,9 +72,9 @@ import kotlin.math.min
  * callbacks drive render and capture natively; the JNI render and capture
  * entries exist only so host and interop tests exercise the same bodies.
  *
- * `Start` carries the session's UDP address plus the transport's
+ * `Start` carries the session's UDP address plus the call's
  * per-session decisions, fixed once: keys (when CryptSetup arrived) and
- * the UDP format fixed by the first `Version`. Voice follows the transport's
+ * the UDP format fixed by the first `Version`. Voice follows the call's
  * `SetVoiceRoute`; `Stop` stops and closes the AAudio streams first, then
  * stops native, clears both engines/rings and delivers the final empty
  * talk snapshot via the notifier (the only `talkActivity` writer), and

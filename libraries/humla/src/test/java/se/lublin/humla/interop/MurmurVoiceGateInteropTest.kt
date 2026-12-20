@@ -38,15 +38,13 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.experimental.categories.Category
 import se.lublin.humla.client.ClientState
-import se.lublin.humla.client.HumlaClient
-import se.lublin.humla.client.Session
 import se.lublin.humla.util.HumlaException
 import se.lublin.humla.voice.InputMode
 import se.lublin.humla.voice.PolicyCollector
 import se.lublin.humla.voice.VoiceSettings
 
 /**
- * Step 5a.4 intent-to-silence traversal over UDP: a live [Session] mute and
+ * Step 5a.4 intent-to-silence traversal over UDP: a live [se.lublin.humla.client.Call] mute and
  * PTT intent flows through a real [PolicyCollector] into the production
  * [se.lublin.humla.voice.VoiceEngine.setPolicy] path (no `*ForTests` seams
  * on the sender), and the receiver measures silence and recovery.
@@ -58,7 +56,7 @@ import se.lublin.humla.voice.VoiceSettings
 @Category(MurmurInterop::class)
 class MurmurVoiceGateInteropTest {
     private var server: MurmurTestServer? = null
-    private val open: MutableList<HumlaClientHandle> = ArrayList()
+    private val open: MutableList<CallHandle> = ArrayList()
     private val tempStores: MutableList<Path> = ArrayList()
 
     @Before
@@ -93,7 +91,7 @@ class MurmurVoiceGateInteropTest {
         val receiverSession = InteropClient.awaitConnected(receiverHandle.client, "receiver sync")
         val senderHandle = connectHandle("InteropBob", null, InteropClient.Voice.UDP)
         val senderSession = InteropClient.awaitConnected(senderHandle.client, "sender sync")
-        val senderId = senderSession.state.value.server.selfSession!!
+        val senderId = senderSession.sessionState.value.server.selfSession!!
         InteropClient.awaitUser(receiverSession, "InteropBob", "receiver sees sender")
         InteropClient.awaitUser(senderSession, "InteropAlice", "sender sees receiver")
         InteropClient.awaitUsingUdp(receiverSession, true, "receiver on UDP", 15L)
@@ -124,7 +122,7 @@ class MurmurVoiceGateInteropTest {
         val collectorScope =
             CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
         val collector = PolicyCollector(
-            PolicyCollector.FlowOfStates { senderSession.state },
+            PolicyCollector.FlowOfStates { senderSession.sessionState },
             settingsFlow,
             collectorScope,
         )
@@ -289,7 +287,7 @@ class MurmurVoiceGateInteropTest {
     private fun connectHandle(        username: String,
         password: String?,
         voice: InteropClient.Voice,
-    ): HumlaClientHandle {
+    ): CallHandle {
         val trustStore = trustStoreForTestCert()
         val target = InteropClient.target(
             server!!.host(), server!!.port(), username, password, trustStore,

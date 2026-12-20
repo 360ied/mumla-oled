@@ -18,6 +18,7 @@
 package se.lublin.mumla.channel
 
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,13 +41,13 @@ import android.content.Context
 import android.view.MenuItem
 import androidx.fragment.app.FragmentManager
 import se.lublin.humla.client.ClientState
-import se.lublin.humla.client.Session
 import se.lublin.humla.client.testTarget
 import se.lublin.humla.model.TalkState
 import se.lublin.humla.state.ChannelInfo
 import se.lublin.humla.state.SessionState
 import se.lublin.humla.state.UserInfo
 import se.lublin.humla.state.VoiceTargetMode
+import se.lublin.humla.state.SyncPhase
 import se.lublin.humla.state.WhisperTarget
 import se.lublin.humla.state.emptySessionState
 import se.lublin.humla.state.voiceTargetMode
@@ -65,8 +66,6 @@ class ChannelListViewModelTest {
 
     private class RecordingActions : ChannelListActions {
         val calls = ArrayList<String>()
-        var whisperResult = 3
-        var nextWhisperId = 0
 
         override fun joinChannel(channelId: Int) { calls.add("join:$channelId") }
         override fun moveUserToChannel(session: Int, channelId: Int) { calls.add("move:$session->$channelId") }
@@ -83,20 +82,13 @@ class ChannelListViewModelTest {
         override fun unlinkAllChannels(channelId: Int) { calls.add("unlinkAll:$channelId") }
         override fun setListening(channelId: Int, listening: Boolean) { calls.add("listen:$channelId:$listening") }
         override fun requestPermissions(channelId: Int) { calls.add("permissions:$channelId") }
-        override fun registerWhisperTarget(target: WhisperTarget): Int {
-            calls.add("registerWhisper:${target.channelId}")
-            nextWhisperId++
-            return whisperResult
-        }
-        override fun unregisterWhisperTarget(id: Int) { calls.add("unregisterWhisper:$id") }
-        override fun setVoiceTarget(id: Int) { calls.add("voiceTarget:$id") }
+        override fun shout(target: WhisperTarget) { calls.add("shout:${target.channelId}") }
     }
 
     private inner class Fixture(private val serverId: Long = 42L) {
         val clientState = MutableStateFlow<ClientState>(
             ClientState.Connected(
-                testTarget().copy(server = testTarget().server.copy(serverId = serverId)),
-                mock(Session::class.java),
+                testTarget().copy(server = testTarget().server.copy(serverId = serverId))
             ),
         )
         val sessionState = MutableStateFlow(syncedState())
@@ -174,6 +166,7 @@ class ChannelListViewModelTest {
         )
         return base.copy(
             server = base.server.copy(
+                phase = SyncPhase.SYNCED,
                 selfSession = 1,
                 rootPermissions = rootPermissions,
                 channels = persistentMapOf(
@@ -260,8 +253,7 @@ class ChannelListViewModelTest {
         var loads = 0
         val clientState = MutableStateFlow<ClientState>(
             ClientState.Connected(
-                testTarget().copy(server = testTarget().server.copy(serverId = 42L)),
-                mock(Session::class.java),
+                testTarget().copy(server = testTarget().server.copy(serverId = 42L))
             ),
         )
         val actions = RecordingActions()
@@ -304,8 +296,7 @@ class ChannelListViewModelTest {
         val viewModel = ChannelListViewModel(
             clientState = MutableStateFlow(
                 ClientState.Connected(
-                    testTarget().copy(server = testTarget().server.copy(serverId = 42L)),
-                    mock(Session::class.java),
+                    testTarget().copy(server = testTarget().server.copy(serverId = 42L))
                 ),
             ),
             sessionState = MutableStateFlow(syncedState()),
@@ -416,33 +407,30 @@ class ChannelListViewModelTest {
     }
 
     @Test
-    fun shoutReplacesALiveWhisperTargetFirst() = runTest {
+    fun shoutCanReplaceTheLiveWhisperTargetWhenSlotsAreFull() = runTest {
         val fixture = Fixture()
+        val full = (1..30).associateWith { WhisperTarget(5, false, false, null) }
         fixture.sessionState.value = fixture.sessionState.value.copy(
             local = fixture.sessionState.value.local.copy(
                 voiceTargetId = 2,
-                whisperTargets = persistentMapOf(
-                    2 to WhisperTarget(5, includeLinked = false, includeSubchannels = false, group = null),
-                ),
+                whisperTargets = full.toPersistentMap(),
             ),
         )
         subscribe(fixture)
-        val target = WhisperTarget(9, includeLinked = true, includeSubchannels = true, group = "g")
-        assertTrue(fixture.viewModel.shout(target))
-        assertEquals(
-            listOf("unregisterWhisper:2", "registerWhisper:9", "voiceTarget:3"),
-            fixture.actions.calls,
-        )
-        assertEquals(VoiceTargetMode.WHISPER, fixture.sessionState.value.local.voiceTargetMode())
+        assertTrue(fixture.viewModel.shout(WhisperTarget(9, includeLinked = true, includeSubchannels = true, group = "g")))
+        assertEquals(listOf("shout:9"), fixture.actions.calls)
     }
 
     @Test
-    fun shoutFailureLeavesNoVoiceTarget() = runTest {
+    fun shoutIsRefusedWhenEverySlotIsTaken() = runTest {
         val fixture = Fixture()
-        fixture.actions.whisperResult = -1
+        val full = (1..30).associateWith { WhisperTarget(5, false, false, null) }
+        fixture.sessionState.value = fixture.sessionState.value.copy(
+            local = fixture.sessionState.value.local.copy(whisperTargets = full.toPersistentMap()),
+        )
         subscribe(fixture)
         assertFalse(fixture.viewModel.shout(WhisperTarget(5, false, false, null)))
-        assertEquals(listOf("registerWhisper:5"), fixture.actions.calls)
+        assertTrue(fixture.actions.calls.isEmpty())
     }
 
     @Test

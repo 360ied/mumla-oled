@@ -136,23 +136,3 @@ fun applyUnregisterWhisperIntent(state: SessionState, id: Int): IntentResult {
         state.copy(local = state.local.copy(whisperTargets = state.local.whisperTargets.removing(id))),
     )
 }
-
-/** setListeningVolume: records last-sent volume; caller sends the UserState. */
-fun applyListeningVolumeIntent(state: SessionState, channel: Int, volume: Float): IntentResult {
-    if (state.server.phase != SyncPhase.SYNCED) return IntentResult(state)
-    val outbound = Mumble.UserState.newBuilder().addListeningVolumeAdjustment(
-        Mumble.UserState.VolumeAdjustment.newBuilder()
-            .setListeningChannel(channel).setVolumeAdjustment(volume).build(),
-    ).build()
-    val local = state.local.copy(
-        listeningVolumes = state.local.listeningVolumes.putting(channel, volume),
-    )
-    return IntentResult(state.copy(local = local), userStateOutbound = outbound)
-}
-
-/** setListening add/remove: no state until the echo; caller sends the UserState. */
-fun listeningAddOutbound(channel: Int): Mumble.UserState =
-    Mumble.UserState.newBuilder().addListeningChannelAdd(channel).build()
-
-fun listeningRemoveOutbound(channel: Int): Mumble.UserState =
-    Mumble.UserState.newBuilder().addListeningChannelRemove(channel).build()

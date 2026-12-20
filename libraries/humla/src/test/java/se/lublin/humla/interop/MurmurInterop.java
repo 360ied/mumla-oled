@@ -23,9 +23,8 @@ package se.lublin.humla.interop;
  * <p>Tests tagged with this category need a live {@code mumble-server} and
  * take a minute or more, so they never run in {@code check.sh}'s fast gate.
  * They run only via the dedicated {@code murmurInteropTest} Gradle task
- * (see {@code scripts/test_interop.sh}). Until step 3 the harness drives
- * {@code HumlaConnection} under Robolectric; from step 3 on it drives
- * {@code HumlaClient} directly.
+ * (see {@code scripts/test_interop.sh}). The harness drives
+ * {@code Call} directly.
  */
 public interface MurmurInterop {
 }

@@ -18,56 +18,9 @@
 package se.lublin.humla.net
 
 import com.google.protobuf.ByteString
-import com.google.protobuf.MessageLite
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.channels.ReceiveChannel
-import se.lublin.humla.client.ClientError
 import se.lublin.humla.client.CryptCounts
-
-/**
- * TCP control channel. See
- * docs/target-architecture/transport.md.
- *
- * Android-free: no Android imports. Owned by one Session; talks to the
- * voice side only through [VoiceLink], so transport tests use a fake.
- */
-interface Transport {
-    /** Parsed messages, server order. Capacity 1024; reader blocks when full. */
-    val inbound: ReceiveChannel<Inbound>
-
-    val stats: StateFlow<TransportStats>
-
-    /** Latest full key set from CryptSetup, null until the first one. */
-    val cryptKeys: StateFlow<CryptKeys?>
-
-    /** Completes once on a fatal transport error. */
-    val failure: Deferred<ClientError>
-
-    /** Enqueue an outbound control message; never blocks. */
-    fun send(message: MessageLite, type: HumlaTCPMessageType)
-
-    /** Voice over TCP (UDPTunnel); never blocks. */
-    fun sendTunnelled(packet: ByteArray)
-
-    /** Close the socket and fail with Connection (idempotent). */
-    fun close()
-
-    /** Starts the keepalive ping loop; called once by Session on ServerSync. */
-    fun startKeepalive()
-
-    /** Resolved remote host/port for voice start (SRV resolved). */
-    val remoteHost: String
-    val remotePort: Int
-
-    /**
-     * UDP packet format for this session, decided once from the server's
-     * first `Version` (transport.md § UDP packet format). The client passes
-     * it to voice at start; [UdpFormat.DEFAULT] until `Version` arrives.
-     */
-    val udpFormat: UdpFormat
-}
 
 /**
  * Legacy vs protobuf UDP framing (voice.md packet codec). The format is the
@@ -92,23 +45,8 @@ enum class UdpFormat {
     }
 }
 
-/** Inbound control-channel items, server order. */
-sealed interface Inbound {
-    data class Message(val type: HumlaTCPMessageType, val message: MessageLite) : Inbound
-    data class Tunnelled(val packet: ByteArray) : Inbound {
-        override fun equals(other: Any?): Boolean {
-            if (this === other) return true
-            if (other !is Tunnelled) return false
-            return packet.contentEquals(other.packet)
-        }
-
-        override fun hashCode(): Int = packet.contentHashCode()
-        override fun toString(): String = "Tunnelled(<${packet.size} bytes>)"
-    }
-}
-
 /**
- * Voice side of the transport boundary. Implemented by the VoiceEngine
+ * Voice side of the call. Implemented by the VoiceEngine
  * (step 5a.3b native receive and transport).
  */
 interface VoiceLink {
@@ -127,13 +65,13 @@ interface VoiceLink {
     val status: StateFlow<VoiceStatus>
 }
 
-/** Commands the transport pushes to voice; voice only follows. */
+/** Commands the call pushes to voice; voice only follows. */
 sealed interface VoiceCommand {
     data class SetVoiceRoute(val udp: Boolean) : VoiceCommand
     data class SendPing(val timestampMicros: Long) : VoiceCommand
     /**
      * Start network voice (5a.3b facade). Carries the session's UDP
-     * address plus the transport's per-session decisions, fixed once:
+     * address plus the call's per-session decisions, fixed once:
      * the keys (when CryptSetup already arrived) and the UDP format fixed
      * by the first Version (issue 17). No route: voice follows the
      * transport's SetVoiceRoute, and Stop resets to tunnel so no route
@@ -148,7 +86,7 @@ sealed interface VoiceCommand {
     data object Stop : VoiceCommand
 }
 
-/** Events voice pushes to the transport. */
+/** Events voice pushes to the call. */
 sealed interface VoiceEvent {
     data class UdpPing(
         val timestampMicros: Long,
@@ -171,7 +109,7 @@ sealed interface VoiceEvent {
 }
 
 /**
- * Voice-side status the transport merges into SessionStats.
+ * Voice-side status the call merges into SessionStats.
  * Shape matches voice.md: bitrate and framesPerPacket are the encoder's
  * current settings, and every drop count is cumulative for the session.
  */
@@ -188,20 +126,4 @@ data class VoiceStatus(
     companion object {
         fun initial(): VoiceStatus = VoiceStatus(localCrypt = CryptCounts.zero())
     }
-}
-
-/** Creates a Transport for one session attempt. */
-interface TransportFactory {
-    suspend fun create(
-        parentScope: kotlinx.coroutines.CoroutineScope,
-        host: String,
-        port: Int,
-        certificate: ByteArray?,
-        certificatePassword: String?,
-        trustStorePath: String?,
-        trustStorePassword: String?,
-        trustStoreFormat: String?,
-        forceTcp: Boolean,
-        voice: VoiceLink,
-    ): Transport
 }

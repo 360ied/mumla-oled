@@ -19,8 +19,7 @@ package se.lublin.humla.client
 
 /**
  * Connection statistics. Kept out of SessionState because latency changes
- * every ping. See
- * docs/target-architecture/client.md#statistics.
+ * every ping.
  *
  * Deeply immutable: data classes of primitives only.
  */
@@ -36,6 +35,8 @@ data class CryptCounts(
 }
 
 data class SessionStats(
+    val host: String,
+    val port: Int,
     val tcpLatencyMicros: Long?,
     val udpLatencyMicros: Long?,
     val usingUdp: Boolean,
@@ -44,7 +45,9 @@ data class SessionStats(
     val remoteCrypt: CryptCounts,
 ) {
     companion object {
-        fun initial(usingUdp: Boolean = true): SessionStats = SessionStats(
+        fun initial(host: String, port: Int, usingUdp: Boolean = true): SessionStats = SessionStats(
+            host = host,
+            port = port,
             tcpLatencyMicros = null,
             udpLatencyMicros = null,
             usingUdp = usingUdp,

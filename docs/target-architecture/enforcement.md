@@ -108,7 +108,7 @@ Step 8 reduces the allowlist and `BOUNDARY_FILES` to the same five files,
 all at real boundaries:
 
 ```text
-libraries/humla/src/main/java/se/lublin/humla/net/TransportImpl.kt
+libraries/humla/src/main/java/se/lublin/humla/net/Connection.kt
 libraries/humla/src/main/java/se/lublin/humla/net/HumlaSSLSocketFactory.kt
 libraries/humla/src/main/java/se/lublin/humla/route/RouteControl.kt
 app/src/main/java/se/lublin/mumla/AppContainer.kt

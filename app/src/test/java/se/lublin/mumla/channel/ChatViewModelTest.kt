@@ -44,7 +44,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import se.lublin.humla.client.ClientError
 import se.lublin.humla.client.ClientState
-import se.lublin.humla.client.Session
 import se.lublin.humla.client.testTarget
 import se.lublin.humla.net.VoiceEvent
 import se.lublin.humla.state.ServerSettingsInfo
@@ -71,7 +70,7 @@ class ChatViewModelTest {
 
     private class Fixture(settings: ServerSettingsInfo? = null) {
         val clientState = MutableStateFlow<ClientState>(
-            ClientState.Connected(testTarget(), mock(Session::class.java)),
+            ClientState.Connected(testTarget()),
         )
         val sessionState = MutableStateFlow(syncedState(settings))
         val target = MutableStateFlow(ChatTargetDisplay())
@@ -208,7 +207,7 @@ class ChatViewModelTest {
     fun sentMessageAppearsInTheLogOnce() = runTest {
         val events = MutableSharedFlow<SessionEventRecord>(extraBufferCapacity = 16)
         val clientState = MutableStateFlow<ClientState>(
-            ClientState.Connected(testTarget(), mock(Session::class.java)),
+            ClientState.Connected(testTarget()),
         )
         val state = syncedState(null)
         val feature = ChatLogFeature(

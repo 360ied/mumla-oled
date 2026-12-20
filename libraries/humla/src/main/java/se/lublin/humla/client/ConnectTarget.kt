@@ -22,7 +22,7 @@ import kotlinx.collections.immutable.PersistentList
 import kotlinx.collections.immutable.persistentListOf
 
 /**
- * Everything a connection needs, frozen when [HumlaClient.connect] is called.
+ * Everything a connection needs, frozen when [Call.connect] is called.
  * See docs/target-architecture/client.md#connecttarget.
  *
  * Android-free: no Android imports. Deeply immutable: ByteString blobs,

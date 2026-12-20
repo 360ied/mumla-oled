@@ -37,7 +37,6 @@ import org.junit.Test
 import org.mockito.Mockito.mock
 import se.lublin.humla.client.ClientError
 import se.lublin.humla.client.ClientState
-import se.lublin.humla.client.Session
 import se.lublin.humla.client.testTarget
 import se.lublin.humla.model.Server
 import se.lublin.humla.net.HandshakeFailure
@@ -124,7 +123,7 @@ class MainViewModelTest {
     fun connectToTheCurrentServerIsANoOp() = runTest {
         val f = Fixture()
         val target = testTarget()
-        f.clientState.value = ClientState.Connected(target, mock(Session::class.java))
+        f.clientState.value = ClientState.Connected(target)
         val current = MainViewModel.serverOf(target)
         assertEquals(ConnectRequest.ALREADY_CONNECTED, f.viewModel.connect(current))
         assertTrue(f.actions.calls.isEmpty())
@@ -134,8 +133,7 @@ class MainViewModelTest {
     fun connectToAnotherServerAsksForConfirmation() = runTest {
         val f = Fixture()
         f.clientState.value = ClientState.Connected(
-            testTarget().copy(server = testTarget().server.copy(host = "other.example.org")),
-            mock(Session::class.java),
+            testTarget().copy(server = testTarget().server.copy(host = "other.example.org"))
         )
         assertEquals(ConnectRequest.SWITCH_CONFIRM, f.viewModel.connect(server()))
         assertTrue(f.actions.calls.isEmpty())
@@ -161,8 +159,7 @@ class MainViewModelTest {
     fun aConfirmedSwitchConnectsOnlyAtIdleWhileStarted() = runTest {
         val f = Fixture()
         f.clientState.value = ClientState.Connected(
-            testTarget().copy(server = testTarget().server.copy(host = "other.example.org")),
-            mock(Session::class.java),
+            testTarget().copy(server = testTarget().server.copy(host = "other.example.org"))
         )
         val target = server(host = "new.example.org")
         f.viewModel.onActivityStarted()
@@ -179,8 +176,7 @@ class MainViewModelTest {
     fun aPendingSwitchWaitsForTheActivityToStart() = runTest {
         val f = Fixture()
         f.clientState.value = ClientState.Connected(
-            testTarget().copy(server = testTarget().server.copy(host = "other.example.org")),
-            mock(Session::class.java),
+            testTarget().copy(server = testTarget().server.copy(host = "other.example.org"))
         )
         f.viewModel.onActivityStopped()
         f.viewModel.confirmSwitch(server(host = "new.example.org"))
@@ -210,8 +206,7 @@ class MainViewModelTest {
     fun aSwitchConfirmedThenPausedConnectsOnResume() = runTest {
         val f = Fixture()
         f.clientState.value = ClientState.Connected(
-            testTarget().copy(server = testTarget().server.copy(host = "other.example.org")),
-            mock(Session::class.java),
+            testTarget().copy(server = testTarget().server.copy(host = "other.example.org"))
         )
         f.viewModel.onActivityStarted()
         f.viewModel.confirmSwitch(server(host = "new.example.org"))
@@ -238,7 +233,7 @@ class MainViewModelTest {
     fun wrongPasswordRetrySavesThenConnects() = runTest {
         val f = Fixture()
         val target = testTarget()
-        f.clientState.value = ClientState.Connected(target, mock(Session::class.java))
+        f.clientState.value = ClientState.Connected(target)
         val corrected = MainViewModel.serverOf(target).also { it.password = "new-pass" }
         f.viewModel.retryWithPassword(corrected)
         assertEquals(listOf("save:new-pass", "connect:${target.server.host}:new-pass"), f.actions.calls)
@@ -454,7 +449,7 @@ class MainViewModelTest {
     @Test
     fun connectionUiNamesTheServerOrFallsBackToTheHost() = runTest {
         val f = Fixture()
-        f.clientState.value = ClientState.Connected(testTarget(), mock(Session::class.java))
+        f.clientState.value = ClientState.Connected(testTarget())
         val connected = f.viewModel.connection.value as ConnectionUi.Connected
         assertEquals(testTarget().server.host, connected.host)
         assertEquals(testTarget().server.name ?: testTarget().server.host, connected.serverName)

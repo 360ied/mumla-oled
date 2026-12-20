@@ -29,11 +29,10 @@ import se.lublin.humla.net.UdpFormat
  */
 interface VoiceLifecycle {
     /**
-     * Start network voice with the session's UDP address, the transport's
-     * voice format, and the latest keys (null when CryptSetup has not
-     * arrived yet; the CryptSetup path installs them then). The route is
-     * not an argument: voice follows the transport's `SetVoiceRoute`,
-     * including for forced-TCP targets, which the transport keeps tunnelled.
+     * Start network voice with the session's UDP address, the UDP format,
+     * and the latest keys (null when CryptSetup has not arrived yet; the
+     * CryptSetup path installs them then). The route is not an argument:
+     * voice follows the call's `SetVoiceRoute`.
      */
     fun startVoice(host: String, port: Int, format: UdpFormat, keys: CryptKeys?)
     fun stopVoice()
@@ -58,6 +57,6 @@ fun checkNotMainThread() {
     if (se.lublin.humla.BuildConfig.DEBUG) {
         throw IllegalStateException("must not block the main thread")
     }
-    java.util.logging.Logger.getLogger("HumlaClient")
+    java.util.logging.Logger.getLogger("Call")
         .warning("blocking call on the main thread")
 }

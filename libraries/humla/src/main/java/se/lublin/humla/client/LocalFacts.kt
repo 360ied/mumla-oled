@@ -19,7 +19,6 @@ package se.lublin.humla.client
 
 import kotlinx.collections.immutable.PersistentSet
 import kotlinx.collections.immutable.persistentSetOf
-import kotlinx.coroutines.flow.Flow
 
 /**
  * Device-local facts loaded once per session attempt. See
@@ -57,14 +56,4 @@ interface LocalFactsStore {
     suspend fun setLocalMute(serverId: Long, userId: Int, muted: Boolean)
     suspend fun setLocalIgnore(serverId: Long, userId: Int, ignored: Boolean)
     suspend fun setSelfMuteDeaf(muted: Boolean, deafened: Boolean)
-}
-
-/**
- * Platform network-availability source. The app implements it over
- * ConnectivityManager.registerDefaultNetworkCallback; the client collects
- * it only while Reconnecting.
- */
-interface NetworkMonitor {
-    /** Emits on each default-network availability. */
-    val available: Flow<Unit>
 }

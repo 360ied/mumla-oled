@@ -60,7 +60,7 @@ SINGLE_THREADED_ENGINE = True
 # list exactly these paths.
 BOUNDARY_FILES = (
     # The reader thread's blocking socket read.
-    "libraries/humla/src/main/java/se/lublin/humla/net/TransportImpl.kt",
+    "libraries/humla/src/main/java/se/lublin/humla/net/Connection.kt",
     # TLS callbacks on the socket thread.
     "libraries/humla/src/main/java/se/lublin/humla/net/HumlaSSLSocketFactory.kt",
     # Owns its HandlerThread + platform-callback handler.

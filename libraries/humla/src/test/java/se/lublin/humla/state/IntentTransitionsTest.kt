@@ -84,16 +84,6 @@ class IntentTransitionsTest : TestCase() {
     }
 
     @Test
-    fun testListeningVolumeRecordsAndNeedsSync() {
-        val s = syncedSelf()
-        val r = applyListeningVolumeIntent(s, 3, 0.5f)
-        assertEquals(0.5f, r.state.local.listeningVolumes[3])
-        assertNotNull(r.userStateOutbound)
-        val unsynced = applyListeningVolumeIntent(emptySessionState(), 3, 0.5f)
-        assertEquals(emptySessionState(), unsynced.state)
-    }
-
-    @Test
     fun testVoiceTargetRange() {
         val s = syncedSelf()
         assertEquals(7, applyVoiceTargetIntent(s, 7).state.local.voiceTargetId)
@@ -138,10 +128,6 @@ class IntentTransitionsTest : TestCase() {
         assertTrue(target?.links == true)
         assertTrue(target?.children == true)
         assertEquals("g", target?.group)
-        val vol = applyListeningVolumeIntent(s, 3, 0.25f)
-        val adj = vol.userStateOutbound?.getListeningVolumeAdjustment(0)
-        assertEquals(3, adj?.listeningChannel)
-        assertEquals(0.25f, adj?.volumeAdjustment)
         // Register while unsynced returns -1 with no outbound.
         val unsynced = applyRegisterWhisperIntent(emptySessionState(), WhisperTarget(9, false, false, null))
         assertEquals(-1, unsynced.whisperId)

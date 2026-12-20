@@ -39,7 +39,6 @@ import org.junit.Test
 import org.mockito.Mockito.mock
 import se.lublin.humla.client.ClientError
 import se.lublin.humla.client.ClientState
-import se.lublin.humla.client.Session
 import se.lublin.humla.client.emptyConnectTarget
 import se.lublin.humla.state.ChannelInfo
 import se.lublin.humla.state.SessionState
@@ -63,7 +62,7 @@ class ChannelViewModelTest {
 
     private class Fixture {
         val clientState = MutableStateFlow<ClientState>(
-            ClientState.Connected(emptyConnectTarget(), mock(Session::class.java)),
+            ClientState.Connected(emptyConnectTarget()),
         )
         val sessionState = MutableStateFlow(emptySessionState())
         val talk = MutableStateFlow(TalkActivity.initial())

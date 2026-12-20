@@ -38,8 +38,6 @@ import kotlinx.coroutines.launch
 import java.security.GeneralSecurityException
 import java.security.cert.X509Certificate
 import se.lublin.humla.client.ClientState
-import se.lublin.humla.client.HumlaClient
-import se.lublin.humla.client.Session
 import se.lublin.humla.model.Server
 import se.lublin.humla.state.WhisperTarget
 import se.lublin.mumla.TalkKeyEvent
@@ -50,7 +48,7 @@ import se.lublin.mumla.util.MumlaTrustStore
 /**
  * The one [ViewModelProvider.Factory]. It reads the container from the
  * application and hands each ViewModel only the flows it collects and the
- * functions it calls, never the container or `HumlaClient` itself. Tests
+ * functions it calls, never the container or the `Call` itself. Tests
  * build ViewModels directly with plain flows.
  *
  * Screens with arguments (server ids, session ids) pass their fragment
@@ -75,10 +73,10 @@ class MumlaViewModelFactory private constructor(
 
     override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
         val container = application.container
-        val client = container.runtime.client
+        val client = container.runtime.call
         val model: ViewModel = when {
             modelClass.isAssignableFrom(ServerInfoViewModel::class.java) -> ServerInfoViewModel(
-                clientState = client.state,
+                stats = client.stats,
                 sessionState = container.runtime.sessionState,
             )
             modelClass.isAssignableFrom(MainViewModel::class.java) -> MainViewModel(
@@ -93,9 +91,9 @@ class MumlaViewModelFactory private constructor(
                 talkActivity = container.runtime.talkActivity,
                 settings = container.settingsRepository.snapshot,
                 emitTalkKey = container::emitTalkKey,
-                setVoiceTargetId = { id -> connectedSession(client)?.setVoiceTarget(id) },
+                setVoiceTargetId = { id -> client.setVoiceTarget(id) },
                 unregisterVoiceTarget = { id ->
-                    connectedSession(client)?.unregisterWhisperTarget(id)
+                    client.unregisterWhisperTarget(id)
                 },
             )
             modelClass.isAssignableFrom(ChatViewModel::class.java) -> ChatViewModel(
@@ -104,7 +102,7 @@ class MumlaViewModelFactory private constructor(
                 clientState = client.state,
                 sessionState = container.runtime.sessionState,
                 sendText = { channels, trees, users, message ->
-                    connectedSession(client)?.sendText(channels, trees, users, message)
+                    client.sendText(channels, trees, users, message)
                 },
                 clearLog = { container.chatLog.clear() },
             )
@@ -128,7 +126,7 @@ class MumlaViewModelFactory private constructor(
                 loadTokens = { id -> container.database.getAccessTokens(id) },
                 addToken = { id, token -> container.database.addAccessToken(id, token) },
                 removeToken = { id, token -> container.database.removeAccessToken(id, token) },
-                sendTokens = { tokens -> connectedSession(client)?.sendAccessTokens(tokens) },
+                sendTokens = { tokens -> client.sendAccessTokens(tokens) },
             )
             modelClass.isAssignableFrom(CommentViewModel::class.java) -> {
                 val target = if (args.containsKey(UserCommentFragment.ARG_SESSION)) {
@@ -144,15 +142,15 @@ class MumlaViewModelFactory private constructor(
                     requestBlob = {
                         when (target) {
                             is CommentViewModel.Target.User ->
-                                connectedSession(client)?.requestComment(target.session)
+                                client.requestComment(target.session)
                             is CommentViewModel.Target.Channel ->
-                                connectedSession(client)?.requestDescription(target.channelId)
+                                client.requestDescription(target.channelId)
                         }
                     },
                     setComment = { comment ->
                         when (target) {
                             is CommentViewModel.Target.User ->
-                                connectedSession(client)?.setComment(target.session, comment)
+                                client.setComment(target.session, comment)
                             is CommentViewModel.Target.Channel -> throw UnsupportedOperationException(
                                 "Channel description editing is not supported",
                             )
@@ -166,19 +164,11 @@ class MumlaViewModelFactory private constructor(
         return model as T
     }
 
-    /**
-     * The one session access for ViewModel actions: the current session only
-     * while the client is Connected, never a session held across a state
-     * change. A pre-sync session is deliberately invisible here.
-     */
-    private fun connectedSession(client: HumlaClient): Session? =
-        (client.state.value as? ClientState.Connected)?.session
-
     /** The main screen's connection, notification, trust and crash actions. */
     private fun mainActions(): MainViewModel.MainActions {
         val appContext = application.applicationContext
         val container = application.container
-        val client = container.runtime.client
+        val client = container.runtime.call
         return object : MainViewModel.MainActions {
             override fun connect(server: Server) {
                 container.connect(server)
@@ -251,78 +241,70 @@ class MumlaViewModelFactory private constructor(
 
     /** Session intents for the channel list's rows and menus. */
     private fun sessionActions(): ChannelListActions {
-        val client = application.container.runtime.client
-        fun current(): Session? = connectedSession(client)
+        val call = application.container.runtime.call
         return object : ChannelListActions {
             override fun joinChannel(channelId: Int) {
-                current()?.joinChannel(channelId)
+                call.joinChannel(channelId)
             }
 
             override fun moveUserToChannel(session: Int, channelId: Int) {
-                current()?.moveUserToChannel(session, channelId)
+                call.moveUserToChannel(session, channelId)
             }
 
             override fun kickBanUser(session: Int, reason: String?, ban: Boolean) {
-                current()?.kickBanUser(session, reason, ban)
+                call.kickBanUser(session, reason, ban)
             }
 
             override fun setMuteDeafState(session: Int, mute: Boolean, deaf: Boolean) {
-                current()?.setMuteDeafState(session, mute, deaf)
+                call.setMuteDeafState(session, mute, deaf)
             }
 
             override fun setPrioritySpeaker(session: Int, priority: Boolean) {
-                current()?.setPrioritySpeaker(session, priority)
+                call.setPrioritySpeaker(session, priority)
             }
 
             override fun setSelfMuteDeaf(mute: Boolean, deaf: Boolean) {
-                current()?.setSelfMuteDeaf(mute, deaf)
+                call.setSelfMuteDeaf(mute, deaf)
             }
 
             override fun setLocalMute(session: Int, muted: Boolean) {
-                current()?.setLocalMute(session, muted)
+                call.setLocalMute(session, muted)
             }
 
             override fun setLocalIgnore(session: Int, ignored: Boolean) {
-                current()?.setLocalIgnore(session, ignored)
+                call.setLocalIgnore(session, ignored)
             }
 
             override fun setUserComment(session: Int, comment: String) {
-                current()?.setComment(session, comment)
+                call.setComment(session, comment)
             }
 
             override fun registerUser(session: Int) {
-                current()?.registerUser(session)
+                call.registerUser(session)
             }
 
             override fun linkChannels(channelId: Int, otherChannelId: Int) {
-                current()?.linkChannels(channelId, otherChannelId)
+                call.linkChannels(channelId, otherChannelId)
             }
 
             override fun unlinkChannels(channelId: Int, otherChannelId: Int) {
-                current()?.unlinkChannels(channelId, otherChannelId)
+                call.unlinkChannels(channelId, otherChannelId)
             }
 
             override fun unlinkAllChannels(channelId: Int) {
-                current()?.unlinkAllChannels(channelId)
+                call.unlinkAllChannels(channelId)
             }
 
             override fun setListening(channelId: Int, listening: Boolean) {
-                current()?.setListening(channelId, listening)
+                call.setListening(channelId, listening)
             }
 
             override fun requestPermissions(channelId: Int) {
-                current()?.requestPermissions(channelId)
+                call.requestPermissions(channelId)
             }
 
-            override fun registerWhisperTarget(target: WhisperTarget): Int =
-                current()?.registerWhisperTarget(target) ?: -1
-
-            override fun unregisterWhisperTarget(id: Int) {
-                current()?.unregisterWhisperTarget(id)
-            }
-
-            override fun setVoiceTarget(id: Int) {
-                current()?.setVoiceTarget(id)
+            override fun shout(target: WhisperTarget) {
+                call.shout(target)
             }
         }
     }

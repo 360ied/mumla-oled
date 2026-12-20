@@ -28,21 +28,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import se.lublin.humla.audio.AndroidAudioPlatform
 import se.lublin.humla.audio.BluetoothScoManager
 import se.lublin.humla.audio.ScoLink
-import se.lublin.humla.client.HumlaClient
+import se.lublin.humla.client.Call
 import se.lublin.humla.client.LocalFactsStore
-import se.lublin.humla.client.NetworkMonitor
-import se.lublin.humla.net.DefaultTransportFactory
-import se.lublin.humla.net.TransportFactory
+import se.lublin.humla.net.Connection
+import se.lublin.humla.net.Connector
 import se.lublin.humla.net.VoiceEvent
 import se.lublin.humla.route.RouteControl
 import se.lublin.humla.route.RoutePreferences
@@ -50,7 +45,6 @@ import se.lublin.humla.route.RouteEvent
 import se.lublin.humla.route.RouteState
 import se.lublin.humla.route.RouteThread
 import se.lublin.humla.state.SessionEventRecord
-import se.lublin.humla.state.emptySessionState
 import se.lublin.humla.voice.EngineNative
 import se.lublin.humla.voice.NativeVoiceEngine
 import se.lublin.humla.voice.PolicyCollector
@@ -69,11 +63,10 @@ import org.minidns.hla.ResolverApi
  * public; the route controller, platform adapters, policy collector, and
  * voice engine stay library-internal.
  *
- * The runtime keeps the session-state mirror: features and ViewModels collect
- * it instead of observers, and it survives reconnects.
+ * The call publishes one session-state flow that survives reconnects.
  */
 class HumlaRuntime private constructor(
-    val client: HumlaClient,
+    val call: Call,
     val sessionState: StateFlow<se.lublin.humla.state.SessionState>,
     val routeState: StateFlow<RouteState>,
     val routeEvents: SharedFlow<RouteEvent>,
@@ -95,7 +88,7 @@ class HumlaRuntime private constructor(
 
     data class Edges(
         val engineFactory: (NativeVoiceEngine.Listener) -> EngineNative = { NativeVoiceEngine(it) },
-        val transports: TransportFactory = DefaultTransportFactory(),
+        val connector: Connector = Connection.connector,
     ) {
         companion object {
             fun production(): Edges = Edges()
@@ -157,7 +150,6 @@ class HumlaRuntime private constructor(
             val appContext = context.applicationContext
             initMiniDns(appContext)
             val talkPublisher = TalkActivityPublisher()
-            val mirror = MutableStateFlow(emptySessionState())
             val networkFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
 
             val audioPlatform = try {
@@ -180,7 +172,7 @@ class HumlaRuntime private constructor(
             routeControl.onInit()
             routeControl.start()
 
-            lateinit var client: HumlaClient
+            lateinit var call: Call
             val voiceThread = Dispatchers.IO.limitedParallelism(1)
             // Child of the caller's scope so test teardown cancels voice
             // control coroutines with the container (application-lifetime in
@@ -191,7 +183,7 @@ class HumlaRuntime private constructor(
             val voiceEngine = VoiceEngine(
                 tunnelSink = { packet ->
                     try {
-                        client.currentSession.value?.transport?.sendTunnelled(packet)
+                        call.sendTunnelled(packet)
                     } catch (ignored: Exception) {
                     }
                 },
@@ -223,42 +215,20 @@ class HumlaRuntime private constructor(
             } catch (e: Exception) {
                 Log.e(TAG, "Error registering network callback: ${e.message}")
             }
-            val networkMonitor = object : NetworkMonitor {
-                override val available = networkFlow.asSharedFlow()
-            }
-
-            client = HumlaClient(
+            call = Call(
                 parentScope = scope,
-                transports = edges.transports,
+                dispatcher = Dispatchers.IO.limitedParallelism(1),
+                connector = edges.connector,
+                voice = voiceEngine,
                 voiceLifecycle = voiceEngine,
-                routeLifecycle = routeControl,
-                voiceLink = voiceEngine,
-                network = networkMonitor,
+                route = routeControl,
+                networkAvailable = networkFlow,
                 localFactsStore = inputs.localFacts,
                 clock = inputs.clock,
             )
 
-            // Mirror: one flow across reconnects so live handles survive.
-            scope.launch {
-                try {
-                    client.currentSession.collectLatest { session ->
-                        if (session == null) {
-                            mirror.value = emptySessionState()
-                        } else {
-                            try {
-                                session.state.collect { mirror.value = it }
-                            } catch (e: Exception) {
-                                if (e is CancellationException) throw e
-                            }
-                        }
-                    }
-                } catch (e: Exception) {
-                    if (e is CancellationException) throw e
-                }
-            }
-
             val policyCollector = PolicyCollector(
-                sessionStates = PolicyCollector.FlowOfStates { mirror },
+                sessionStates = PolicyCollector.FlowOfStates { call.sessionState },
                 settings = inputs.voiceSettings,
                 appScope = scope,
             )
@@ -278,12 +248,12 @@ class HumlaRuntime private constructor(
             }
 
             return HumlaRuntime(
-                client = client,
-                sessionState = mirror.asStateFlow(),
+                call = call,
+                sessionState = call.sessionState,
                 routeState = routeControl.state,
                 routeEvents = routeControl.events,
                 voiceEvents = voiceEngine.events,
-                events = client.events,
+                events = call.events,
                 talkActivity = talkPublisher.talkActivity,
                 voiceEngine = voiceEngine,
                 routeControl = routeControl,

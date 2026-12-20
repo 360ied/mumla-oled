@@ -33,12 +33,17 @@ import se.lublin.humla.client.ClientState
 import se.lublin.humla.state.ChannelInfo
 import se.lublin.humla.state.SessionState
 import se.lublin.humla.state.ServerState
+import se.lublin.humla.state.SyncPhase
 import se.lublin.humla.state.UserInfo
 import se.lublin.humla.state.VoiceTargetMode
 import se.lublin.humla.state.WhisperTarget
 import se.lublin.humla.state.voiceTargetMode
 import se.lublin.humla.voice.TalkActivity
 import se.lublin.mumla.PrefSnapshot
+
+
+/** Whisper target ids run 1..30 (Mumble reserves 0 and 31). */
+private const val MAX_WHISPER_TARGETS = 30
 
 /**
  * Everything the channel list renders from: the channel tree and users of the
@@ -75,9 +80,8 @@ interface ChannelListActions {
     fun unlinkAllChannels(channelId: Int)
     fun setListening(channelId: Int, listening: Boolean)
     fun requestPermissions(channelId: Int)
-    fun registerWhisperTarget(target: WhisperTarget): Int
-    fun unregisterWhisperTarget(id: Int)
-    fun setVoiceTarget(id: Int)
+    /** Replace any live whisper target with [target] and talk to it. */
+    fun shout(target: WhisperTarget)
 }
 
 /**
@@ -245,20 +249,18 @@ class ChannelListViewModel(
     fun requestPermissions(channelId: Int) = actions.requestPermissions(channelId)
 
     /**
-     * Sets up a channel shout target: today's sequence, replacing any live
-     * whisper target first. False means every slot was full or the register
-     * failed, so the menu can show its toast.
+     * Sets up a channel shout target. False means every whisper slot is
+     * taken (or the session is not synced), so the menu can show its toast.
      */
     fun shout(target: WhisperTarget): Boolean {
-        val local = sessionState.value.local
-        if (local.voiceTargetMode() == VoiceTargetMode.WHISPER) {
-            actions.unregisterWhisperTarget(local.voiceTargetId)
-        }
-        val id = actions.registerWhisperTarget(target)
-        if (id <= 0) {
+        val state = sessionState.value
+        val replacing = if (state.local.voiceTargetMode() == VoiceTargetMode.WHISPER) 1 else 0
+        if (state.server.phase != SyncPhase.SYNCED ||
+            state.local.whisperTargets.size - replacing >= MAX_WHISPER_TARGETS
+        ) {
             return false
         }
-        actions.setVoiceTarget(id)
+        actions.shout(target)
         return true
     }
 

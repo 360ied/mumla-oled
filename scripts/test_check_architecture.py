@@ -235,12 +235,12 @@ class TestAndroidFree(unittest.TestCase):
             (pkg / "HumlaSSLSocketFactory.kt").write_text(
                 "import android.net.SSL\n", encoding="utf-8"
             )
-            for name in ("Transport.kt", "TransportImpl.kt", "SrvResolver.kt", "FrameValidator.kt"):
+            for name in ("VoiceLink.kt", "Connection.kt", "SrvResolver.kt", "FrameValidator.kt"):
                 (pkg / name).write_text("import android.os.Handler\n", encoding="utf-8")
             v = ca.scan_android_free(root)
             self.assertEqual(len(v), 4)
             flagged = sorted(path for path, _, _ in v)
-            self.assertIn("libraries/humla/src/main/java/se/lublin/humla/net/TransportImpl.kt", flagged)
+            self.assertIn("libraries/humla/src/main/java/se/lublin/humla/net/Connection.kt", flagged)
             self.assertIn("libraries/humla/src/main/java/se/lublin/humla/net/SrvResolver.kt", flagged)
 
 
