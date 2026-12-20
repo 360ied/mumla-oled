@@ -254,12 +254,6 @@ class Settings(val repository: SettingsRepository) {
             }
         }
 
-    // JvmName keeps the Java-identical shouldX() signature (a `should`-prefixed
-    // val would otherwise generate getShouldX()). Same pattern on the three below.
-    @get:JvmName("shouldLoadExternalImages")
-    val shouldLoadExternalImages: Boolean
-        get() = snapshot().loadImages
-
     fun setMutedAndDeafened(muted: Boolean, deafened: Boolean) {
         repository.updateTyped { prefs ->
             prefs.muted = muted || deafened
@@ -545,9 +539,6 @@ class Settings(val repository: SettingsRepository) {
 
         const val PREF_FIRST_RUN = "firstRun"
         const val DEFAULT_FIRST_RUN = true
-
-        const val PREF_LOAD_IMAGES = "load_images"
-        const val DEFAULT_LOAD_IMAGES = false
 
         const val PREF_FRAMES_PER_PACKET = "audio_per_packet"
         @JvmStatic

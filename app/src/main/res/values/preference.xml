@@ -98,8 +98,6 @@
     <string name="pttButtonHeightSum">Change the vertical length of the push-to-talk button.</string>
     <string name="pressKey">Press a physical key to use it for push-to-talk.</string>
     <string name="pressKeyInfo">The app must be open to use this (due to Android restrictions).</string>
-    <string name="loadImagesSum">Downloads and shows pictures in chat.</string>
-    <string name="loadImages">External images</string>
     <string name="clearServerCertificates">Clear server certificates</string>
     <string name="clearServerCertificatesSum">Remove all trusted server certificates from Mumla.</string>
     <string name="version">Version</string>

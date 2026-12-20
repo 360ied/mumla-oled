@@ -83,7 +83,6 @@ data class PrefSnapshot(
     val muted: Boolean,
     val deafened: Boolean,
     val firstRun: Boolean,
-    val loadImages: Boolean,
     val audioPerPacket: String,
     val halfDuplex: Boolean,
     val handsetMode: Boolean,
@@ -134,7 +133,6 @@ class MutablePrefs {
     var muted: Boolean? = null
     var deafened: Boolean? = null
     var firstRun: Boolean? = null
-    var loadImages: Boolean? = null
     var audioPerPacket: String? = null
     var halfDuplex: Boolean? = null
     var handsetMode: Boolean? = null
@@ -250,7 +248,6 @@ class SettingsRepository(
         val MUTED = booleanPreferencesKey("muted")
         val DEAFENED = booleanPreferencesKey("deafened")
         val FIRST_RUN = booleanPreferencesKey("firstRun")
-        val LOAD_IMAGES = booleanPreferencesKey("load_images")
         val AUDIO_PER_PACKET = stringPreferencesKey("audio_per_packet")
         val HALF_DUPLEX = booleanPreferencesKey("half_duplex")
         val HANDSET_MODE = booleanPreferencesKey("handset_mode")
@@ -301,7 +298,6 @@ class SettingsRepository(
             muted = this[Keys.MUTED] ?: Settings.DEFAULT_MUTED,
             deafened = this[Keys.DEAFENED] ?: Settings.DEFAULT_DEAFENED,
             firstRun = this[Keys.FIRST_RUN] ?: Settings.DEFAULT_FIRST_RUN,
-            loadImages = this[Keys.LOAD_IMAGES] ?: Settings.DEFAULT_LOAD_IMAGES,
             audioPerPacket = this[Keys.AUDIO_PER_PACKET] ?: Settings.DEFAULT_FRAMES_PER_PACKET,
             halfDuplex = this[Keys.HALF_DUPLEX] ?: Settings.DEFAULT_HALF_DUPLEX,
             handsetMode = this[Keys.HANDSET_MODE] ?: Settings.DEFAULT_HANDSET_MODE,
@@ -348,7 +344,6 @@ class SettingsRepository(
             muted?.let { prefs[Keys.MUTED] = it }
             deafened?.let { prefs[Keys.DEAFENED] = it }
             firstRun?.let { prefs[Keys.FIRST_RUN] = it }
-            loadImages?.let { prefs[Keys.LOAD_IMAGES] = it }
             audioPerPacket?.let { prefs[Keys.AUDIO_PER_PACKET] = it }
             halfDuplex?.let { prefs[Keys.HALF_DUPLEX] = it }
             handsetMode?.let { prefs[Keys.HANDSET_MODE] = it }

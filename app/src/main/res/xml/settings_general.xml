@@ -85,13 +85,6 @@
 
     <CheckBoxPreference
         android:defaultValue="false"
-        android:key="load_images"
-        android:summary="@string/loadImagesSum"
-        android:title="@string/loadImages"
-        app:iconSpaceReserved="false" />
-
-    <CheckBoxPreference
-        android:defaultValue="false"
         android:key="forceTcp"
         android:summary="@string/forceTcpSum"
         android:title="@string/forceTcp"

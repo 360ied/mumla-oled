@@ -63,8 +63,6 @@
     <string name="pttButtonHeightSum">更改按住发言按钮的高度。</string>
     <string name="pressKey">按下一个物理按键，用作按住发言键。</string>
     <string name="pressKeyInfo">由于 Android 的限制，应用必须已打开才能使用此功能。</string>
-    <string name="loadImagesSum">在聊天中下载并显示图片。</string>
-    <string name="loadImages">外部图片</string>
     <string name="clearServerCertificates">清除服务器证书</string>
     <string name="clearServerCertificatesSum">清除所有 Mumla 信任的服务器证书。</string>
     <string name="version">版本</string>

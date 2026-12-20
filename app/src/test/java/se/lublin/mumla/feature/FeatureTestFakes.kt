@@ -84,7 +84,6 @@ fun testSnapshot(
     muted = false,
     deafened = false,
     firstRun = false,
-    loadImages = true,
     audioPerPacket = "2",
     halfDuplex = false,
     handsetMode = handsetMode,
