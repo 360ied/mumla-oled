@@ -22,17 +22,19 @@ import com.google.protobuf.MessageLite
 import se.lublin.humla.client.ClientError
 import se.lublin.humla.protobuf.Mumble
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.IOException
 import java.net.Socket
 import java.security.KeyStore
+import java.util.concurrent.ArrayBlockingQueue
 import javax.net.ssl.SSLHandshakeException
 
 /**
  * The control channel as the call sees it: send a message, get messages.
  * [start] begins reading; [Sink] callbacks run on the reader thread.
- * Writes happen on the caller's thread.
+ * Sends only queue the frame and never block; a full queue throws.
  */
 interface Wire {
     /** SRV-resolved address, where voice goes. */
@@ -69,18 +71,44 @@ class ConnectParams(
 /** A connect-time failure with the error the call reports. */
 class ConnectException(val error: ClientError) : Exception(error.toString())
 
-/** The TLS socket. One reader thread; writes come from the call thread. */
+/**
+ * The TLS socket. A reader thread, and a writer thread draining a bounded
+ * queue so a slow uplink never blocks the call thread.
+ */
 class Connection private constructor(
     private val socket: Socket,
     override val host: String,
     override val port: Int,
 ) : Wire {
-    private val output = DataOutputStream(socket.outputStream.buffered())
+    private val outbound = ArrayBlockingQueue<ByteArray>(OUTBOUND_CAPACITY)
+    private var writer: Thread? = null
 
     override fun start(sink: Wire.Sink) {
-        val thread = Thread({ read(sink) }, "connection-reader")
-        thread.isDaemon = true
-        thread.start()
+        // Writer first: the reader's close() must see it to interrupt it.
+        writer = spawn("connection-writer") { write(sink) }
+        spawn("connection-reader") { read(sink) }
+    }
+
+    private fun spawn(name: String, body: () -> Unit): Thread =
+        Thread(body, name).apply {
+            isDaemon = true
+            start()
+        }
+
+    private fun write(sink: Wire.Sink) {
+        val output = socket.outputStream.buffered()
+        try {
+            while (true) {
+                output.write(outbound.take())
+                if (outbound.isEmpty()) output.flush()
+            }
+        } catch (e: InterruptedException) {
+            return
+        } catch (e: Exception) {
+            if (socket.isClosed) return
+            close()
+            sink.onFailed(ClientError.Connection("TCP write failed: ${e.message}", e))
+        }
     }
 
     private fun read(sink: Wire.Sink) {
@@ -116,18 +144,21 @@ class Connection private constructor(
         }
     }
 
-    override fun send(type: HumlaTCPMessageType, message: MessageLite) {
-        output.writeShort(type.ordinal)
-        output.writeInt(message.serializedSize)
-        message.writeTo(output)
-        output.flush()
-    }
+    override fun send(type: HumlaTCPMessageType, message: MessageLite) =
+        enqueue(type, message.serializedSize) { message.writeTo(it) }
 
-    override fun sendTunnel(packet: ByteArray) {
-        output.writeShort(HumlaTCPMessageType.UDPTunnel.ordinal)
-        output.writeInt(packet.size)
-        output.write(packet)
-        output.flush()
+    override fun sendTunnel(packet: ByteArray) =
+        enqueue(HumlaTCPMessageType.UDPTunnel, packet.size) { it.write(packet) }
+
+    private fun enqueue(type: HumlaTCPMessageType, length: Int, body: (DataOutputStream) -> Unit) {
+        val bytes = ByteArrayOutputStream(6 + length)
+        val frame = DataOutputStream(bytes)
+        frame.writeShort(type.ordinal)
+        frame.writeInt(length)
+        body(frame)
+        if (!outbound.offer(bytes.toByteArray())) {
+            throw IOException("Outbound queue full; server stopped reading")
+        }
     }
 
     override fun close() {
@@ -135,9 +166,11 @@ class Connection private constructor(
             socket.close()
         } catch (ignored: Exception) {
         }
+        writer?.interrupt()
     }
 
     companion object {
+        const val OUTBOUND_CAPACITY = 256
         const val CONNECT_TIMEOUT_MS = 10000
         const val READ_TIMEOUT_MS = 30000
 

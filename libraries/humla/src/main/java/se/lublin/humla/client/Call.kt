@@ -24,6 +24,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -251,6 +253,8 @@ class Call(
         val l = link ?: return
         link = null
         l.pingJob?.cancel()
+        // Also wakes a reader parked on a full inbox.
+        l.inbox.cancel()
         val wire = l.wire ?: return
         runCatching { voiceLifecycle.stopVoice() }
         runCatching { route.sessionEnded() }
@@ -416,6 +420,9 @@ class Call(
         var startNanos = 0L
         var pingJob: Job? = null
 
+        // Server input in arrival order; when full, the reader thread waits.
+        val inbox = Channel<() -> Unit>(INBOUND_CAPACITY)
+
         fun begin(w: Wire, loaded: LocalFacts) {
             wire = w
             facts = loaded
@@ -426,13 +433,14 @@ class Call(
             startNanos = nanoTime()
             _sessionState.value = s
             val l = this
+            scope.launch { for (task in inbox) if (link === l) task() }
             w.start(object : Wire.Sink {
                 override fun onMessage(type: HumlaTCPMessageType, message: MessageLite) {
-                    scope.launch { if (link === l) handle(type, message) }
+                    inbox.trySendBlocking { handle(type, message) }
                 }
 
                 override fun onTunnel(packet: ByteArray) {
-                    scope.launch { if (link === l) voice.queueTunnelled(packet) }
+                    inbox.trySendBlocking { voice.queueTunnelled(packet) }
                 }
 
                 override fun onFailed(error: ClientError) {
@@ -470,12 +478,16 @@ class Call(
         fun elapsedMicros(): Long = (nanoTime() - startNanos) / 1000
 
         /** New state; published once synced (the pre-sync dump stays private). */
+        // A torn-down link (a send failed mid-intent) publishes nothing.
+
         fun update(next: SessionState) {
+            if (link !== this) return
             s = next
             if (synced) _sessionState.value = next
         }
 
         fun emit(events: List<SessionEvent>) {
+            if (link !== this) return
             for (event in events) _events.tryEmit(SessionEventRecord(event, s))
         }
 
@@ -485,6 +497,7 @@ class Call(
         }
 
         fun updateStats(next: SessionStats) {
+            if (link !== this) return
             stats = next
             if (synced) _stats.value = next
         }
@@ -587,6 +600,7 @@ class Call(
             runCatching { voiceLifecycle.startVoice(w.host, w.port, format, cryptKeys) }
             voice.submit(VoiceCommand.SetVoiceRoute(usingUdp))
             if (target.forceTcp) send(HumlaTCPMessageType.UDPTunnel, Connection.tunnelRequest())
+            if (link !== this) return
             pingJob = scope.launch {
                 while (true) {
                     ping()
@@ -696,6 +710,7 @@ class Call(
         const val STEADY_PING_SECONDS = 10
         const val BOOTSTRAP_DURATION_MICROS = 30_000_000L
         const val UDP_GIVEUP_MICROS = 20_000_000L
+        const val INBOUND_CAPACITY = 1024
 
         private val logger = java.util.logging.Logger.getLogger("Call")
 
