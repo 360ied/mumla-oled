@@ -433,7 +433,17 @@ class Call(
             startNanos = nanoTime()
             _sessionState.value = s
             val l = this
-            scope.launch { for (task in inbox) if (link === l) task() }
+            scope.launch {
+                for (task in inbox) {
+                    if (link !== l) continue
+                    // One bad message must not end the drain loop.
+                    try {
+                        task()
+                    } catch (e: Exception) {
+                        logger.warning("Dropping server input that failed: $e")
+                    }
+                }
+            }
             w.start(object : Wire.Sink {
                 override fun onMessage(type: HumlaTCPMessageType, message: MessageLite) {
                     inbox.trySendBlocking { handle(type, message) }
@@ -477,9 +487,10 @@ class Call(
 
         fun elapsedMicros(): Long = (nanoTime() - startNanos) / 1000
 
-        /** New state; published once synced (the pre-sync dump stays private). */
-        // A torn-down link (a send failed mid-intent) publishes nothing.
-
+        /**
+         * New state; published once synced (the pre-sync dump stays private).
+         * A torn-down link (a send failed mid-intent) publishes nothing.
+         */
         fun update(next: SessionState) {
             if (link !== this) return
             s = next

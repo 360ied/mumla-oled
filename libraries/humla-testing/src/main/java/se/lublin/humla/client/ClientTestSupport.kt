@@ -126,6 +126,8 @@ class FakeWire(
     val sent = Collections.synchronizedList(ArrayList<Pair<HumlaTCPMessageType, MessageLite>>())
     val tunnelled = Collections.synchronizedList(ArrayList<ByteArray>())
     @Volatile var closed = false
+    /** When set, send and sendTunnel throw like a full outbound queue. */
+    @Volatile var failSends = false
     override fun start(sink: Wire.Sink) {
         val pending = synchronized(held) {
             this.sink = sink
@@ -140,10 +142,12 @@ class FakeWire(
     }
 
     override fun send(type: HumlaTCPMessageType, message: MessageLite) {
+        if (failSends) throw java.io.IOException("Outbound queue full")
         sent.add(type to message)
     }
 
     override fun sendTunnel(packet: ByteArray) {
+        if (failSends) throw java.io.IOException("Outbound queue full")
         tunnelled.add(packet)
     }
 

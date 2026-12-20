@@ -75,7 +75,7 @@ class ConnectException(val error: ClientError) : Exception(error.toString())
  * The TLS socket. A reader thread, and a writer thread draining a bounded
  * queue so a slow uplink never blocks the call thread.
  */
-class Connection private constructor(
+class Connection internal constructor(
     private val socket: Socket,
     override val host: String,
     override val port: Int,

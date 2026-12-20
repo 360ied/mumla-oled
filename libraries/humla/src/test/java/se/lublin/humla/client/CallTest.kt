@@ -343,4 +343,39 @@ class CallTest {
         assertEquals(listOf<Byte>(1, 2), rig.voice.tunnelled.single().toList())
         assertEquals(listOf<Byte>(3), rig.wire.tunnelled.single().toList())
     }
+
+    @Test fun aMessageThatThrowsDoesNotStopTheInbox() = runTest {
+        val rig = Rig(this)
+        rig.connect()
+        // A Version frame carrying a Ping fails its cast inside the handler.
+        rig.deliver(HumlaTCPMessageType.Version, Mumble.Ping.newBuilder().build())
+        rig.sync()
+        assertTrue(rig.call.state.value is ClientState.Connected)
+        assertEquals(setOf(1, 2), rig.call.sessionState.value.server.users.keys)
+    }
+
+    @Test fun aFailedSendDropsTheLinkAndReconnects() = runTest {
+        val rig = Rig(this)
+        rig.connect(testTarget(forceTcp = true))
+        val first = rig.wire
+        for (message in syncSequence().takeWhile { it.first != HumlaTCPMessageType.ServerSync }) first.deliver(message)
+        runCurrent()
+        // The tunnel request sent at sync finds the queue full.
+        first.failSends = true
+        rig.deliver(HumlaTCPMessageType.ServerSync, serverSync(1))
+        assertTrue(rig.call.state.value is ClientState.Reconnecting)
+        assertTrue(first.closed)
+        assertTrue(rig.call.sessionState.value.server.users.isEmpty())
+
+        // The dead link publishes nothing more.
+        first.deliver(HumlaTCPMessageType.ServerSync, serverSync(1))
+        runCurrent()
+        assertTrue(rig.call.sessionState.value.server.users.isEmpty())
+
+        advanceTimeBy(1_001)
+        runCurrent()
+        assertEquals(2, rig.connector.connects.size)
+        rig.sync()
+        assertTrue(rig.call.state.value is ClientState.Connected)
+    }
 }
