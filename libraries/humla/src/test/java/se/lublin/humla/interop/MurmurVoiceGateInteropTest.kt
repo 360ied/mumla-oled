@@ -121,8 +121,8 @@ class MurmurVoiceGateInteropTest {
                 adaptiveLeveler = false,
             )
         )
-        val collectorScope =
-            CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
+        // On the call thread, like production (HumlaRuntime).
+        val collectorScope = CoroutineScope(SupervisorJob() + senderHandle.dispatcher)
         // The production wiring (HumlaRuntime): policy from session + settings.
         val fanout = collectorScope.launch {
             try {

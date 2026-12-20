@@ -120,13 +120,13 @@ object InteropClient {
     @JvmStatic
     fun create(voice: Voice): CallHandle {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        // Unconfined: harness commands apply synchronously like the unit
-        // tests, so no second thread exists even in the harness. The tunnel
-        // sink routes to the current session's transport (present only in
-        // tunnel mode), exactly like the production voice link.
+        // One call thread for the call and voice control, as in production.
+        val dispatcher = Dispatchers.IO.limitedParallelism(1)
+        lateinit var call: Call
+        // Tunnelled voice goes through the call, like production.
         val link = VoiceEngine(
-            tunnelSink = {},
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            tunnelSink = { packet -> call.sendTunnelled(packet) },
+            scope = CoroutineScope(SupervisorJob() + dispatcher),
         )
         val blocked = when (voice) {
             Voice.UDP_SILENTLY_BLOCKED -> NoUdpVoice(link, reportSocketFailure = false)
@@ -139,9 +139,9 @@ object InteropClient {
             override fun sessionStarted() = Unit
             override fun sessionEnded() = Unit
         }
-        val call = Call(
+        call = Call(
             parentScope = scope,
-            dispatcher = Dispatchers.IO.limitedParallelism(1),
+            dispatcher = dispatcher,
             connector = Connection.connector,
             voice = voiceLink,
             voiceLifecycle = voiceLifecycle,
@@ -151,9 +151,7 @@ object InteropClient {
             localFactsStore = InMemoryLocalFactsStore(),
             clock = Clock.systemUTC(),
         )
-        // Tunnelled voice goes through the call, like production.
-        link.setTunnelSink { packet -> call.sendTunnelled(packet) }
-        return CallHandle(call, link, scope)
+        return CallHandle(call, link, scope, dispatcher)
     }
 
     private fun remainingNanos(startNanos: Long): Long =
@@ -389,6 +387,8 @@ class CallHandle(
     val client: Call,
     val voice: VoiceEngine,
     private val scope: CoroutineScope,
+    /** The call thread: voice control calls from tests go through it. */
+    val dispatcher: kotlinx.coroutines.CoroutineDispatcher,
 ) {
     fun disconnectAndClose() {
         try {
@@ -409,7 +409,7 @@ class CallHandle(
             Thread.currentThread().interrupt()
         }
         try {
-            voice.close()
+            kotlinx.coroutines.runBlocking(dispatcher) { voice.close() }
         } catch (e: Exception) {
             java.util.logging.Logger.getLogger("InteropClient")
                 .fine("Teardown voice close dropped: $e")

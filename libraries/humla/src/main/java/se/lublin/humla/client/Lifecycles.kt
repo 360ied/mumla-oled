@@ -42,21 +42,3 @@ interface RouteLifecycle {
     fun sessionStarted()
     fun sessionEnded()
 }
-
-/**
- * Main-thread guard. From step 3 on, every method that may block starts
- * with this (see migration.md ground rules).
- *
- * Android-free implementation: the JVM/Android main thread is named
- * "main". This deliberately avoids the platform main-looper API so the
- * package stays import-clean for plain JVM tests; the app-layer
- * route/voice threads (step 4) assert off-main the same way.
- */
-fun checkNotMainThread() {
-    if (Thread.currentThread().name != "main") return
-    if (se.lublin.humla.BuildConfig.DEBUG) {
-        throw IllegalStateException("must not block the main thread")
-    }
-    java.util.logging.Logger.getLogger("Call")
-        .warning("blocking call on the main thread")
-}

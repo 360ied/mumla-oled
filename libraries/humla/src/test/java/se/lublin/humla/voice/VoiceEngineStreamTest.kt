@@ -22,7 +22,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -241,7 +240,7 @@ class VoiceEngineStreamTest {
         h.start()
         h.ready()
         assertEquals(1, h.fake.streamOpens.size)
-        runBlocking { h.engine.close().join() }
+        h.engine.close()
         h.idle()
         h.ready(AppliedRoute.MEDIA, StreamProfile.MEDIA)
         assertEquals(1, h.fake.streamOpens.size)
