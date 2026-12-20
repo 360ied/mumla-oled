@@ -26,11 +26,9 @@ import android.util.Log
 import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import se.lublin.humla.route.RouteThread
+import java.util.concurrent.Executor
 
 /**
  * Owns the Bluetooth SCO (HFP) audio route for a voice session.
@@ -44,20 +42,11 @@ import se.lublin.humla.route.RouteThread
  * `getAvailableCommunicationDevices()` with `setCommunicationDevice()` and
  * observes it via `OnCommunicationDeviceChangedListener`.
  *
- * Threading: confined to the route thread (docs/target-architecture/route.md,
- * Thread). Control calls arrive from the route controller on it, and the
- * manager's timers and device listener are delivered on it, so no two of them ever run at once. Nothing reads
- * the manager from another thread: off-thread callers use the controller's
- * published route state.
- * Confinement removes concurrency, not queued work: a platform event or
- * failure callback posted for one session can still run after `stop()` or
- * the next `start()`. The session generation drops those on delivery, so
- * `stop()` truly never callbacks; the timeout is cancelled by `stop()`
- * instead. Debug builds throw when an entry point runs off the thread.
- * Detectors: `RouteThreadConfinementTest` fails if the controller reaches
- * the link off the route thread; `BluetoothScoManagerTest` runs the
- * manager on production's thread shapes and fails if an entry point
- * accepts an off-thread call.
+ * Threading: confined to the call thread. Control calls arrive from the
+ * route controller on it, and the timers and device listener are delivered
+ * on it. A platform event or failure callback posted for one session can
+ * still run after `stop()` or the next `start()`; the session generation
+ * drops those on delivery, so `stop()` truly never calls back.
  *
  * AudioManager mode is deliberately NOT owned here. The route controller
  * (`RouteControl`, its `ModeHold`) is the single owner of
@@ -113,12 +102,10 @@ class BluetoothScoManager : ScoLink {
     private val audioManager: AudioManager
     private val listener: ScoLink.Listener
 
-    // Thread the manager's timers and device listener run on.
-    private val thread: RouteThread
-
-    // Handler timeout becomes a cancellable child (withTimeout-style
-    // delay); stop() cancels it, so cancellation is the epoch for the timer.
+    // The call thread, as a scope for timers and an executor for the
+    // platform listener.
     private val scoScope: CoroutineScope
+    private val executor: Executor
     // onConnectTimeout re-checks state, so a missed cancel only orphans a
     // harmless no-op timer.
     private var timeoutJob: Job? = null
@@ -128,7 +115,7 @@ class BluetoothScoManager : ScoLink {
     private val connectTimeoutMs: Long
     private val maxAttempts: Int
 
-    // Plain fields: confined to the route thread (see class note).
+    // Plain fields: confined to the call thread (see class note).
     private var state = ScoState.IDLE
     private var attempts = 0
     private var generation = 0
@@ -136,12 +123,12 @@ class BluetoothScoManager : ScoLink {
 
     private var deviceListener: AudioManager.OnCommunicationDeviceChangedListener? = null
 
-    // The route thread the manager is confined to; budgets default to
-    // production and are narrowed by the JVM tests.
+    // Budgets default to production and are narrowed by the JVM tests.
     internal constructor(
         context: Context?,
         listener: ScoLink.Listener?,
-        thread: RouteThread,
+        scope: CoroutineScope,
+        executor: Executor,
         connectTimeoutMs: Long = CONNECT_TIMEOUT_MS,
         maxAttempts: Int = MAX_ATTEMPTS
     ) {
@@ -155,8 +142,8 @@ class BluetoothScoManager : ScoLink {
         require(maxAttempts >= 1) { "maxAttempts must be >= 1" }
         this.context = ctx.applicationContext
         this.listener = lis
-        this.thread = thread
-        this.scoScope = CoroutineScope(SupervisorJob() + thread.dispatcher)
+        this.scoScope = scope
+        this.executor = executor
         this.connectTimeoutMs = connectTimeoutMs
         this.maxAttempts = maxAttempts
         val audioService = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager?
@@ -170,7 +157,6 @@ class BluetoothScoManager : ScoLink {
      * callers must not assume the link is up when this returns.
      */
     override fun start() {
-        checkOnThread()
         if (state != ScoState.IDLE) {
             return
         }
@@ -186,7 +172,7 @@ class BluetoothScoManager : ScoLink {
             fail(REASON_PERMISSION)
             return
         }
-        // Bring-up IPC runs here on the route thread, never on main. (No
+        // Bring-up IPC runs here on the call thread, never on main. (No
         // mode work here: the route controller owns MODE_IN_COMMUNICATION;
         // see class note.)
         attemptBringUp()
@@ -200,7 +186,6 @@ class BluetoothScoManager : ScoLink {
      * owned by the route controller, never touched here (see class note).
      */
     override fun stop() {
-        checkOnThread()
         cancelTimeout()
         state = ScoState.IDLE
         generation++
@@ -210,36 +195,17 @@ class BluetoothScoManager : ScoLink {
         releaseRouteIfHeld()
     }
 
-    /** Cancels the manager scope; called once from the service teardown. */
-    override fun destroy() {
-        checkOnThread()
-        stop()
-        scoScope.cancel()
-    }
-
     /** True when no bring-up is in progress and no link is up. */
     override fun isIdle(): Boolean {
-        checkOnThread()
         return state == ScoState.IDLE
     }
 
     /** True only once the link has reported connected and not since dropped. */
     override fun isActive(): Boolean {
-        checkOnThread()
         return state == ScoState.ACTIVE
     }
 
-    // Debug builds throw so a wiring mistake fails fast in tests and daily
-    // use; release builds log and carry on, like checkNotMainThread.
-    private fun checkOnThread() {
-        if (thread.isCurrent()) return
-        if (se.lublin.humla.BuildConfig.DEBUG) {
-            throw IllegalStateException("BluetoothScoManager used off the route thread")
-        }
-        Log.w(TAG, "BluetoothScoManager used off the route thread")
-    }
-
-    // Bring-up runs to completion on the route thread: nothing else runs
+    // Bring-up runs to completion on the call thread: nothing else runs
     // between its IPC steps (platform events and the controller's callbacks
     // are posted), so its session stays current throughout. The epoch keys
     // the work it leaves queued: listener events and the timeout.
@@ -347,7 +313,6 @@ class BluetoothScoManager : ScoLink {
      * through to event-driven setup, never to a blind bring-up attempt.
      */
     override fun isScoDeviceAvailable(): Boolean {
-        checkOnThread()
         return try {
             findScoDevice() != null
         } catch (e: Exception) {
@@ -356,7 +321,6 @@ class BluetoothScoManager : ScoLink {
     }
 
     private fun onDeviceChanged(device: AudioDeviceInfo?, epoch: Int) {
-        checkOnThread()
         if (epoch != generation) {
             // Queued callback from a torn-down session: a newer start() owns
             // the route now and this stale event must not move the machine.
@@ -374,7 +338,6 @@ class BluetoothScoManager : ScoLink {
     }
 
     private fun onConnectTimeout(epoch: Int) {
-        checkOnThread()
         if (state != ScoState.STARTING || epoch != generation) {
             return
         }
@@ -507,7 +470,7 @@ class BluetoothScoManager : ScoLink {
         }
         deviceListener = listenerObj
         try {
-            audioManager.addOnCommunicationDeviceChangedListener(thread.executor, listenerObj)
+            audioManager.addOnCommunicationDeviceChangedListener(executor, listenerObj)
         } catch (e: SecurityException) {
             Log.w(TAG, "addOnCommunicationDeviceChangedListener denied", e)
             deviceListener = null

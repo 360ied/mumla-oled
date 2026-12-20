@@ -39,14 +39,14 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.AudioDeviceInfoBuilder
 import org.robolectric.shadows.ShadowLooper
-import se.lublin.humla.route.RouteThread
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 
 /**
- * The SCO state machine on a route thread built the way production builds
- * it: handler, executor, and looper dispatcher all on one looper, with the
- * real thread check. The looper is Robolectric's paused main looper, which
+ * The SCO state machine on a call thread built the way production builds
+ * it: handler, executor, and looper dispatcher all on one looper. The looper is Robolectric's paused main looper, which
  * the test thread runs, so the test's own calls are on the route thread and
  * its virtual clock drives the connect timeout. The platform is the stock
  * audio shadow with deferred routing (see [DeferredRouteAudioManagerShadow]).
@@ -98,27 +98,17 @@ class BluetoothScoManagerTest {
         audioManager = app.getSystemService(AudioManager::class.java)
         platform = Shadow.extract(audioManager)
         platform.setAvailableCommunicationDevices(listOf(scoDevice))
-        manager = BluetoothScoManager(app, listener, routeThread(), TIMEOUT_MS, 2)
+        // The call thread's shapes, on the test's looper.
+        val handler = Handler(Looper.getMainLooper())
+        val scope = CoroutineScope(SupervisorJob() + handler.asCoroutineDispatcher("call"))
+        manager = BluetoothScoManager(app, listener, scope, Executor { r -> handler.post(r) }, TIMEOUT_MS, 2)
     }
 
     @After
     fun tearDown() {
-        manager.destroy()
+        manager.stop()
         idle()
         assertEquals("callbacks off the route looper", emptyList<String>(), offRouteCallbacks)
-    }
-
-    // The shapes RouteControl.create builds its route thread with, on the
-    // test's looper.
-    private fun routeThread(): RouteThread {
-        val looper = Looper.getMainLooper()
-        val handler = Handler(looper)
-        return RouteThread(
-            handler = handler,
-            executor = Executor { r -> handler.post(r) },
-            dispatcher = handler.asCoroutineDispatcher("route"),
-            isCurrentCheck = { Looper.myLooper() == looper },
-        )
     }
 
     /** Runs everything posted to the route looper that is due now. */
@@ -289,32 +279,6 @@ class BluetoothScoManagerTest {
         assertTrue(events.isEmpty())
         assertTrue(manager.isIdle())
         assertNull(audioManager.communicationDevice)
-    }
-
-    @Test
-    fun entryPointsOffRouteThreadThrowInDebug() {
-        val calls = listOf<Pair<String, () -> Unit>>(
-            "start" to { manager.start() },
-            "stop" to { manager.stop() },
-            "destroy" to { manager.destroy() },
-            "isIdle" to { manager.isIdle() },
-            "isActive" to { manager.isActive() },
-            "isScoDeviceAvailable" to { manager.isScoDeviceAvailable() },
-        )
-        for ((name, call) in calls) {
-            var thrown: Throwable? = null
-            val other = Thread {
-                try {
-                    call()
-                } catch (t: Throwable) {
-                    thrown = t
-                }
-            }
-            other.start()
-            other.join()
-            assertTrue("$name off the route thread must throw", thrown is IllegalStateException)
-        }
-        assertTrue("nothing changed", manager.isIdle())
     }
 
     private companion object {

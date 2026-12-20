@@ -40,7 +40,9 @@ import org.junit.experimental.categories.Category
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.util.HumlaException
 import se.lublin.humla.voice.InputMode
-import se.lublin.humla.voice.PolicyCollector
+import se.lublin.humla.voice.voicePolicy
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import se.lublin.humla.voice.VoiceSettings
 
 /**
@@ -103,7 +105,7 @@ class MurmurVoiceGateInteropTest {
         // gate; receiver filtering is pinned by the sender-filter suite).
         receiverVoice.setFilterForTests(intArrayOf(), intArrayOf(senderId))
 
-        // Production sender path: real PolicyCollector over the live session
+        // Production sender path: the policy mapping over the live session
         // state into the production setPolicy (serialized on the voice
         // control thread, status refreshed). Continuous mode keeps the VAD
         // out of the picture so the gate alone decides transmission.
@@ -121,14 +123,12 @@ class MurmurVoiceGateInteropTest {
         )
         val collectorScope =
             CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-        val collector = PolicyCollector(
-            PolicyCollector.FlowOfStates { senderSession.sessionState },
-            settingsFlow,
-            collectorScope,
-        )
+        // The production wiring (HumlaRuntime): policy from session + settings.
         val fanout = collectorScope.launch {
             try {
-                collector.policy.collect { senderVoice.setPolicy(it) }
+                combine(senderSession.sessionState, settingsFlow, ::voicePolicy)
+                    .distinctUntilChanged()
+                    .collect { senderVoice.setPolicy(it) }
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
             }

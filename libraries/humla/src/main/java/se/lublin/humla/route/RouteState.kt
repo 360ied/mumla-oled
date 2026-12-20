@@ -47,12 +47,6 @@ sealed interface RouteState {
     ) : RouteState
 }
 
-sealed interface RouteCommand {
-    data object SessionStarted : RouteCommand
-    data object SessionEnded : RouteCommand
-    data object RetrySco : RouteCommand
-}
-
 data class RoutePreferences(
     val bluetoothSco: Boolean,
     val earpiece: Boolean,

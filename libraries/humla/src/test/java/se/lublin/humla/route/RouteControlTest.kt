@@ -77,7 +77,6 @@ class RouteControlTest {
             activeValue = false
         }
 
-        override fun destroy() {}
         override fun isIdle(): Boolean = idleValue
         override fun isActive(): Boolean = activeValue
         override fun isScoDeviceAvailable(): Boolean = true
@@ -96,20 +95,19 @@ class RouteControlTest {
         val child = kotlinx.coroutines.CoroutineScope(
             scope.coroutineContext + kotlinx.coroutines.SupervisorJob(),
         )
-        return RouteControl(platform, sco, prefs, child, handler, null)
+        return RouteControl(platform, sco, prefs, child, handler)
     }
 
     @Test
     fun sessionStartedPublishesReadyVoice() = runTest {
         val control = newControl(scope = this)
-        control.submit(RouteCommand.SessionStarted)
+        control.sessionStarted()
         runCurrent()
         val state = control.state.value
         assertTrue(state is RouteState.Ready)
         val ready = state as RouteState.Ready
         assertEquals(AppliedRoute.VOICE_HANDSET, ready.route)
         assertEquals(StreamProfile.VOICE, ready.profile)
-        control.close()
         runCurrent()
     }
 
@@ -117,36 +115,21 @@ class RouteControlTest {
     fun backToBackStartThenEndSettlesIdle() = runTest {
         val control = newControl(scope = this)
         // No runCurrent between submits: Ended must not be epoch-dropped.
-        control.submit(RouteCommand.SessionStarted)
-        control.submit(RouteCommand.SessionEnded)
+        control.sessionStarted()
+        control.sessionEnded()
         runCurrent()
         assertTrue(control.state.value is RouteState.Idle)
-        control.close()
         runCurrent()
-    }
-
-    @Test
-    fun sessionStartedAfterCloseStaysIdle() = runTest {
-        val control = newControl(scope = this)
-        control.submit(RouteCommand.SessionStarted)
-        runCurrent()
-        assertTrue(control.state.value is RouteState.Ready)
-        control.close()
-        runCurrent()
-        control.submit(RouteCommand.SessionStarted)
-        runCurrent()
-        assertTrue(control.state.value is RouteState.Idle)
     }
 
     @Test
     fun sessionEndedReturnsToIdle() = runTest {
         val control = newControl(scope = this)
-        control.submit(RouteCommand.SessionStarted)
+        control.sessionStarted()
         runCurrent()
-        control.submit(RouteCommand.SessionEnded)
+        control.sessionEnded()
         runCurrent()
         assertTrue(control.state.value is RouteState.Idle)
-        control.close()
         runCurrent()
     }
 
@@ -157,13 +140,12 @@ class RouteControlTest {
             org.mockito.Mockito.`when`(type).thenReturn(AudioDeviceInfo.TYPE_WIRED_HEADSET)
         })
         val control = newControl(platform = platform, scope = this)
-        control.submit(RouteCommand.SessionStarted)
+        control.sessionStarted()
         runCurrent()
         val state = control.state.value
         assertTrue(state is RouteState.Ready)
         assertEquals(AppliedRoute.MEDIA, (state as RouteState.Ready).route)
         assertEquals(StreamProfile.MEDIA, state.profile)
-        control.close()
         runCurrent()
     }
 
@@ -173,36 +155,15 @@ class RouteControlTest {
         sco.activeValue = false
         sco.idleValue = false
         val control = newControl(sco = sco, scope = this)
-        control.submit(RouteCommand.SessionStarted)
+        control.sessionStarted()
         runCurrent()
         // Simulate SCO link coming up.
         sco.activeValue = true
-        control.onScoConnected()
+        control.scoListener.onScoConnected()
         runCurrent()
         val state = control.state.value
         assertTrue(state is RouteState.Ready)
         assertEquals(AppliedRoute.VOICE_SCO, (state as RouteState.Ready).route)
-        control.close()
-        runCurrent()
-    }
-
-    @Test
-    fun staleEventsAreDroppedAcrossSessions() = runTest {
-        val control = newControl(scope = this)
-        control.submit(RouteCommand.SessionStarted)
-        runCurrent()
-        val first = control.state.value
-        assertTrue(first is RouteState.Ready)
-        // Start a new session: counter moves, old callbacks must drop.
-        control.submit(RouteCommand.SessionEnded)
-        runCurrent()
-        control.submit(RouteCommand.SessionStarted)
-        runCurrent()
-        // An old SCO disconnect posted before the second start must not trash the new session.
-        // Directly exercise the guard: a captured value from the prior
-        // session no longer matches.
-        assertTrue(control.shouldDropStaleEvent(0))
-        control.close()
         runCurrent()
     }
 
@@ -215,14 +176,13 @@ class RouteControlTest {
         val control = newControl(sco = sco, prefs = prefs, scope = this)
         control.start()
         runCurrent()
-        control.submit(RouteCommand.SessionStarted)
+        control.sessionStarted()
         runCurrent()
-        control.onScoFailed("timeout")
+        control.scoListener.onScoFailed("timeout")
         runCurrent()
         val state = control.state.value
         assertTrue(state is RouteState.Fallback)
         assertEquals(AppliedRoute.VOICE_HANDSET, (state as RouteState.Fallback).route)
-        control.close()
         runCurrent()
     }
 
@@ -236,7 +196,7 @@ class RouteControlTest {
         val control = newControl(platform = platform, sco = sco, prefs = prefs, scope = this)
         control.start()
         runCurrent()
-        control.submit(RouteCommand.SessionStarted)
+        control.sessionStarted()
         runCurrent()
         // Force the link back to idle, then deliver a removal containing an
         // SCO device: removals must re-decide only, never bring-up.
@@ -252,7 +212,6 @@ class RouteControlTest {
         advanceTimeBy(500L)
         runCurrent()
         assertEquals(before, sco.startCount)
-        control.close()
         runCurrent()
     }
 
@@ -266,17 +225,16 @@ class RouteControlTest {
         // Load prefs (start collects the prefs flow onto the route scope).
         control.start()
         runCurrent()
-        control.submit(RouteCommand.SessionStarted)
+        control.sessionStarted()
         runCurrent()
         // SessionStarted already brought the link up once; force it back to
         // idle and reset the counter so the retry has observable work.
         sco.stop()
         val before = sco.startCount
-        control.submit(RouteCommand.RetrySco)
+        control.retrySco()
         runCurrent()
         assertEquals(before + 1, sco.startCount)
         assertTrue(control.state.value !is RouteState.Idle)
-        control.close()
         runCurrent()
     }
 
@@ -295,7 +253,7 @@ class RouteControlTest {
         val control = newControl(platform = platform, scope = this)
         control.start()
         runCurrent()
-        control.submit(RouteCommand.SessionStarted)
+        control.sessionStarted()
         runCurrent()
         assertEquals(AudioManager.MODE_IN_COMMUNICATION, platform.modeValue)
         platform.devices = arrayOf(device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
@@ -307,7 +265,6 @@ class RouteControlTest {
         assertTrue(state is RouteState.Ready)
         assertEquals(AppliedRoute.MEDIA, (state as RouteState.Ready).route)
         assertEquals(AudioManager.MODE_NORMAL, platform.modeValue)
-        control.close()
         runCurrent()
     }
 
@@ -327,11 +284,11 @@ class RouteControlTest {
         val control = newControl(platform = platform, sco = sco, prefs = prefs, scope = this)
         control.start()
         runCurrent()
-        control.submit(RouteCommand.SessionStarted)
+        control.sessionStarted()
         runCurrent()
         sco.idleValue = false
         sco.activeValue = true
-        control.onScoConnected()
+        control.scoListener.onScoConnected()
         runCurrent()
         assertEquals(AppliedRoute.VOICE_SCO, (control.state.value as RouteState.Ready).route)
         // Drop the link behind the controller's back (no callback), then
@@ -347,7 +304,6 @@ class RouteControlTest {
         assertTrue(state is RouteState.Ready)
         assertEquals(AppliedRoute.MEDIA, (state as RouteState.Ready).route)
         assertEquals(StreamProfile.MEDIA, state.profile)
-        control.close()
         runCurrent()
     }
 
@@ -362,11 +318,11 @@ class RouteControlTest {
         val control = newControl(platform = platform, sco = sco, prefs = prefs, scope = this)
         control.start()
         runCurrent()
-        control.submit(RouteCommand.SessionStarted)
+        control.sessionStarted()
         runCurrent()
         sco.idleValue = false
         sco.activeValue = true
-        control.onScoConnected()
+        control.scoListener.onScoConnected()
         runCurrent()
         assertEquals(AppliedRoute.VOICE_SCO, (control.state.value as RouteState.Ready).route)
         assertEquals(AudioManager.MODE_IN_COMMUNICATION, platform.modeValue)
@@ -379,7 +335,6 @@ class RouteControlTest {
         assertEquals(AppliedRoute.MEDIA, (state as RouteState.Ready).route)
         assertEquals(StreamProfile.MEDIA, state.profile)
         assertEquals(AudioManager.MODE_NORMAL, platform.modeValue)
-        control.close()
         runCurrent()
     }
 
@@ -393,11 +348,11 @@ class RouteControlTest {
         val control = newControl(platform = platform, sco = sco, prefs = prefs, scope = this)
         control.start()
         runCurrent()
-        control.submit(RouteCommand.SessionStarted)
+        control.sessionStarted()
         runCurrent()
         sco.idleValue = false
         sco.activeValue = true
-        control.onScoConnected()
+        control.scoListener.onScoConnected()
         runCurrent()
         assertEquals(AppliedRoute.VOICE_SCO, (control.state.value as RouteState.Ready).route)
         prefs.value = prefs.value.copy(bluetoothSco = false)
@@ -407,7 +362,6 @@ class RouteControlTest {
         assertTrue(state is RouteState.Ready)
         assertEquals(AppliedRoute.VOICE_HANDSET, (state as RouteState.Ready).route)
         assertEquals(StreamProfile.VOICE, state.profile)
-        control.close()
         runCurrent()
     }
 
@@ -422,14 +376,14 @@ class RouteControlTest {
         val control = newControl(platform = platform, sco = sco, prefs = prefs, scope = this)
         control.start()
         runCurrent()
-        control.submit(RouteCommand.SessionStarted)
+        control.sessionStarted()
         runCurrent()
         assertEquals(AppliedRoute.MEDIA, (control.state.value as RouteState.Ready).route)
 
         prefs.value = prefs.value.copy(bluetoothSco = true)
         runCurrent()
         sco.activeValue = true
-        control.onScoConnected()
+        control.scoListener.onScoConnected()
         runCurrent()
         assertEquals(AppliedRoute.VOICE_SCO, (control.state.value as RouteState.Ready).route)
 
@@ -441,7 +395,7 @@ class RouteControlTest {
         prefs.value = prefs.value.copy(bluetoothSco = true)
         runCurrent()
         sco.activeValue = true
-        control.onScoConnected()
+        control.scoListener.onScoConnected()
         runCurrent()
         assertEquals(AppliedRoute.VOICE_SCO, (control.state.value as RouteState.Ready).route)
 
@@ -450,7 +404,6 @@ class RouteControlTest {
         assertEquals(AppliedRoute.MEDIA, (control.state.value as RouteState.Ready).route)
         assertEquals(2, sco.startCount)
         assertEquals(2, sco.stopCount)
-        control.close()
         runCurrent()
     }
 
@@ -468,11 +421,11 @@ class RouteControlTest {
         val events = mutableListOf<RouteEvent>()
         val collector = launch { control.events.collect { events.add(it) } }
         runCurrent()
-        control.submit(RouteCommand.SessionStarted)
+        control.sessionStarted()
         runCurrent()
         sco.idleValue = false
         sco.activeValue = true
-        control.onScoConnected()
+        control.scoListener.onScoConnected()
         runCurrent()
         val published = control.state.value
         assertEquals(AppliedRoute.VOICE_SCO, (published as RouteState.Ready).route)
@@ -480,12 +433,11 @@ class RouteControlTest {
         assertTrue(routeChanged > 0)
         // A repeated connect event is a trigger, not a transition: the
         // decision re-reads an unchanged link, so nothing is republished.
-        control.onScoConnected()
+        control.scoListener.onScoConnected()
         runCurrent()
         assertEquals(published, control.state.value)
         assertEquals(routeChanged, events.count { it is RouteEvent.RouteChanged })
         collector.cancel()
-        control.close()
         runCurrent()
     }
 
@@ -498,7 +450,7 @@ class RouteControlTest {
         val control = newControl(sco = sco, prefs = prefs, scope = this)
         control.start()
         runCurrent()
-        control.submit(RouteCommand.SessionStarted)
+        control.sessionStarted()
         runCurrent()
         assertEquals(1, sco.startCount)
         // The link stops on its own (a silent self-stop), then the user
@@ -509,7 +461,6 @@ class RouteControlTest {
         prefs.value = prefs.value.copy(bluetoothSco = false)
         runCurrent()
         assertEquals(stopsBefore, sco.stopCount)
-        control.close()
         runCurrent()
     }
 }

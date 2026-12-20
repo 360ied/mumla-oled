@@ -63,8 +63,8 @@ BOUNDARY_FILES = (
     "libraries/humla/src/main/java/se/lublin/humla/net/Connection.kt",
     # TLS callbacks on the socket thread.
     "libraries/humla/src/main/java/se/lublin/humla/net/HumlaSSLSocketFactory.kt",
-    # Owns its HandlerThread + platform-callback handler.
-    "libraries/humla/src/main/java/se/lublin/humla/route/RouteControl.kt",
+    # Owns the call thread and its platform-callback handler.
+    "libraries/humla/src/main/java/se/lublin/humla/HumlaRuntime.kt",
     # The one blocking settings startup read (theme/locale before the first
     # activity draws) and its import.
     "app/src/main/java/se/lublin/mumla/AppContainer.kt",
