@@ -21,25 +21,22 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.withTransaction
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import se.lublin.humla.model.Server
 import se.lublin.mumla.LocalFactsDao
 
 /**
- * Room database replacing the hand-SQL `MumlaSQLiteDatabase` behind the
- * [MumlaDatabase] interface (migration slice 2).
+ * The app's Room database over the legacy `mumble.db`.
  *
  * Opens the existing `mumble.db` at version 9 and migrates to 11 via
  * [MIGRATION_9_10] and [MIGRATION_10_11] — destructive fallback is forbidden,
  * the fleet has real data. `Server` is the single `@Entity @Parcelize` model
  * (DB row, parcel, and UI model in one); no entity mapping remains.
  *
- * Threading: every read and write is suspend and runs on Dispatchers.IO, so
- * no screen, feature, or service can block the main thread on storage. The
- * container builds exactly one instance per process ([create]) — Room forbids
+ * Threading: every read and write is a suspend DAO call that Room runs off
+ * the main thread. The container builds exactly one instance per process ([create]) — Room forbids
  * concurrent instances on one file.
  */
 @Database(
@@ -55,39 +52,27 @@ import se.lublin.mumla.LocalFactsDao
     version = 11,
     exportSchema = false,
 )
-abstract class MumlaRoomDatabase : RoomDatabase(), MumlaDatabase, LocalFactsDao {
+abstract class MumlaRoomDatabase : RoomDatabase(), LocalFactsDao {
     abstract fun serverDao(): ServerDao
     abstract fun pinnedDao(): PinnedDao
     abstract fun tokenDao(): TokenDao
-    abstract fun commentDao(): CommentDao
     abstract fun localMuteDao(): LocalMuteDao
     abstract fun localIgnoreDao(): LocalIgnoreDao
     abstract fun certificateDao(): CertificateDao
 
-    override fun open() {
-        // Do nothing, mirroring the SQLite implementation: Room opens lazily.
-    }
-
     override fun close() {
-        // No-op for the shared process singleton: activities, services, and
-        // features share the container's instance, so closing under one
-        // consumer breaks the rest. Directly-built instances (tests) close
-        // normally.
+        // The process singleton stays open: activities, services, and features
+        // share it. Directly-built instances (tests) close normally.
         if (this !== instance) {
             super.close()
         }
     }
 
-    override suspend fun getServers(): List<Server> = withContext(Dispatchers.IO) {
-        serverDao().getAll()
-    }
+    suspend fun getServers(): List<Server> = serverDao().getAll()
 
-    override suspend fun addServer(server: Server) {
-        // Insert via a detached copy so concurrent readers of the passed
-        // instance never observe the transient id == 0 window: the caller's
-        // object keeps its previous id (-1 unsaved sentinel) until the
-        // single final write below. Callers must still not share a Server
-        // across threads during addServer (the final id write itself races).
+    suspend fun addServer(server: Server) {
+        // Insert a detached copy so readers of the passed instance never see
+        // a transient id of 0: it keeps -1 until the final write below.
         val detached = Server(
             id = 0,
             name = server.name,
@@ -96,132 +81,73 @@ abstract class MumlaRoomDatabase : RoomDatabase(), MumlaDatabase, LocalFactsDao 
             username = server.username,
             password = server.password,
         )
-        server.id = withContext(Dispatchers.IO) { serverDao().insert(detached) }
+        server.id = serverDao().insert(detached)
     }
 
-    override suspend fun updateServer(server: Server) {
-        withContext(Dispatchers.IO) { serverDao().update(server) }
-    }
+    suspend fun updateServer(server: Server) = serverDao().update(server)
 
-    override suspend fun removeServer(server: Server) {
-        // Atomic five-table cleanup: a crash mid-way must not leave orphans
-        // (no FKs backstop these tables), so the deletes run in one Room
-        // transaction on the IO bridge (Room forbids main-thread queries).
-        withContext(Dispatchers.IO) {
-            runInTransaction {
-                serverDao().deleteById(server.id)
-                // Server-specific cleanup, mirroring the SQLite implementation.
-                pinnedDao().deleteByServer(server.id)
-                tokenDao().deleteByServer(server.id)
-                localMuteDao().deleteByServer(server.id)
-                localIgnoreDao().deleteByServer(server.id)
-            }
+    suspend fun removeServer(server: Server) {
+        // One transaction: no foreign keys backstop these tables, so a crash
+        // mid-way must not leave orphans.
+        withTransaction {
+            serverDao().deleteById(server.id)
+            pinnedDao().deleteByServer(server.id)
+            tokenDao().deleteByServer(server.id)
+            localMuteDao().deleteByServer(server.id)
+            localIgnoreDao().deleteByServer(server.id)
         }
     }
 
-    override suspend fun getPinnedChannels(serverId: Long): List<Int> =
-        // Corrupt non-numeric rows are dropped, not coerced to channel 0
-        // (0 is a valid channel; mapping garbage there would pin it).
-        withContext(Dispatchers.IO) { pinnedDao().getChannels(serverId).mapNotNull { it.toIntOrNull() } }
+    // Corrupt non-numeric rows are dropped, not coerced to channel 0 (a
+    // valid channel; mapping garbage there would pin it).
+    suspend fun getPinnedChannels(serverId: Long): List<Int> =
+        pinnedDao().getChannels(serverId).mapNotNull { it.toIntOrNull() }
 
-    override suspend fun addPinnedChannel(serverId: Long, channelId: Int) {
-        withContext(Dispatchers.IO) { pinnedDao().insert(FavouriteEntity(channel = channelId.toString(), serverId = serverId)) }
+    suspend fun addPinnedChannel(serverId: Long, channelId: Int) {
+        pinnedDao().insert(FavouriteEntity(channel = channelId.toString(), serverId = serverId))
     }
 
-    override suspend fun removePinnedChannel(serverId: Long, channelId: Int) {
-        withContext(Dispatchers.IO) { pinnedDao().delete(serverId, channelId.toString()) }
+    suspend fun removePinnedChannel(serverId: Long, channelId: Int) =
+        pinnedDao().delete(serverId, channelId.toString())
+
+    suspend fun getAccessTokens(serverId: Long): List<String> = tokenDao().getValues(serverId)
+
+    suspend fun addAccessToken(serverId: Long, token: String) {
+        tokenDao().insert(TokenEntity(value = token, serverId = serverId))
     }
 
-    override suspend fun isChannelPinned(serverId: Long, channelId: Int): Boolean =
-        withContext(Dispatchers.IO) { pinnedDao().count(serverId, channelId.toString()) > 0 }
+    suspend fun removeAccessToken(serverId: Long, token: String) = tokenDao().delete(serverId, token)
 
-    override suspend fun getAccessTokens(serverId: Long): List<String> =
-        withContext(Dispatchers.IO) { tokenDao().getValues(serverId) }
-
-    override suspend fun addAccessToken(serverId: Long, token: String) {
-        withContext(Dispatchers.IO) { tokenDao().insert(TokenEntity(value = token, serverId = serverId)) }
-    }
-
-    override suspend fun removeAccessToken(serverId: Long, token: String) {
-        withContext(Dispatchers.IO) { tokenDao().delete(serverId, token) }
-    }
-
-    override suspend fun getLocalMutedUsers(serverId: Long): List<Int> =
-        withContext(Dispatchers.IO) { localMuteDao().getUsers(serverId) }
-
-    override suspend fun addLocalMutedUser(serverId: Long, userId: Int) {
-        withContext(Dispatchers.IO) { localMuteDao().insert(LocalMuteEntity(serverId = serverId, userId = userId)) }
-    }
-
-    override suspend fun removeLocalMutedUser(serverId: Long, userId: Int) {
-        withContext(Dispatchers.IO) { localMuteDao().delete(serverId, userId) }
-    }
-
-    override suspend fun getLocalIgnoredUsers(serverId: Long): List<Int> =
-        withContext(Dispatchers.IO) { localIgnoreDao().getUsers(serverId) }
-
-    override suspend fun addLocalIgnoredUser(serverId: Long, userId: Int) {
-        withContext(Dispatchers.IO) { localIgnoreDao().insert(LocalIgnoreEntity(serverId = serverId, userId = userId)) }
-    }
-
-    override suspend fun removeLocalIgnoredUser(serverId: Long, userId: Int) {
-        withContext(Dispatchers.IO) { localIgnoreDao().delete(serverId, userId) }
-    }
-
-    override suspend fun addCertificate(name: String, certificate: ByteArray, password: String?): DatabaseCertificate {
-        val id = withContext(Dispatchers.IO) {
-            certificateDao().insert(CertificateEntity(data = certificate, name = name, password = password))
-        }
+    suspend fun addCertificate(name: String, certificate: ByteArray, password: String? = null): DatabaseCertificate {
+        val id = certificateDao().insert(CertificateEntity(data = certificate, name = name, password = password))
         return DatabaseCertificate(id, name)
     }
 
-    override suspend fun getCertificates(): List<DatabaseCertificate> =
-        withContext(Dispatchers.IO) { certificateDao().getAll().map { DatabaseCertificate(it.id, it.name) } }
+    suspend fun getCertificates(): List<DatabaseCertificate> =
+        certificateDao().getAll().map { DatabaseCertificate(it.id, it.name) }
 
-    override suspend fun getCertificateData(id: Long): ByteArray? =
-        withContext(Dispatchers.IO) { certificateDao().getData(id) }
+    suspend fun getCertificateData(id: Long): ByteArray? = certificateDao().getData(id)
 
-    override suspend fun getCertificatePassword(id: Long): String? =
-        withContext(Dispatchers.IO) { certificateDao().getPassword(id) }
+    suspend fun getCertificatePassword(id: Long): String? = certificateDao().getPassword(id)
 
-    override suspend fun removeCertificate(id: Long) {
-        withContext(Dispatchers.IO) { certificateDao().deleteById(id) }
-    }
+    override suspend fun mutedUsers(serverId: Long): List<Int> = localMuteDao().getUsers(serverId)
 
-    override suspend fun mutedUsers(serverId: Long): List<Int> = localMutedUsers(serverId)
-
-    override suspend fun ignoredUsers(serverId: Long): List<Int> = localIgnoredUsers(serverId)
+    override suspend fun ignoredUsers(serverId: Long): List<Int> = localIgnoreDao().getUsers(serverId)
 
     override suspend fun setLocalMute(serverId: Long, userId: Int, muted: Boolean) {
-        if (muted) insertLocalMutedUser(serverId, userId) else deleteLocalMutedUser(serverId, userId)
+        if (muted) {
+            localMuteDao().insert(LocalMuteEntity(serverId = serverId, userId = userId))
+        } else {
+            localMuteDao().delete(serverId, userId)
+        }
     }
 
     override suspend fun setLocalIgnore(serverId: Long, userId: Int, ignored: Boolean) {
-        if (ignored) insertLocalIgnoredUser(serverId, userId) else deleteLocalIgnoredUser(serverId, userId)
-    }
-
-    suspend fun localMutedUsers(serverId: Long): List<Int> = withContext(Dispatchers.IO) {
-        localMuteDao().getUsers(serverId)
-    }
-
-    suspend fun localIgnoredUsers(serverId: Long): List<Int> = withContext(Dispatchers.IO) {
-        localIgnoreDao().getUsers(serverId)
-    }
-
-    suspend fun insertLocalMutedUser(serverId: Long, userId: Int) = withContext(Dispatchers.IO) {
-        localMuteDao().insert(LocalMuteEntity(serverId = serverId, userId = userId))
-    }
-
-    suspend fun deleteLocalMutedUser(serverId: Long, userId: Int) = withContext(Dispatchers.IO) {
-        localMuteDao().delete(serverId, userId)
-    }
-
-    suspend fun insertLocalIgnoredUser(serverId: Long, userId: Int) = withContext(Dispatchers.IO) {
-        localIgnoreDao().insert(LocalIgnoreEntity(serverId = serverId, userId = userId))
-    }
-
-    suspend fun deleteLocalIgnoredUser(serverId: Long, userId: Int) = withContext(Dispatchers.IO) {
-        localIgnoreDao().delete(serverId, userId)
+        if (ignored) {
+            localIgnoreDao().insert(LocalIgnoreEntity(serverId = serverId, userId = userId))
+        } else {
+            localIgnoreDao().delete(serverId, userId)
+        }
     }
 
     companion object {

@@ -98,10 +98,10 @@ class MumlaDatabaseTest {
         db.addPinnedChannel(7L, 3)
         db.addPinnedChannel(7L, 5)
         assertEquals(2, db.getPinnedChannels(7L).size)
-        assertTrue(db.isChannelPinned(7L, 3))
-        assertFalse(db.isChannelPinned(7L, 9))
+        assertTrue(db.getPinnedChannels(7L).contains(3))
+        assertFalse(db.getPinnedChannels(7L).contains(9))
         db.removePinnedChannel(7L, 3)
-        assertFalse(db.isChannelPinned(7L, 3))
+        assertFalse(db.getPinnedChannels(7L).contains(3))
     }
 
     @Test
@@ -117,24 +117,24 @@ class MumlaDatabaseTest {
 
     @Test
     fun testLocalMuteIgnore(): Unit = runBlocking {
-        db.addLocalMutedUser(7L, 11)
-        db.addLocalMutedUser(7L, 13)
-        assertEquals(2, db.getLocalMutedUsers(7L).size)
-        db.removeLocalMutedUser(7L, 11)
-        assertEquals(1, db.getLocalMutedUsers(7L).size)
+        db.setLocalMute(7L, 11, true)
+        db.setLocalMute(7L, 13, true)
+        assertEquals(2, db.mutedUsers(7L).size)
+        db.setLocalMute(7L, 11, false)
+        assertEquals(1, db.mutedUsers(7L).size)
 
-        db.addLocalIgnoredUser(7L, 21)
-        assertEquals(1, db.getLocalIgnoredUsers(7L).size)
-        db.removeLocalIgnoredUser(7L, 21)
-        assertTrue(db.getLocalIgnoredUsers(7L).isEmpty())
+        db.setLocalIgnore(7L, 21, true)
+        assertEquals(1, db.ignoredUsers(7L).size)
+        db.setLocalIgnore(7L, 21, false)
+        assertTrue(db.ignoredUsers(7L).isEmpty())
     }
 
     @Test
     fun testDuplicateMuteIgnored(): Unit = runBlocking {
-        db.addLocalMutedUser(7L, 11)
+        db.setLocalMute(7L, 11, true)
         // Mirrors the old insert(): conflict returns without throwing.
-        db.addLocalMutedUser(7L, 11)
-        assertEquals(1, db.getLocalMutedUsers(7L).size)
+        db.setLocalMute(7L, 11, true)
+        assertEquals(1, db.mutedUsers(7L).size)
     }
 
     @Test
@@ -157,9 +157,6 @@ class MumlaDatabaseTest {
         assertEquals("unencrypted.p12", cert.name)
         assertArrayEquals(data, db.getCertificateData(cert.id))
         assertNull(db.getCertificatePassword(cert.id))
-
-        db.removeCertificate(cert.id)
-        assertTrue(db.getCertificates().isEmpty())
     }
 
     @Test
@@ -169,15 +166,15 @@ class MumlaDatabaseTest {
         val id = server.id
         db.addPinnedChannel(id, 3)
         db.addAccessToken(id, "t")
-        db.addLocalMutedUser(id, 9)
-        db.addLocalIgnoredUser(id, 10)
+        db.setLocalMute(id, 9, true)
+        db.setLocalIgnore(id, 10, true)
 
         db.removeServer(server)
 
         assertTrue(db.getPinnedChannels(id).isEmpty())
         assertTrue(db.getAccessTokens(id).isEmpty())
-        assertTrue(db.getLocalMutedUsers(id).isEmpty())
-        assertTrue(db.getLocalIgnoredUsers(id).isEmpty())
+        assertTrue(db.mutedUsers(id).isEmpty())
+        assertTrue(db.ignoredUsers(id).isEmpty())
     }
 
     @Test
@@ -227,15 +224,15 @@ class MumlaDatabaseTest {
             assertEquals(1, migrated.getPinnedChannels(1L).size)
             assertEquals(3, migrated.getPinnedChannels(1L)[0])
             assertEquals("tok", migrated.getAccessTokens(1L)[0])
-            assertEquals(1, migrated.getLocalMutedUsers(1L).size)
-            assertEquals(11, migrated.getLocalMutedUsers(1L)[0])
-            assertEquals(1, migrated.getLocalIgnoredUsers(1L).size)
+            assertEquals(1, migrated.mutedUsers(1L).size)
+            assertEquals(11, migrated.mutedUsers(1L)[0])
+            assertEquals(1, migrated.ignoredUsers(1L).size)
             assertEquals("c.p12", migrated.getCertificates()[0].name)
 
             // v10 shapes enforced: duplicate mute is ignored (IGNORE mirrors
             // the old insert()), and the PK now guards the table.
-            migrated.addLocalMutedUser(1L, 11)
-            assertEquals(1, migrated.getLocalMutedUsers(1L).size)
+            migrated.setLocalMute(1L, 11, true)
+            assertEquals(1, migrated.mutedUsers(1L).size)
 
             // AUTOINCREMENT continuity across the rename: the migrated row kept
             // id 1, so the next insert takes 2.
