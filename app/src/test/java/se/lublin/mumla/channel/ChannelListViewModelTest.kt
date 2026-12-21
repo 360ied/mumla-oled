@@ -212,8 +212,8 @@ class ChannelListViewModelTest {
         val fixture = Fixture()
         subscribe(fixture)
         assertEquals(listOf(5), fixture.viewModel.state.value.pinnedChannelIds)
-        assertTrue(fixture.viewModel.isChannelPinned(5))
-        assertFalse(fixture.viewModel.isChannelPinned(9))
+        assertTrue(5 in fixture.viewModel.state.value.pinnedChannelIds)
+        assertFalse(9 in fixture.viewModel.state.value.pinnedChannelIds)
     }
 
     @Test
@@ -223,10 +223,10 @@ class ChannelListViewModelTest {
         fixture.viewModel.setChannelPinned(5, false)
         testScheduler.runCurrent()
         assertEquals(listOf("42:5:false"), fixture.saves)
-        assertFalse(fixture.viewModel.isChannelPinned(5))
+        assertFalse(5 in fixture.viewModel.state.value.pinnedChannelIds)
         fixture.viewModel.setChannelPinned(9, true)
         testScheduler.runCurrent()
-        assertTrue(fixture.viewModel.isChannelPinned(9))
+        assertTrue(9 in fixture.viewModel.state.value.pinnedChannelIds)
     }
 
     @Test
@@ -238,7 +238,7 @@ class ChannelListViewModelTest {
         fixture.viewModel.setChannelPinned(5, true)
         testScheduler.runCurrent()
         assertEquals(listOf("-1:5:true"), fixture.saves)
-        assertTrue(fixture.viewModel.isChannelPinned(5))
+        assertTrue(5 in fixture.viewModel.state.value.pinnedChannelIds)
     }
 
     @Test

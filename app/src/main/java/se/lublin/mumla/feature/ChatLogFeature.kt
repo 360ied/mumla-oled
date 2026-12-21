@@ -144,9 +144,6 @@ class ChatLogFeature(
         }
     }
 
-    /** Defensive, unmodifiable copy of the current value. */
-    fun currentMessages(): List<ChatMessage> = _messages.value
-
     fun clear() {
         onMain {
             if (activeKey.isNotEmpty()) serverLogs.remove(activeKey)

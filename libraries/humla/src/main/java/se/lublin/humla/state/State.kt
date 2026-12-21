@@ -184,10 +184,6 @@ fun emptySessionState(): SessionState = SessionState(
 fun LocalState.voiceTargetMode(): VoiceTargetMode =
     VoiceTargetMode.fromInt(voiceTargetId)
 
-/** Active whisper target for ids 1..30, null otherwise. */
-fun SessionState.activeWhisperTarget(): WhisperTarget? =
-    if (local.voiceTargetId in 1..30) local.whisperTargets[local.voiceTargetId] else null
-
 fun UserInfo.hasTexture(): Boolean = texture != null && !texture.isEmpty
 
 /**
@@ -209,18 +205,6 @@ fun UserInfo.textureCacheKey(): Int {
     return 0
 }
 
-/**
- * The talk state a row renders for [session]: the local session's level lives
- * in [TalkActivity.selfTalking], every other session in the remote table
- * (absent means passive). The same rule the compatibility handle used.
- */
-fun SessionState.talkStateOf(session: Int, activity: TalkActivity): TalkState {
-    if (activity.selfTalking && session == server.selfSession) {
-        return TalkState.TALKING
-    }
-    return activity.users[session] ?: TalkState.PASSIVE
-}
-
 /** Self-mute gate. Desired value drives the gate; echo updates the model. */
 fun effectiveSelfMute(s: SessionState): Boolean {
     val self = s.server.self ?: return true
@@ -234,9 +218,6 @@ fun ChannelInfo.isListening(state: SessionState): Boolean {
     val self = state.server.self ?: return false
     return self.listeningChannels.contains(id)
 }
-
-fun ChannelInfo.listeningVolume(state: SessionState): Float =
-    state.local.listeningVolumes[id] ?: 1.0f
 
 /** Display-name lookup for a whisper target id (channel name in state). */
 fun SessionState.whisperTargetName(id: Int): String? {

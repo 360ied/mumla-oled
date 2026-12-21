@@ -134,7 +134,7 @@ class ChatLogFeatureTest {
         val f = Fixture()
         f.start()
         repeat(550) { i -> f.sent("msg-$i") }
-        val log = f.feature.currentMessages()
+        val log = f.feature.messages.value
         assertEquals(500, log.size)
         assertEquals("msg-50", log[0].body)
         assertEquals("msg-549", log.last().body)
@@ -147,19 +147,19 @@ class ChatLogFeatureTest {
         f.clientState.value = ClientState.Connecting(target(1), 0)
         f.sent("s1-msg1")
         f.sent("s1-msg2")
-        assertEquals(2, f.feature.currentMessages().size)
+        assertEquals(2, f.feature.messages.value.size)
 
         f.clientState.value = ClientState.Connecting(target(2), 0)
-        assertTrue(f.feature.currentMessages().isEmpty())
+        assertTrue(f.feature.messages.value.isEmpty())
         f.sent("s2-msg1")
         f.sent("s2-msg2")
         f.sent("s2-msg3")
-        assertEquals(3, f.feature.currentMessages().size)
+        assertEquals(3, f.feature.messages.value.size)
 
         f.clientState.value = ClientState.Connecting(target(1), 0)
-        assertEquals("s1-msg1", f.feature.currentMessages()[0].body)
+        assertEquals("s1-msg1", f.feature.messages.value[0].body)
         f.clientState.value = ClientState.Connecting(target(2), 0)
-        assertEquals(3, f.feature.currentMessages().size)
+        assertEquals(3, f.feature.messages.value.size)
         f.close()
     }
 
@@ -169,13 +169,13 @@ class ChatLogFeatureTest {
         f.clientState.value = ClientState.Connecting(target(1), 0)
         f.sent("old-msg-1")
         f.feature.clear()
-        assertTrue(f.feature.currentMessages().isEmpty())
+        assertTrue(f.feature.messages.value.isEmpty())
         f.sent("new-msg-1")
-        assertEquals(1, f.feature.currentMessages().size)
+        assertEquals(1, f.feature.messages.value.size)
         f.clientState.value = ClientState.Connecting(target(2), 0)
         f.sent("s2-msg")
         f.clientState.value = ClientState.Connecting(target(1), 0)
-        assertEquals("new-msg-1", f.feature.currentMessages().single().body)
+        assertEquals("new-msg-1", f.feature.messages.value.single().body)
         f.close()
     }
 
@@ -187,9 +187,9 @@ class ChatLogFeatureTest {
             f.sent("msg-from-server-$id")
         }
         f.clientState.value = ClientState.Connecting(target(1), 0)
-        assertTrue(f.feature.currentMessages().isEmpty())
+        assertTrue(f.feature.messages.value.isEmpty())
         f.clientState.value = ClientState.Connecting(target(2), 0)
-        assertEquals("msg-from-server-2", f.feature.currentMessages().single().body)
+        assertEquals("msg-from-server-2", f.feature.messages.value.single().body)
         f.close()
     }
 
@@ -197,7 +197,7 @@ class ChatLogFeatureTest {
         val f = Fixture()
         f.start()
         f.sent("msg-1")
-        val snapshot = f.feature.currentMessages()
+        val snapshot = f.feature.messages.value
         try {
             @Suppress("UNCHECKED_CAST")
             (snapshot as MutableList<Any>).add("illegal-add")
@@ -206,7 +206,7 @@ class ChatLogFeatureTest {
         }
         f.sent("msg-2")
         assertEquals(1, snapshot.size)
-        assertEquals(2, f.feature.currentMessages().size)
+        assertEquals(2, f.feature.messages.value.size)
         f.close()
     }
 
@@ -230,7 +230,7 @@ class ChatLogFeatureTest {
                 ),
             )
         }
-        val entry = f.feature.currentMessages().single() as ChatMessage.Text
+        val entry = f.feature.messages.value.single() as ChatMessage.Text
         assertEquals("Alice", entry.actorName)
         assertEquals(listOf("Root", "Bob"), entry.targetNames)
         assertEquals("hi all", entry.body)
@@ -259,7 +259,7 @@ class ChatLogFeatureTest {
                 ),
             )
         }
-        val entry = f.feature.currentMessages().single() as ChatMessage.Text
+        val entry = f.feature.messages.value.single() as ChatMessage.Text
         assertTrue("an echo of the self user keeps today's right alignment", entry.isSelfAuthored)
         f.close()
     }
@@ -280,7 +280,7 @@ class ChatLogFeatureTest {
                 ),
             )
         }
-        return feature.currentMessages().last() as ChatMessage.Text
+        return feature.messages.value.last() as ChatMessage.Text
     }
 
     @Test fun selfAuthorshipUsesTheSessionThenFallsBackToTheName() {
@@ -315,7 +315,7 @@ class ChatLogFeatureTest {
         f.start()
         f.clientState.value = ClientState.Connecting(target(1), 0)
         f.sent("hello", channels = listOf(0))
-        val entries = f.feature.currentMessages()
+        val entries = f.feature.messages.value
         assertEquals(1, entries.size)
         val entry = entries.single() as ChatMessage.Text
         assertEquals("Self", entry.actorName)
@@ -332,11 +332,11 @@ class ChatLogFeatureTest {
         f.clientState.value = ClientState.Reconnecting(
             target(1), 2, 0L, ClientError.Connection("boom", null), null,
         )
-        assertEquals(1, f.feature.currentMessages().size)
-        assertTrue(f.feature.currentMessages().last().body!!.contains("boom"))
+        assertEquals(1, f.feature.messages.value.size)
+        assertTrue(f.feature.messages.value.last().body!!.contains("boom"))
         f.clientState.value = connectedState().copy(target = target(1))
-        assertEquals(2, f.feature.currentMessages().size)
-        assertEquals("Reconnected", f.feature.currentMessages().last().body)
+        assertEquals(2, f.feature.messages.value.size)
+        assertEquals("Reconnected", f.feature.messages.value.last().body)
         f.close()
     }
 
@@ -347,12 +347,12 @@ class ChatLogFeatureTest {
         f.clientState.value = ClientState.Reconnecting(
             target(1), 1, 0L, ClientError.Connection("boom", null), null,
         )
-        val afterReconnecting = f.feature.currentMessages().size
+        val afterReconnecting = f.feature.messages.value.size
         // Trust is a dialog, not a chat line: displayMessage() returns null.
         f.clientState.value = ClientState.Failed(target(1), trustError())
-        assertEquals(afterReconnecting, f.feature.currentMessages().size)
+        assertEquals(afterReconnecting, f.feature.messages.value.size)
         f.clientState.value = connectedState().copy(target = target(1))
-        assertEquals(afterReconnecting, f.feature.currentMessages().size)
+        assertEquals(afterReconnecting, f.feature.messages.value.size)
         f.close()
     }
 
@@ -363,10 +363,10 @@ class ChatLogFeatureTest {
         f.clientState.value = ClientState.Reconnecting(
             target(1), 1, 0L, ClientError.Connection("boom", null), null,
         )
-        val count = f.feature.currentMessages().size
+        val count = f.feature.messages.value.size
         f.clientState.value = ClientState.Idle
         f.clientState.value = connectedState().copy(target = target(1))
-        assertEquals(count, f.feature.currentMessages().size)
+        assertEquals(count, f.feature.messages.value.size)
         f.close()
     }
 
@@ -377,8 +377,8 @@ class ChatLogFeatureTest {
         kotlinx.coroutines.runBlocking {
             f.voiceEvents.emit(VoiceEvent.EncoderLimited(72000, 40000, 2))
         }
-        assertEquals(1, f.feature.currentMessages().size)
-        assertTrue(f.feature.currentMessages().last().body!!.contains("72"))
+        assertEquals(1, f.feature.messages.value.size)
+        assertTrue(f.feature.messages.value.last().body!!.contains("72"))
         f.close()
     }
 
@@ -396,7 +396,7 @@ class ChatLogFeatureTest {
         kotlinx.coroutines.runBlocking(Dispatchers.IO) {
             f.feature.clear()
         }
-        assertTrue(f.feature.currentMessages().isEmpty())
+        assertTrue(f.feature.messages.value.isEmpty())
         f.close()
     }
 
@@ -409,7 +409,7 @@ class ChatLogFeatureTest {
         }
         assertEquals(
             "<font color=\"#33b5e5\">Alice</font> connected.",
-            f.feature.currentMessages().last().body,
+            f.feature.messages.value.last().body,
         )
         f.close()
     }
@@ -418,7 +418,7 @@ class ChatLogFeatureTest {
         val f = Fixture()
         f.start()
         f.feature.log("Could not start TTS")
-        assertEquals("Could not start TTS", f.feature.currentMessages().last().body)
+        assertEquals("Could not start TTS", f.feature.messages.value.last().body)
         f.close()
     }
 }

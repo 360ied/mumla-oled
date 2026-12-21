@@ -261,13 +261,13 @@ class AppContainerLifecycleTest {
             HumlaTCPMessageType.UserState, userState(3, "carol", 0),
         )
         withTimeout(WAIT_BUDGET_MS) {
-            while (container().chatLog.currentMessages().isEmpty()) {
+            while (container().chatLog.messages.value.isEmpty()) {
                 idle()
                 delay(10)
             }
         }
         assertTrue(
-            container().chatLog.currentMessages().any { "carol" in it.body },
+            container().chatLog.messages.value.any { "carol" in it.body },
         )
 
         container().runtime.call.disconnect()

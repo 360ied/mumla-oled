@@ -28,6 +28,7 @@ import kotlinx.coroutines.sync.withLock
 import se.lublin.humla.net.ConnectParams
 import se.lublin.humla.net.Connector
 import se.lublin.humla.net.CryptKeys
+import se.lublin.humla.net.HandshakeFailure
 import se.lublin.humla.net.HumlaTCPMessageType
 import se.lublin.humla.net.UdpFormat
 import se.lublin.humla.net.VoiceLink
@@ -286,3 +287,33 @@ class InMemoryLocalFactsStore(
     }
 }
 
+/** Empty chain trust error (host defaults to null). */
+fun trustError(
+    failure: HandshakeFailure = HandshakeFailure.UNTRUSTED_ISSUER,
+    verifiedHost: String? = null,
+): ClientError.Trust = ClientError.Trust(
+    chain = persistentListOf(),
+    failure = failure,
+    verifiedHost = verifiedHost,
+)
+
+/** An ad-hoc target with no tokens, certificate or trust store. */
+fun emptyConnectTarget(
+    host: String = "127.0.0.1",
+    port: Int = 64738,
+    username: String? = "test",
+): ConnectTarget = ConnectTarget(
+    server = ServerEndpoint(
+        serverId = -1L,
+        name = null,
+        host = host,
+        port = port,
+        username = username,
+        password = null,
+    ),
+    certificate = null,
+    trustStore = null,
+    forceTcp = false,
+    clientName = "MumlaOLED-test",
+    accessTokens = persistentListOf(),
+)

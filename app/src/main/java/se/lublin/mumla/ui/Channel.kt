@@ -409,11 +409,7 @@ private fun buildRows(state: ChannelListUiState, pinned: Boolean, expansions: Ma
                     user = user,
                     depth = depth,
                     isSelf = self,
-                    talkState = if (self && state.talkActivity.selfTalking) {
-                        TalkState.TALKING
-                    } else {
-                        state.talkActivity.users[user.session] ?: TalkState.PASSIVE
-                    },
+                    talkState = state.talkActivity.stateOf(user.session, server.selfSession),
                 ),
             )
         }

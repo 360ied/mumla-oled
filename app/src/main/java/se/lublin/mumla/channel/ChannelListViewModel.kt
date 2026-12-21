@@ -164,8 +164,6 @@ class ChannelListViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
-    fun isChannelPinned(channelId: Int): Boolean = pinnedChannels.value.contains(channelId)
-
     fun setChannelPinned(channelId: Int, pinned: Boolean) {
         val serverId = currentServerId() ?: return
         val previous = pinnedSaveTail

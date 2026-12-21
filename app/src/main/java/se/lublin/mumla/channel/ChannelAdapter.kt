@@ -44,11 +44,7 @@ class ChannelAdapter(private val list: LinearLayout) {
         while (list.childCount < users.size) list.addView(inflater.inflate(R.layout.overlay_user_row, list, false))
         for ((index, user) in users.withIndex()) {
             val row = list.getChildAt(index)
-            val talkState = if (talkActivity.selfTalking && user.session == selfSession) {
-                TalkState.TALKING
-            } else {
-                talkActivity.users[user.session] ?: TalkState.PASSIVE
-            }
+            val talkState = talkActivity.stateOf(user.session, selfSession)
             val bound = user to talkState
             if (row.tag == bound) continue
             row.tag = bound

@@ -96,14 +96,6 @@ object Constants {
     }
 
     @JvmStatic
-    fun formatLegacyVersion(legacyVersion: Int): String {
-        val major = (legacyVersion shr 16) and 0xFFFF
-        val minor = (legacyVersion shr 8) and 0xFF
-        val patch = legacyVersion and 0xFF
-        return "$major.$minor.$patch"
-    }
-
-    @JvmStatic
     fun isProtobufUdpSupported(versionV2: Long, versionV1: Int): Boolean {
         if (versionV2 > 0) {
             return versionV2 >= PROTOBUF_INTRODUCTION_VERSION_V2
