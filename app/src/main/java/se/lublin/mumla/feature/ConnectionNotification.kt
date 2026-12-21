@@ -272,6 +272,10 @@ class ConnectionNotification(
         overlay: Boolean,
     ) {
         val session = mediaSession ?: MediaSessionCompat(context, "MumlaMediaSession").also {
+            it.setFlags(
+                MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
+                    MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS,
+            )
             it.setCallback(MediaSessionCallback({ settings.value }, onAction))
             mediaSession = it
         }
