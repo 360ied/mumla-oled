@@ -18,43 +18,45 @@
 package se.lublin.mumla.feature
 
 import android.speech.tts.TextToSpeech
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.withTimeout
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowTextToSpeech
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.client.emptyConnectTarget
 import se.lublin.humla.state.SessionEvent
 import se.lublin.humla.state.SessionEventRecord
 import se.lublin.humla.state.emptySessionState
-import se.lublin.mumla.AppLogLine
-import se.lublin.mumla.SpeechLine
 
-/** TTS formatting, engine lifecycle, deafen rule and backpressure. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class TextToSpeechFeatureTest {
 
-    private class Fixture(speakSink: (suspend (String) -> Unit)? = null) {
-        val platform = FakeFeaturePlatform()
+    private class Fixture {
         val events = MutableSharedFlow<SessionEventRecord>(extraBufferCapacity = 256)
         val state = MutableStateFlow<ClientState>(ClientState.Idle)
         val session = MutableStateFlow(emptySessionState())
-        val speech = MutableSharedFlow<SpeechLine>(extraBufferCapacity = 8)
         val settings = MutableStateFlow(testSnapshot(useTts = true))
-        val appLog = ArrayList<AppLogLine>()
+        val warnings = ArrayList<String>()
         val feature = TextToSpeechFeature(
-            RuntimeEnvironment.getApplication(), events, state, session, speech, settings,
-            platform, { appLog.add(it) }, speakSink,
-        )
+            RuntimeEnvironment.getApplication(), events, state, session, settings,
+        ) { warnings.add(it) }
+
+        fun engine(): TextToSpeech = ShadowTextToSpeech.getLastTextToSpeechInstance()
+
+        fun spoken(): List<String> = shadowOf(engine()).spokenTextList
     }
+
+    @After fun resetEngines() = ShadowTextToSpeech.reset()
 
     private fun textRecord(message: String) = SessionEventRecord(
         SessionEvent.TextMessageReceived(
@@ -63,17 +65,15 @@ class TextToSpeechFeatureTest {
         goldenState(),
     )
 
-    @Test fun speaksReceivedTextAndHandOffLines() = runFeature { scope ->
+    @Test fun speaksReceivedTextAndDirectLines() = runFeature { scope ->
         val f = Fixture()
         f.feature.start(scope)
         f.session.value = goldenState()
         f.state.value = ClientState.Connecting(emptyConnectTarget(), 0)
         f.events.emit(textRecord("hello"))
-        kotlinx.coroutines.yield()
-        f.speech.emit(SpeechLine("Muted"))
-        kotlinx.coroutines.yield()
-        assertEquals(2, f.platform.ttsEngines.last().spoken.size)
-        assertTrue(f.platform.ttsEngines.last().spoken[0].contains("hello"))
+        f.feature.speak("Muted")
+        assertEquals(2, f.spoken().size)
+        assertTrue(f.spoken()[0].contains("hello"))
     }
 
     @Test fun deafenedSelfIsSilent() = runFeature { scope ->
@@ -81,9 +81,8 @@ class TextToSpeechFeatureTest {
         f.feature.start(scope)
         f.state.value = ClientState.Connecting(emptyConnectTarget(), 0)
         f.events.emit(textRecord("hello"))
-        kotlinx.coroutines.yield()
         // sessionState is still empty: no self user, so speech is skipped.
-        assertTrue(f.platform.ttsEngines.last().spoken.isEmpty())
+        assertTrue(f.spoken().isEmpty())
     }
 
     @Test fun longMessagesAreNotSpoken() = runFeature { scope ->
@@ -92,37 +91,33 @@ class TextToSpeechFeatureTest {
         f.session.value = goldenState()
         f.state.value = ClientState.Connecting(emptyConnectTarget(), 0)
         f.events.emit(textRecord("x".repeat(300)))
-        kotlinx.coroutines.yield()
-        assertTrue(f.platform.ttsEngines.last().spoken.isEmpty())
+        assertTrue(f.spoken().isEmpty())
     }
 
-    @Test fun engineFailureReachesTheAppLog() = runFeature { scope ->
+    @Test fun engineFailureReachesTheChatLog() = runFeature { scope ->
         val f = Fixture()
-        f.platform.ttsInitStatus = TextToSpeech.ERROR
         f.feature.start(scope)
         f.state.value = ClientState.Connecting(emptyConnectTarget(), 0)
-        assertEquals(1, f.appLog.size)
-        assertTrue(f.appLog[0].warning)
+        shadowOf(f.engine()).onInitListener.onInit(TextToSpeech.ERROR)
+        assertEquals(1, f.warnings.size)
     }
 
     @Test fun masterSwitchShutsTheEngineDown() = runFeature { scope ->
         val f = Fixture()
         f.feature.start(scope)
         f.state.value = ClientState.Connecting(emptyConnectTarget(), 0)
-        val engine = f.platform.ttsEngines.last()
+        val engine = f.engine()
         f.settings.value = testSnapshot(useTts = false)
-        assertTrue(engine.shutdown)
+        assertTrue(shadowOf(engine).isShutdown)
     }
 
-    @Test fun slowTtsEngineNeverStallsTheEmitter() = runFeature { scope ->
-        val gate = CompletableDeferred<Unit>()
-        val f = Fixture(speakSink = { gate.await() })
+    @Test fun engineChangeRebuildsTheEngine() = runFeature { scope ->
+        val f = Fixture()
         f.feature.start(scope)
-        f.session.value = goldenState()
         f.state.value = ClientState.Connecting(emptyConnectTarget(), 0)
-        kotlinx.coroutines.runBlocking {
-            withTimeout(2_000) { repeat(300) { f.events.emit(textRecord("hello")) } }
-        }
-        gate.complete(Unit)
+        val engine = f.engine()
+        f.settings.value = testSnapshot(useTts = true, ttsEngine = "other")
+        assertTrue(shadowOf(engine).isShutdown)
+        assertNotSame(engine, f.engine())
     }
 }

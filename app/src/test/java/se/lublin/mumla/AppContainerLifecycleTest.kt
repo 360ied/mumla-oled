@@ -55,6 +55,7 @@ import se.lublin.humla.voice.EngineNative
 import se.lublin.mumla.app.MumlaApplication
 import se.lublin.mumla.db.MumlaRoomDatabase
 import se.lublin.mumla.service.ConnectionService
+import se.lublin.mumla.service.NotificationActionReceiver
 
 /**
  * Executable check of the step-7 service rule: the container and its runtime
@@ -495,6 +496,15 @@ class AppContainerLifecycleTest {
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
 
         assertFalse("the window ran from the Connecting transition", lock.isHeld)
+        controller.destroy()
+    }
+
+    @Test
+    fun theDisconnectActionEndsTheAttempt(): Unit = runBlocking {
+        val controller = connectAndStartService(newTransport())
+        container().onNotificationAction(NotificationActionReceiver.ACTION_DISCONNECT)
+        awaitState(ClientState.Idle::class)
+        idle()
         controller.destroy()
     }
 }

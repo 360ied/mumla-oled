@@ -61,7 +61,7 @@ fun AppContainer.channelViewModel() = ChannelViewModel(
     sessionState = runtime.sessionState,
     talkActivity = runtime.talkActivity,
     settings = settingsRepository.snapshot,
-    emitTalkKey = ::emitTalkKey,
+    onTalkKey = ::onTalkKey,
     setVoiceTargetId = { id -> runtime.call.setVoiceTarget(id) },
     unregisterVoiceTarget = { id -> runtime.call.unregisterWhisperTarget(id) },
 )
@@ -141,11 +141,11 @@ fun AppContainer.mainActions(appContext: Context): MainViewModel.MainActions {
         }
 
         override fun setSuppressNotifications(suppress: Boolean) {
-            container.connectionNotification.setSuppressNotifications(suppress)
+            container.connectionNotification.suppressNotifications = suppress
         }
 
-        override fun emitTalkKey(event: TalkKeyEvent) {
-            container.emitTalkKey(event)
+        override fun onTalkKey(event: TalkKeyEvent) {
+            container.onTalkKey(event)
         }
 
         override suspend fun saveServerPassword(server: Server) {

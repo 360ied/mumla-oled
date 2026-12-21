@@ -17,6 +17,11 @@
 
 package se.lublin.mumla.feature
 
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.SoundPool
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -27,67 +32,88 @@ import se.lublin.humla.route.AppliedRoute
 import se.lublin.humla.route.RouteState
 import se.lublin.humla.voice.TalkActivity
 import se.lublin.mumla.PrefSnapshot
+import se.lublin.mumla.R
 
-/** PTT beeps on the stream today's code picks, reloaded on route changes. */
+/**
+ * PTT beeps in push-to-talk mode, on the voice-call stream or, when audio is
+ * routed as media, the music stream. Reloaded on route changes.
+ */
 class PttSoundsFeature(
+    private val context: Context,
     private val clientState: StateFlow<ClientState>,
     private val talkActivity: StateFlow<TalkActivity>,
     private val routeState: StateFlow<RouteState>,
     private val settings: StateFlow<PrefSnapshot>,
-    private val platform: FeaturePlatform,
 ) {
-    private var bank: SoundBank? = null
-    private var activated = false
-    private var connected = false
-    private var enabled = false
-    private var pushToTalk = false
+    private var pool: SoundPool? = null
+    private var onId = 0
+    private var offId = 0
+    private val loaded = HashSet<Int>()
+    private var activeStream = 0
     private var lastTalking = false
 
     fun start(scope: CoroutineScope) {
-        val child = scope.featureChild()
-        child.launch {
+        scope.launch {
             clientState.collect { state ->
-                connected = state is ClientState.Connected
-                if (state !is ClientState.Idle && !activated) {
-                    activated = true
-                    reload()
-                }
-                if (state is ClientState.Idle) lastTalking = false
+                if (state is ClientState.Idle) lastTalking = false else if (pool == null) reload()
             }
         }
-        child.launch {
-            settings.collect {
-                enabled = it.pttSound
-                pushToTalk = it.isPushToTalk()
-            }
-        }
-        child.launch {
+        scope.launch {
             routeState.collect { route ->
-                when (route) {
-                    is RouteState.Ready, is RouteState.Fallback, is RouteState.Idle -> {
-                        if (activated) reload()
-                    }
-                    is RouteState.Settling -> Unit
-                }
+                if (route !is RouteState.Settling && pool != null) reload()
             }
         }
-        child.launch {
+        scope.launch {
             talkActivity.map { it.selfTalking }.distinctUntilChanged().collect { talking ->
-                if (connected && pushToTalk && enabled && talking != lastTalking) {
-                    bank?.play(talking)
+                val snap = settings.value
+                if (clientState.value is ClientState.Connected && snap.isPushToTalk() && snap.pttSound &&
+                    talking != lastTalking
+                ) {
+                    play(talking)
                 }
                 lastTalking = talking
             }
         }
     }
 
-    private fun reload() {
-        val media = when (val route = routeState.value) {
-            is RouteState.Ready -> route.route == AppliedRoute.MEDIA
-            is RouteState.Fallback -> route.route == AppliedRoute.MEDIA
-            else -> false
+    private fun play(on: Boolean) {
+        val soundPool = pool ?: return
+        val id = if (on) onId else offId
+        if (id !in loaded) return
+        try {
+            if (activeStream != 0) soundPool.stop(activeStream)
+            activeStream = soundPool.play(id, 1.0f, 1.0f, 1, 0, 1.0f)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to play PTT cue", e)
         }
-        bank?.release()
-        bank = platform.newSoundBank(voiceRoute = !media)
+    }
+
+    private fun reload() {
+        val route = routeState.value
+        val media = (route as? RouteState.Ready)?.route == AppliedRoute.MEDIA ||
+            (route as? RouteState.Fallback)?.route == AppliedRoute.MEDIA
+        try {
+            pool?.release()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to release SoundPool", e)
+        }
+        loaded.clear()
+        activeStream = 0
+        val attributes = AudioAttributes.Builder()
+            .setLegacyStreamType(if (media) AudioManager.STREAM_MUSIC else AudioManager.STREAM_VOICE_CALL)
+            .setUsage(if (media) AudioAttributes.USAGE_MEDIA else AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        val built = SoundPool.Builder().setMaxStreams(2).setAudioAttributes(attributes).build()
+        pool = built
+        built.setOnLoadCompleteListener { soundPool, sampleId, status ->
+            if (soundPool === pool && status == 0) loaded.add(sampleId)
+        }
+        onId = built.load(context, R.raw.ptt_on, 1)
+        offId = built.load(context, R.raw.ptt_off, 1)
+    }
+
+    companion object {
+        private const val TAG = "PttSounds"
     }
 }

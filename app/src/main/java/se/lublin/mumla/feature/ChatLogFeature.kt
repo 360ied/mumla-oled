@@ -34,17 +34,7 @@ import se.lublin.humla.net.VoiceEvent
 import se.lublin.humla.state.SessionEvent
 import se.lublin.humla.state.SessionEventRecord
 import se.lublin.humla.state.SessionState
-import se.lublin.mumla.AppLogLine
 import se.lublin.mumla.service.IChatMessage
-
-/**
- * One append to the chat log. Informational lines are formatted text; text
- * messages carry their sender and target names as values.
- */
-sealed interface ChatLogEntry {
-    data class Info(val line: ChatLine) : ChatLogEntry
-    data class Text(val message: IChatMessage.TextMessage) : ChatLogEntry
-}
 
 /**
  * Process-lifetime chat history. Today's limits and LRU policy move here
@@ -57,10 +47,7 @@ class ChatLogFeature(
     private val clientState: StateFlow<ClientState>,
     private val events: SharedFlow<SessionEventRecord>,
     private val voiceEvents: SharedFlow<VoiceEvent>,
-    private val appLog: SharedFlow<AppLogLine>,
     private val formatter: ChatEventFormatter = ChatEventFormatter(context),
-    /** Test seam for the slow line sink; production appends to the log. */
-    private val lineSink: (suspend (ChatLogEntry) -> Unit)? = null,
 ) {
     private val appContext = context.applicationContext
 
@@ -81,9 +68,9 @@ class ChatLogFeature(
     private var wasReconnecting = false
 
     /**
-     * The feature's Main child scope. Every mutation of serverLogs, activeKey
-     * and _messages runs here: the collectors already do, and [clear] posts
-     * through [onMain].
+     * The main-thread scope. Every mutation of serverLogs, activeKey and
+     * _messages runs here: the collectors already do, and [clear] and [log]
+     * post through [onMain].
      */
     private var mainScope: CoroutineScope? = null
 
@@ -95,29 +82,19 @@ class ChatLogFeature(
     }
 
     fun start(scope: CoroutineScope) {
-        val child = scope.featureChild()
-        mainScope = child
-        val sink = lineSink ?: { entry: ChatLogEntry -> append(entry) }
-        // Single queue: session and voice entries share one drain so ordering
-        // and backpressure tests cover both, and a slow sink never stalls the
-        // session emitter.
-        val queue = FeatureEventQueue<ChatLogEntry>(child) { entry -> sink(entry) }
-        child.launch {
+        mainScope = scope
+        scope.launch {
             events.collect { record ->
-                textEntry(record)?.let { queue.offer(ChatLogEntry.Text(it)) }
-                for (line in formatter.lines(record)) queue.offer(ChatLogEntry.Info(line))
+                textEntry(record)?.let { appendMessage(it) }
+                for (line in formatter.lines(record)) append(line)
             }
         }
-        child.launch { clientState.collect { onClientState(it) } }
-        child.launch {
-            voiceEvents.collect {
-                formatter.voiceLine(it)?.let { line -> queue.offer(ChatLogEntry.Info(line)) }
-            }
-        }
-        child.launch {
-            appLog.collect { append(ChatLogEntry.Info(ChatLine(it.text, it.warning))) }
-        }
+        scope.launch { clientState.collect { onClientState(it) } }
+        scope.launch { voiceEvents.collect { event -> formatter.voiceLine(event)?.let { append(it) } } }
     }
+
+    /** Adds an app line, not one from the server, to the current log. */
+    fun log(text: String, warning: Boolean = false) = onMain { append(ChatLine(text, warning)) }
 
     private fun onClientState(state: ClientState) {
         when (state) {
@@ -129,21 +106,16 @@ class ChatLogFeature(
             is ClientState.Connected -> {
                 switchServer(state.target)
                 if (wasReconnecting) {
-                    append(ChatLogEntry.Info(ChatLine(ConnectionLines.reconnected(appContext))))
+                    append(ChatLine(ConnectionLines.reconnected(appContext)))
                 }
                 wasReconnecting = false
             }
             is ClientState.Reconnecting -> {
                 if (!wasReconnecting) {
                     append(
-                        ChatLogEntry.Info(
-                            ChatLine(
-                                ConnectionLines.disconnected(
-                                    appContext,
-                                    state.lastError.displayMessage(),
-                                ),
-                                warning = true,
-                            ),
+                        ChatLine(
+                            ConnectionLines.disconnected(appContext, state.lastError.displayMessage()),
+                            warning = true,
                         ),
                     )
                 }
@@ -152,11 +124,7 @@ class ChatLogFeature(
             is ClientState.Failed -> {
                 val cause = state.error.displayMessage()
                 if (cause != null) {
-                    append(
-                        ChatLogEntry.Info(
-                            ChatLine(ConnectionLines.disconnected(appContext, cause), warning = true),
-                        ),
-                    )
+                    append(ChatLine(ConnectionLines.disconnected(appContext, cause), warning = true))
                 }
                 wasReconnecting = false
             }
@@ -247,17 +215,13 @@ class ChatLogFeature(
         return names
     }
 
-    private fun append(entry: ChatLogEntry) {
-        when (entry) {
-            is ChatLogEntry.Info -> appendMessage(
-                IChatMessage.InfoMessage(
-                    if (entry.line.warning) IChatMessage.InfoMessage.Type.WARNING
-                    else IChatMessage.InfoMessage.Type.INFO,
-                    entry.line.text,
-                ),
-            )
-            is ChatLogEntry.Text -> appendMessage(entry.message)
-        }
+    private fun append(line: ChatLine) {
+        appendMessage(
+            IChatMessage.InfoMessage(
+                if (line.warning) IChatMessage.InfoMessage.Type.WARNING else IChatMessage.InfoMessage.Type.INFO,
+                line.text,
+            ),
+        )
     }
 
     private fun appendMessage(message: IChatMessage) {

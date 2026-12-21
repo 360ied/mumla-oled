@@ -51,7 +51,6 @@ import se.lublin.humla.state.SessionEvent
 import se.lublin.humla.state.SessionEventRecord
 import se.lublin.humla.state.UserInfo
 import se.lublin.humla.state.emptySessionState
-import se.lublin.mumla.AppLogLine
 import se.lublin.mumla.feature.ChatLogFeature
 import se.lublin.mumla.service.IChatMessage
 
@@ -215,7 +214,6 @@ class ChatViewModelTest {
             clientState = clientState,
             events = events,
             voiceEvents = MutableSharedFlow<VoiceEvent>(extraBufferCapacity = 1),
-            appLog = MutableSharedFlow<AppLogLine>(extraBufferCapacity = 1),
         )
         val scope = kotlinx.coroutines.CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         feature.start(scope)

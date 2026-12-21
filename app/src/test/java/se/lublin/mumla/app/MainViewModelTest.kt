@@ -69,7 +69,7 @@ class MainViewModelTest {
         override fun disconnect() { calls.add("disconnect") }
         override fun cancelReconnect() { calls.add("cancelReconnect") }
         override fun setSuppressNotifications(suppress: Boolean) { calls.add("suppress:$suppress") }
-        override fun emitTalkKey(event: TalkKeyEvent) { calls.add("talk:$event") }
+        override fun onTalkKey(event: TalkKeyEvent) { calls.add("talk:$event") }
         override suspend fun saveServerPassword(server: Server) {
             savedPasswords.add(server)
             calls.add("save:${server.password}")

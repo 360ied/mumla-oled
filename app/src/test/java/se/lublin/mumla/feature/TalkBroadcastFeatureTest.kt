@@ -18,33 +18,35 @@
 package se.lublin.mumla.feature
 
 import android.content.Intent
+import android.os.Looper
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import se.lublin.humla.client.ClientState
 import se.lublin.mumla.Settings
-import se.lublin.mumla.service.ipc.TalkBroadcastReceiver
 
-/** The receiver's parsing plus the feature's connected/PTT-mode guards. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class TalkBroadcastFeatureTest {
+
+    private val app = RuntimeEnvironment.getApplication()
 
     private class Fixture(
         allowed: Boolean = true,
         mode: String = Settings.ARRAY_INPUT_METHOD_PTT,
     ) {
-        val platform = FakeFeaturePlatform()
         val state = MutableStateFlow<ClientState>(ClientState.Idle)
         val settings = MutableStateFlow(testSnapshot(allowTalkBroadcast = allowed, audioInputMethod = mode))
         val setPtt = ArrayList<Boolean>()
         var toggles = 0
         val feature = TalkBroadcastFeature(
-            state, settings, platform,
+            RuntimeEnvironment.getApplication(), state, settings,
             { setPtt.add(it) },
             { toggles++ },
         )
@@ -53,32 +55,26 @@ class TalkBroadcastFeatureTest {
             feature.start(scope)
             state.value = connectedState()
         }
-
-        fun receive(intent: Intent?) {
-            platform.registered.lastOrNull()?.onReceive(null, intent)
-        }
     }
 
-    private fun talkIntent(status: String?): Intent {
-        val intent = Intent(TalkBroadcastReceiver.BROADCAST_TALK)
-        if (status != null) intent.putExtra(TalkBroadcastReceiver.EXTRA_TALK_STATUS, status)
-        return intent
+    private fun send(intent: Intent) {
+        app.sendBroadcast(intent)
+        shadowOf(Looper.getMainLooper()).idle()
     }
 
-    @Test fun unknownActionAndStatusAreIgnored() = runFeature { scope ->
+    private fun send(status: String?) {
+        val intent = Intent(TalkBroadcastFeature.BROADCAST_TALK)
+        if (status != null) intent.putExtra(TalkBroadcastFeature.EXTRA_TALK_STATUS, status)
+        send(intent)
+    }
+
+    private fun registered() = shadowOf(app).registeredReceivers
+        .count { it.intentFilter.hasAction(TalkBroadcastFeature.BROADCAST_TALK) }
+
+    @Test fun unknownStatusIsIgnored() = runFeature { scope ->
         val f = Fixture()
         f.start(scope)
-        f.receive(Intent("se.lublin.mumla.action.BOGUS"))
-        f.receive(talkIntent("bogus"))
-        assertTrue(f.setPtt.isEmpty())
-        assertEquals(0, f.toggles)
-    }
-
-    @Test fun nullIntentAndNullActionAreIgnored() = runFeature { scope ->
-        val f = Fixture()
-        f.start(scope)
-        f.receive(null)
-        f.receive(Intent())
+        send("bogus")
         assertTrue(f.setPtt.isEmpty())
         assertEquals(0, f.toggles)
     }
@@ -86,9 +82,9 @@ class TalkBroadcastFeatureTest {
     @Test fun onOffAndMissingStatusToggle() = runFeature { scope ->
         val f = Fixture()
         f.start(scope)
-        f.receive(talkIntent(TalkBroadcastReceiver.TALK_STATUS_ON))
-        f.receive(talkIntent(TalkBroadcastReceiver.TALK_STATUS_OFF))
-        f.receive(talkIntent(null))
+        send(TalkBroadcastFeature.TALK_STATUS_ON)
+        send(TalkBroadcastFeature.TALK_STATUS_OFF)
+        send(null as String?)
         assertEquals(listOf(true, false), f.setPtt)
         assertEquals(1, f.toggles)
     }
@@ -96,27 +92,27 @@ class TalkBroadcastFeatureTest {
     @Test fun toggleInvertsCurrentState() = runFeature { scope ->
         val f = Fixture()
         f.start(scope)
-        f.receive(talkIntent(TalkBroadcastReceiver.TALK_STATUS_TOGGLE))
+        send(TalkBroadcastFeature.TALK_STATUS_TOGGLE)
         assertEquals(1, f.toggles)
     }
 
     @Test fun voiceActivityAndOptOutNeverRegister() = runFeature { scope ->
         val voice = Fixture(mode = Settings.ARRAY_INPUT_METHOD_VOICE)
         voice.start(scope)
-        assertTrue(voice.platform.registered.isEmpty())
-        voice.receive(talkIntent(TalkBroadcastReceiver.TALK_STATUS_ON))
+        assertEquals(0, registered())
+        send(TalkBroadcastFeature.TALK_STATUS_ON)
         assertTrue(voice.setPtt.isEmpty())
 
         val optOut = Fixture(allowed = false)
         optOut.start(scope)
-        assertTrue(optOut.platform.registered.isEmpty())
+        assertEquals(0, registered())
     }
 
     @Test fun disconnectUnregistersTheReceiver() = runFeature { scope ->
         val f = Fixture()
         f.start(scope)
-        assertEquals(1, f.platform.registered.size)
+        assertEquals(1, registered())
         f.state.value = ClientState.Idle
-        assertEquals(1, f.platform.unregistered.size)
+        assertEquals(0, registered())
     }
 }

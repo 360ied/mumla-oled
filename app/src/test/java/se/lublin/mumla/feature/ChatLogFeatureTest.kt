@@ -17,7 +17,6 @@
 
 package se.lublin.mumla.feature
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -29,7 +28,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
-import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -50,7 +48,6 @@ import se.lublin.humla.model.Server
 import se.lublin.humla.net.VoiceEvent
 import se.lublin.humla.state.SessionEvent
 import se.lublin.humla.state.SessionEventRecord
-import se.lublin.mumla.AppLogLine
 import se.lublin.mumla.service.IChatMessage
 
 /** Chat-log history, LRU policy, text entries, event formatting and backpressure. */
@@ -64,15 +61,13 @@ class ChatLogFeatureTest {
     @Before fun setUp() = Dispatchers.setMain(dispatcher)
     @After fun tearDown() = Dispatchers.resetMain()
 
-    private class Fixture(lineSink: (suspend (ChatLogEntry) -> Unit)? = null) {
+    private class Fixture {
         val clientState = MutableStateFlow<ClientState>(ClientState.Idle)
         val events = MutableSharedFlow<SessionEventRecord>(extraBufferCapacity = 256)
         val voiceEvents = MutableSharedFlow<VoiceEvent>(extraBufferCapacity = 16)
-        val appLog = MutableSharedFlow<AppLogLine>(extraBufferCapacity = 16)
         val formatter = ChatEventFormatter(RuntimeEnvironment.getApplication())
         val feature = ChatLogFeature(
-            RuntimeEnvironment.getApplication(), clientState, events, voiceEvents,
-            appLog, formatter, lineSink,
+            RuntimeEnvironment.getApplication(), clientState, events, voiceEvents, formatter,
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -420,26 +415,11 @@ class ChatLogFeatureTest {
         f.close()
     }
 
-    @Test fun appLogLinesReachTheChatLog() {
+    @Test fun appLinesReachTheChatLog() {
         val f = Fixture()
         f.start()
-        f.scope.launch { f.appLog.emit(AppLogLine("Could not start TTS", warning = true))
-        kotlinx.coroutines.yield() }
+        f.feature.log("Could not start TTS", warning = true)
         assertEquals("Could not start TTS", f.feature.currentMessages().last().body)
-        f.close()
-    }
-
-    @Test fun slowLineSinkNeverStallsTheEventEmitter() {
-        val gate = CompletableDeferred<Unit>()
-        val f = Fixture(lineSink = { gate.await() })
-        f.start()
-        val record = SessionEventRecord(SessionEvent.WelcomeText("hello"), goldenState())
-        kotlinx.coroutines.runBlocking {
-            withTimeout(2_000) {
-                repeat(300) { f.events.emit(record) }
-            }
-        }
-        gate.complete(Unit)
         f.close()
     }
 }

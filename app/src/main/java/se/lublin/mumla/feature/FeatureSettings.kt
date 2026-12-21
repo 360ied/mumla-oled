@@ -25,8 +25,6 @@ import se.lublin.mumla.Settings
 fun PrefSnapshot.isPushToTalk(): Boolean =
     audioInputMethod == Settings.ARRAY_INPUT_METHOD_PTT
 
-fun PrefSnapshot.isHotCornerEnabled(): Boolean = hotCornerGravity() != 0
-
 fun PrefSnapshot.hotCornerGravity(): Int = when (hotCorner) {
     Settings.ARRAY_HOT_CORNER_BOTTOM_LEFT -> Gravity.LEFT or Gravity.BOTTOM
     Settings.ARRAY_HOT_CORNER_BOTTOM_RIGHT -> Gravity.RIGHT or Gravity.BOTTOM

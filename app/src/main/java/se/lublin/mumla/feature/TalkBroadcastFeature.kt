@@ -18,62 +18,72 @@
 package se.lublin.mumla.feature
 
 import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.util.Log
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import se.lublin.humla.client.ClientState
 import se.lublin.mumla.PrefSnapshot
-import se.lublin.mumla.service.ipc.TalkBroadcastReceiver
 
-/** Registers the TALK receiver while connected in push-to-talk mode. */
+/**
+ * Lets other apps drive push-to-talk with a [BROADCAST_TALK] broadcast,
+ * while connected in push-to-talk mode and allowed in settings.
+ */
 class TalkBroadcastFeature(
+    private val context: Context,
     private val clientState: StateFlow<ClientState>,
     private val settings: StateFlow<PrefSnapshot>,
-    private val platform: FeaturePlatform,
     private val setPtt: (Boolean) -> Unit,
     private val togglePtt: () -> Unit,
 ) {
-    private var receiver: BroadcastReceiver? = null
-    private var connected = false
-    private var allowed = false
-    private var pushToTalk = false
+    private var registered = false
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != BROADCAST_TALK) {
+                Log.w(TAG, "Ignoring unexpected broadcast: ${intent?.action}")
+                return
+            }
+            val snap = settings.value
+            if (clientState.value !is ClientState.Connected || !snap.isPushToTalk()) return
+            when (val status = intent.getStringExtra(EXTRA_TALK_STATUS) ?: TALK_STATUS_TOGGLE) {
+                TALK_STATUS_ON -> setPtt(true)
+                TALK_STATUS_OFF -> setPtt(false)
+                TALK_STATUS_TOGGLE -> togglePtt()
+                else -> Log.w(TAG, "Ignoring unknown TALK status: $status")
+            }
+        }
+    }
 
     fun start(scope: CoroutineScope) {
-        val child = scope.featureChild()
-        child.launch {
-            clientState.collect {
-                connected = it is ClientState.Connected
-                updateReceiver()
-            }
-        }
-        child.launch {
-            settings.collect {
-                allowed = it.allowTalkBroadcast
-                pushToTalk = it.isPushToTalk()
-                updateReceiver()
+        scope.launch {
+            combine(clientState, settings) { state, snap ->
+                state is ClientState.Connected && snap.allowTalkBroadcast && snap.isPushToTalk()
+            }.collect { wanted ->
+                if (wanted && !registered) {
+                    ContextCompat.registerReceiver(
+                        context, receiver, IntentFilter(BROADCAST_TALK), ContextCompat.RECEIVER_EXPORTED,
+                    )
+                    registered = true
+                } else if (!wanted && registered) {
+                    context.unregisterReceiver(receiver)
+                    registered = false
+                }
             }
         }
     }
 
-    private fun updateReceiver() {
-        val wanted = connected && allowed && pushToTalk
-        if (wanted && receiver == null) {
-            val next = platform.newTalkReceiver { status -> onStatus(status) } ?: return
-            receiver = next
-            platform.registerTalkReceiver(next)
-        } else if (!wanted) {
-            val current = receiver ?: return
-            receiver = null
-            platform.unregisterTalkReceiver(current)
-        }
-    }
-
-    private fun onStatus(status: String?) {
-        if (!connected || !pushToTalk) return
-        when (status) {
-            TalkBroadcastReceiver.TALK_STATUS_ON -> setPtt(true)
-            TalkBroadcastReceiver.TALK_STATUS_OFF -> setPtt(false)
-            TalkBroadcastReceiver.TALK_STATUS_TOGGLE -> togglePtt()
-        }
+    companion object {
+        private const val TAG = "TalkBroadcast"
+        const val BROADCAST_TALK = "se.lublin.mumla.action.TALK"
+        const val EXTRA_TALK_STATUS = "status"
+        const val TALK_STATUS_ON = "on"
+        const val TALK_STATUS_OFF = "off"
+        const val TALK_STATUS_TOGGLE = "toggle"
     }
 }

@@ -17,35 +17,56 @@
 
 package se.lublin.mumla.feature
 
+import android.media.SoundPool
+import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.route.AppliedRoute
 import se.lublin.humla.route.RouteState
 import se.lublin.humla.route.StreamProfile
 import se.lublin.humla.voice.TalkActivity
+import se.lublin.mumla.R
 import se.lublin.mumla.Settings
 
-/** PTT cues, route reloads and the input-method guard. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class PttSoundsFeatureTest {
 
     private class Fixture(pttSound: Boolean = true, mode: String = Settings.ARRAY_INPUT_METHOD_PTT) {
-        val platform = FakeFeaturePlatform()
         val state = MutableStateFlow<ClientState>(ClientState.Idle)
         val talk = MutableStateFlow(TalkActivity.initial())
         val route = MutableStateFlow<RouteState>(RouteState.Idle)
         val settings = MutableStateFlow(testSnapshot(pttSound = pttSound, audioInputMethod = mode))
-        val feature = PttSoundsFeature(state, talk, route, settings, platform)
+        val feature = PttSoundsFeature(RuntimeEnvironment.getApplication(), state, talk, route, settings)
 
+        /** Connects and marks both cues loaded. */
         fun connect() {
             state.value = connectedState()
+            val shadow = shadowOf(pool())
+            shadow.notifyResourceLoaded(R.raw.ptt_on, true)
+            shadow.notifyResourceLoaded(R.raw.ptt_off, true)
         }
 
+        fun pool(): SoundPool {
+            val field = PttSoundsFeature::class.java.getDeclaredField("pool")
+            field.isAccessible = true
+            return field.get(feature) as SoundPool
+        }
+
+        fun played(resId: Int) = shadowOf(pool()).getResourcePlaybacks(resId).size
+
         fun setTalking(value: Boolean) {
-            talk.value = TalkActivity(value, kotlinx.collections.immutable.persistentMapOf())
+            talk.value = TalkActivity(value, persistentMapOf())
         }
     }
 
@@ -55,7 +76,8 @@ class PttSoundsFeatureTest {
         f.connect()
         f.setTalking(true)
         f.setTalking(false)
-        assertEquals(listOf(true, false), f.platform.soundBanks.last().plays)
+        assertEquals(1, f.played(R.raw.ptt_on))
+        assertEquals(1, f.played(R.raw.ptt_off))
     }
 
     @Test fun duplicatesAndDisabledSettingPlayNothing() = runFeature { scope ->
@@ -64,7 +86,7 @@ class PttSoundsFeatureTest {
         f.connect()
         f.setTalking(true)
         f.setTalking(true)
-        assertTrue(f.platform.soundBanks.last().plays.isEmpty())
+        assertEquals(0, f.played(R.raw.ptt_on))
     }
 
     @Test fun voiceActivityModePlaysNothing() = runFeature { scope ->
@@ -72,7 +94,7 @@ class PttSoundsFeatureTest {
         f.feature.start(scope)
         f.connect()
         f.setTalking(true)
-        assertTrue(f.platform.soundBanks.last().plays.isEmpty())
+        assertEquals(0, f.played(R.raw.ptt_on))
     }
 
     @Test fun idleResetsTheLastTalkingLatch() = runFeature { scope ->
@@ -87,13 +109,12 @@ class PttSoundsFeatureTest {
         assertFalse(latch.getBoolean(f.feature))
     }
 
-    @Test fun routeChangeReloadsTheSoundBank() = runFeature { scope ->
+    @Test fun routeChangeReloadsTheSoundPool() = runFeature { scope ->
         val f = Fixture()
         f.feature.start(scope)
         f.connect()
-        val before = f.platform.soundBanks.size
+        val before = f.pool()
         f.route.value = RouteState.Ready(AppliedRoute.MEDIA, StreamProfile.MEDIA)
-        assertTrue(f.platform.soundBanks.size > before)
-        assertTrue(f.platform.soundBanks[before - 1].released)
+        assertNotSame(before, f.pool())
     }
 }

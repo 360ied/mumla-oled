@@ -19,171 +19,137 @@ package se.lublin.mumla.feature
 
 import android.content.Context
 import android.speech.tts.TextToSpeech
+import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.jsoup.Jsoup
-import org.jsoup.nodes.Element
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.state.SessionEvent
 import se.lublin.humla.state.SessionEventRecord
 import se.lublin.humla.state.SessionState
-import se.lublin.mumla.AppLogLine
 import se.lublin.mumla.PrefSnapshot
 import se.lublin.mumla.R
-import se.lublin.mumla.SpeechLine
 import se.lublin.mumla.util.HtmlUtils
 import se.lublin.mumla.util.NotificationSanitizer
 
-/** Speaks messages, connection announcements, and hand-off speech lines. */
+/**
+ * Speaks received messages and connection announcements, and whatever else
+ * calls [speak]. The engine starts at the first connection attempt.
+ */
 class TextToSpeechFeature(
     private val context: Context,
     private val events: SharedFlow<SessionEventRecord>,
     private val clientState: StateFlow<ClientState>,
     private val sessionState: StateFlow<SessionState>,
-    private val speech: SharedFlow<SpeechLine>,
     private val settings: StateFlow<PrefSnapshot>,
-    private val platform: FeaturePlatform,
-    private val emitAppLog: (AppLogLine) -> Unit,
-    /** Test seam for a slow TTS engine. */
-    private val speakSink: (suspend (String) -> Unit)? = null,
+    /** Puts an engine failure in the chat log. */
+    private val logWarning: (String) -> Unit,
 ) {
-    private var tts: TtsSpeaker? = null
-    private var engine: String? = null
-    private var enabled = false
-    private var shortMessages = false
-    private var deafened = true
-    private var activated = false
+    private var tts: TextToSpeech? = null
+    /** The (enabled, engine) pair the engine was built for; null before the first attempt. */
+    private var built: Pair<Boolean, String?>? = null
     private var wasReconnecting = false
 
     fun start(scope: CoroutineScope) {
-        val child = scope.featureChild()
-        val sink = speakSink ?: { text: String -> speak(text) }
-        val queue = FeatureEventQueue<String>(child) { sink(it) }
-        child.launch {
+        scope.launch {
             events.collect { record ->
                 val event = record.event
-                if (event is SessionEvent.TextMessageReceived) {
-                    format(event)?.let { queue.offer(it) }
-                }
+                if (event is SessionEvent.TextMessageReceived) format(event)?.let { speak(it) }
             }
         }
-        child.launch {
-            speech.collect { queue.offer(it.text) }
-        }
-        child.launch {
-            sessionState.collect {
-                val self = it.server.self
-                deafened = self == null || self.selfDeafened
-            }
-        }
-        child.launch {
-            settings.collect { snap ->
-                val nextEnabled = snap.useTts
-                val nextEngine = snap.ttsEngine
-                shortMessages = snap.shortTtsMessages
-                val changed = nextEnabled != enabled || nextEngine != engine
-                enabled = nextEnabled
-                engine = nextEngine
-                if (changed && activated) initEngine()
-            }
-        }
-        child.launch {
-            clientState.collect { state -> onClientState(state, queue) }
+        scope.launch { settings.collect { if (built != null) buildEngine() } }
+        scope.launch { clientState.collect { onClientState(it) } }
+    }
+
+    fun speak(text: String) {
+        if (!settings.value.useTts || text.isEmpty()) return
+        try {
+            tts?.speak(text, TextToSpeech.QUEUE_ADD, null, null as String?)
+        } catch (e: Exception) {
+            Log.w(TAG, "TTS speak failed", e)
         }
     }
 
-    private fun onClientState(state: ClientState, queue: FeatureEventQueue<String>) {
+    private fun onClientState(state: ClientState) {
+        if (state !is ClientState.Idle && state !is ClientState.Failed && built == null) buildEngine()
         when (state) {
             is ClientState.Idle -> wasReconnecting = false
-            is ClientState.Connecting -> {
-                if (!activated) {
-                    activated = true
-                    if (enabled) initEngine()
-                }
-            }
+            is ClientState.Connecting -> Unit
             is ClientState.Connected -> {
-                if (!activated) {
-                    activated = true
-                    if (enabled) initEngine()
-                }
-                if (wasReconnecting) {
-                    queue.offer(ConnectionLines.reconnected(context))
-                }
+                if (wasReconnecting) speak(ConnectionLines.reconnected(context))
                 wasReconnecting = false
             }
             is ClientState.Reconnecting -> {
-                if (!activated) {
-                    activated = true
-                    if (enabled) initEngine()
-                }
                 if (!wasReconnecting) {
-                    queue.offer(
-                        ConnectionLines.disconnected(context, state.lastError.displayMessage()),
-                    )
+                    speak(ConnectionLines.disconnected(context, state.lastError.displayMessage()))
                 }
                 wasReconnecting = true
             }
             is ClientState.Failed -> {
-                val cause = state.error.displayMessage()
-                if (cause != null) queue.offer(ConnectionLines.disconnected(context, cause))
+                state.error.displayMessage()?.let { speak(ConnectionLines.disconnected(context, it)) }
                 wasReconnecting = false
             }
         }
     }
 
-    private fun initEngine() {
-        tts?.shutdown()
+    /** (Re)builds the engine when the enabled flag or the engine changed. */
+    private fun buildEngine() {
+        val snap = settings.value
+        val wanted = snap.useTts to snap.ttsEngine
+        if (wanted == built) return
+        built = wanted
+        try {
+            tts?.shutdown()
+        } catch (e: Exception) {
+            Log.w(TAG, "TTS shutdown failed", e)
+        }
         tts = null
-        if (!enabled) return
-        val requested = engine
-        tts = platform.newTts(requested) { status ->
+        if (!snap.useTts) return
+        val engine = snap.ttsEngine
+        val onInit = TextToSpeech.OnInitListener { status ->
             if (status == TextToSpeech.ERROR) {
-                emitAppLog(
-                    AppLogLine(
-                        if (requested != null) {
-                            context.getString(R.string.tts_failed_engine, requested)
-                        } else {
-                            context.getString(R.string.tts_failed)
-                        },
-                        warning = true,
-                    ),
+                logWarning(
+                    if (engine != null) context.getString(R.string.tts_failed_engine, engine)
+                    else context.getString(R.string.tts_failed),
                 )
             }
         }
+        tts = try {
+            if (engine != null) TextToSpeech(context, onInit, engine) else TextToSpeech(context, onInit)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to create TTS engine", e)
+            onInit.onInit(TextToSpeech.ERROR)
+            null
+        }
     }
 
-    private fun speak(text: String) {
-        if (enabled && tts != null && text.isNotEmpty()) tts?.speak(text)
-    }
-
-    /** Today's HTML stripping, short links, sanitizing and 250-character cap. */
+    /** HTML stripped, bare links shortened, sanitized, capped at 250 characters. */
     private fun format(event: SessionEvent.TextMessageReceived): String? {
+        val self = sessionState.value.server.self
+        if (self == null || self.selfDeafened) return null
         val parsed = Jsoup.parseBodyFragment(event.message)
-        val ttsMessage = if (shortMessages) {
-            for (anchor: Element in parsed.getElementsByTag("A")) {
+        if (settings.value.shortTtsMessages) {
+            for (anchor in parsed.getElementsByTag("A")) {
                 val href = anchor.attr("href")
                 if (href.isNotEmpty() && href == anchor.text()) {
-                    val host = HtmlUtils.getHostnameFromLink(href)
-                    if (host != null) {
+                    HtmlUtils.getHostnameFromLink(href)?.let { host ->
                         anchor.text(context.getString(R.string.chat_message_tts_short_link, host))
                     }
                 }
             }
-            parsed.text()
-        } else {
-            parsed.text()
         }
         val formatted = context.getString(
             R.string.notification_message,
             NotificationSanitizer.sanitizeActor(event.actorName),
-            NotificationSanitizer.sanitizeBody(ttsMessage),
+            NotificationSanitizer.sanitizeBody(parsed.text()),
         )
-        return if (formatted.length <= TTS_THRESHOLD && !deafened) formatted else null
+        return formatted.takeIf { it.length <= TTS_THRESHOLD }
     }
 
     companion object {
+        private const val TAG = "TextToSpeech"
         const val TTS_THRESHOLD = 250
     }
 }

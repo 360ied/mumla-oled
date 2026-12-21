@@ -34,12 +34,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
@@ -56,34 +53,26 @@ import se.lublin.humla.client.LocalFactsStore
 import se.lublin.humla.model.Server
 import se.lublin.humla.route.RoutePreferences
 import se.lublin.humla.state.SessionEvent
-import se.lublin.humla.state.SessionState
-import se.lublin.humla.voice.TalkActivity
 import se.lublin.humla.voice.VoiceSettings
 import se.lublin.humla.voice.VoiceSettingsMapper
 import se.lublin.mumla.app.ConnectTargets
 import se.lublin.mumla.app.MumlaApplication
 import se.lublin.mumla.db.MumlaRoomDatabase
 import se.lublin.mumla.feature.AvatarRequestsFeature
-import se.lublin.mumla.feature.BluetoothPermissionGuardFeature
 import se.lublin.mumla.feature.ChatEventFormatter
 import se.lublin.mumla.feature.ChatLogFeature
-import se.lublin.mumla.feature.ConnectionNotificationFeature
-import se.lublin.mumla.feature.FeaturePlatform
-import se.lublin.mumla.feature.HotCornerFeature
-import se.lublin.mumla.feature.MessageNotificationsFeature
-import se.lublin.mumla.feature.NotificationActions
-import se.lublin.mumla.feature.OverlayHost
-import se.lublin.mumla.feature.OverlayLayout
-import se.lublin.mumla.feature.OverlayFeature
-import se.lublin.mumla.feature.PttSoundsFeature
+import se.lublin.mumla.feature.ConnectionNotification
+import se.lublin.mumla.feature.HotCorner
+import se.lublin.mumla.feature.MessageNotifications
+import se.lublin.mumla.feature.Notices
+import se.lublin.mumla.feature.Overlay
 import se.lublin.mumla.feature.ProximityFeature
-import se.lublin.mumla.feature.ReconnectNoticeFeature
-import se.lublin.mumla.feature.ScoFailureFeature
+import se.lublin.mumla.feature.PttSoundsFeature
 import se.lublin.mumla.feature.TalkBroadcastFeature
-import se.lublin.mumla.feature.TalkKeysFeature
 import se.lublin.mumla.feature.TextToSpeechFeature
-import se.lublin.mumla.service.AndroidFeaturePlatform
+import se.lublin.mumla.feature.handleTalkKey
 import se.lublin.mumla.service.ConnectionService
+import se.lublin.mumla.service.NotificationActionReceiver
 import java.time.Clock
 
 /**
@@ -170,30 +159,6 @@ open class AppContainer(
         .map { it.snapshot }
         .stateIn(appScope, SharingStarted.Eagerly, settingsRepository.state.value.snapshot)
 
-    // Hand-off flows: one feature's output reaches another without a call.
-    // Emitted with tryEmit on the main thread and collected on the main
-    // thread without slow work inline.
-    private val _talkKeys = MutableSharedFlow<TalkKeyEvent>(extraBufferCapacity = 64)
-    val talkKeys: SharedFlow<TalkKeyEvent> = _talkKeys.asSharedFlow()
-
-    private val _speech = MutableSharedFlow<SpeechLine>(extraBufferCapacity = 64)
-    val speech: SharedFlow<SpeechLine> = _speech.asSharedFlow()
-
-    private val _appLog = MutableSharedFlow<AppLogLine>(extraBufferCapacity = 64)
-    val appLog: SharedFlow<AppLogLine> = _appLog.asSharedFlow()
-
-    fun emitTalkKey(event: TalkKeyEvent) = emitHandoff(_talkKeys, event)
-    fun emitSpeech(line: SpeechLine) = emitHandoff(_speech, line)
-    fun emitAppLog(line: AppLogLine) = emitHandoff(_appLog, line)
-
-    private fun <T> emitHandoff(flow: MutableSharedFlow<T>, value: T) {
-        if (!flow.tryEmit(value)) {
-            val error = IllegalStateException("hand-off flow is full")
-            if (BuildConfig.DEBUG) throw error
-            Log.e(TAG, "Dropping a hand-off emission", error)
-        }
-    }
-
     private val _configuration = MutableStateFlow(Configuration(context.resources.configuration))
     open val configuration: StateFlow<Configuration> = _configuration.asStateFlow()
 
@@ -201,181 +166,94 @@ open class AppContainer(
         _configuration.value = Configuration(next)
     }
 
-    open val featurePlatform: FeaturePlatform =
-        AndroidFeaturePlatform(context.applicationContext, settings)
-
-    /** The overlay HUD reads the process-lifetime session-state mirror. */
-    open val overlayHost: OverlayHost = object : OverlayHost {
-        private val settings get() = this@AppContainer.settings
-        override fun overlayPinned() = settings.isOverlayPinned
-        override fun overlayLayout(): OverlayLayout {
-            val layout = settings.overlayLayout()
-            return OverlayLayout(layout.pinned, layout.gravity, layout.placement)
-        }
-        override fun overlayPosX(defaultX: Int) = settings.getOverlayPosX(defaultX)
-        override fun overlayPosY(defaultY: Int) = settings.getOverlayPosY(defaultY)
-        override fun setOverlayPosition(x: Int, y: Int) =
-            settings.setOverlayPosition(x, y)
-        override fun sessionState(): StateFlow<SessionState> = runtime.sessionState
-        override fun talkActivity(): StateFlow<TalkActivity> = runtime.talkActivity
-    }
-
-    // Intent functions: features take functions, never the call itself.
     private val call get() = runtime.call
-    private val setPtt: (Boolean) -> Unit = { call.setPtt(it) }
-    private val togglePtt: () -> Unit = { call.togglePtt() }
-    private val isTalking: () -> Boolean = { runtime.sessionState.value.local.pttPressed }
-    private val setSelfMuteDeaf: (Boolean, Boolean) -> Unit =
-        { muted, deafened -> call.setSelfMuteDeaf(muted, deafened) }
-    private val requestTexture: (Int) -> Unit = { call.requestTexture(it) }
+    private val connected get() = call.state.value is ClientState.Connected
 
+    /** A talk-key gesture from a screen, the PTT button, or the hot corner. */
+    fun onTalkKey(event: TalkKeyEvent) = handleTalkKey(
+        event, settingsSnapshot.value, connected, runtime.sessionState.value.local.pttPressed,
+        call::setPtt, call::togglePtt,
+    )
+
+    /** Returns the new mute state, or null when not connected. */
     private fun toggleSelfMute(): Boolean? {
-        if (runtime.call.state.value !is ClientState.Connected) return null
+        if (!connected) return null
         val self = runtime.sessionState.value.server.self ?: return null
         val muted = !self.selfMuted
-        setSelfMuteDeaf(muted, self.selfDeafened && muted)
+        call.setSelfMuteDeaf(muted, self.selfDeafened && muted)
         return muted
     }
 
     private fun toggleDeafen() {
-        if (runtime.call.state.value !is ClientState.Connected) return
+        if (!connected) return
         val self = runtime.sessionState.value.server.self ?: return
         val deafened = !self.selfDeafened
-        setSelfMuteDeaf(deafened, deafened)
+        call.setSelfMuteDeaf(deafened, deafened)
     }
 
-    open val notificationActions: NotificationActions = object : NotificationActions {
-        override fun onMuteToggled() {
-            toggleSelfMute()
-        }
-        override fun onMediaKeyMuteToggled() {
-            val muted = toggleSelfMute()
-            if (muted != null && settings.isMediaKeyMuteTtsEnabled) {
-                emitSpeech(
-                    SpeechLine(
-                        context.getString(if (muted) R.string.tts_muted else R.string.tts_unmuted),
-                    ),
-                )
+    /** Connection-notification buttons and media keys. */
+    open fun onNotificationAction(action: String) {
+        when (action) {
+            NotificationActionReceiver.ACTION_MUTE -> toggleSelfMute()
+            NotificationActionReceiver.ACTION_DEAFEN -> toggleDeafen()
+            NotificationActionReceiver.ACTION_TOGGLE_OVERLAY -> overlay.setShown(!overlay.isShown)
+            NotificationActionReceiver.ACTION_DISCONNECT -> call.disconnect()
+            NotificationActionReceiver.ACTION_CANCEL_RECONNECT -> call.cancelReconnect()
+            ConnectionNotification.ACTION_MEDIA_KEY_MUTE -> {
+                val muted = toggleSelfMute()
+                if (muted != null && settings.isMediaKeyMuteTtsEnabled) {
+                    tts.speak(context.getString(if (muted) R.string.tts_muted else R.string.tts_unmuted))
+                }
             }
         }
-        override fun onDeafenToggled() = toggleDeafen()
-        override fun onOverlayToggled() = overlay.setShown(!overlay.isShown())
-        override fun onCancelReconnect() = runtime.call.cancelReconnect()
-        override fun onDisconnect() = runtime.call.disconnect()
     }
 
-    // Features: built once, started with appScope, never closed.
-    open val chatLog: ChatLogFeature = ChatLogFeature(
-        context = context,
-        clientState = runtime.call.state,
-        events = runtime.events,
-        voiceEvents = runtime.voiceEvents,
-        appLog = appLog,
-        formatter = chatFormatter,
+    // Features: built once, started on the main thread, never closed.
+    open val chatLog = ChatLogFeature(
+        context, runtime.call.state, runtime.events, runtime.voiceEvents, chatFormatter,
     )
 
-    open val connectionNotification = ConnectionNotificationFeature(
-        context = context,
-        clientState = runtime.call.state,
-        sessionState = runtime.sessionState,
-        events = runtime.events,
-        talkActivity = runtime.talkActivity,
-        settings = settingsSnapshot,
-        platform = featurePlatform,
-        actions = notificationActions,
-        overlayShown = { overlay.isShown() },
+    open val overlay = Overlay(
+        context, runtime.call.state, runtime.sessionState, runtime.talkActivity, configuration,
+        settingsSnapshot, settings,
     )
 
-    open val messageNotifications = MessageNotificationsFeature(
-        events = runtime.events,
-        clientState = runtime.call.state,
-        settings = settingsSnapshot,
-        platform = featurePlatform,
+    open val connectionNotification = ConnectionNotification(
+        context, runtime.call.state, runtime.sessionState, runtime.events, settingsSnapshot,
+        overlayShown = { overlay.isShown },
+        onAction = ::onNotificationAction,
     )
+
+    open val messageNotifications =
+        MessageNotifications(context, runtime.events, runtime.call.state, settingsSnapshot)
 
     open val tts = TextToSpeechFeature(
-        context = context,
-        events = runtime.events,
-        clientState = runtime.call.state,
-        sessionState = runtime.sessionState,
-        speech = speech,
-        settings = settingsSnapshot,
-        platform = featurePlatform,
-        emitAppLog = this::emitAppLog,
+        context, runtime.events, runtime.call.state, runtime.sessionState, settingsSnapshot,
+        logWarning = { chatLog.log(it, warning = true) },
     )
 
-    open val pttSounds = PttSoundsFeature(
-        clientState = runtime.call.state,
-        talkActivity = runtime.talkActivity,
-        routeState = runtime.routeState,
-        settings = settingsSnapshot,
-        platform = featurePlatform,
-    )
-
-    open val talkKeysFeature = TalkKeysFeature(
-        talkKeys = talkKeys,
-        clientState = runtime.call.state,
-        settings = settingsSnapshot,
-        setPtt = setPtt,
-        togglePtt = togglePtt,
-        isTalking = isTalking,
-    )
-
-    open val hotCorner = HotCornerFeature(
-        clientState = runtime.call.state,
-        talkActivity = runtime.talkActivity,
-        configuration = configuration,
-        settings = settingsSnapshot,
-        platform = featurePlatform,
-        emitTalkKey = this::emitTalkKey,
-    )
-
-    open val overlay = OverlayFeature(
-        clientState = runtime.call.state,
-        sessionState = runtime.sessionState,
-        talkActivity = runtime.talkActivity,
-        configuration = configuration,
-        settings = settingsSnapshot,
-        platform = featurePlatform,
-        overlayHost = overlayHost,
-        setOverlaySetting = { enabled -> featurePlatform.setOverlayShown(enabled) },
-    )
-
-    open val proximity = ProximityFeature(
-        clientState = runtime.call.state,
-        routeState = runtime.routeState,
-        settings = settingsSnapshot,
-        platform = featurePlatform,
-    )
-
-    open val talkBroadcast = TalkBroadcastFeature(
-        clientState = runtime.call.state,
-        settings = settingsSnapshot,
-        platform = featurePlatform,
-        setPtt = setPtt,
-        togglePtt = togglePtt,
-    )
-
-    open val bluetoothPermissionGuard = BluetoothPermissionGuardFeature(
-        settings = settingsSnapshot,
-        platform = featurePlatform,
-    )
-
-    open val scoFailure = ScoFailureFeature(
-        routeEvents = runtime.routeEvents,
-        platform = featurePlatform,
-    )
-
-    open val avatarRequests = AvatarRequestsFeature(
-        sessionState = runtime.sessionState,
-        requestTexture = requestTexture,
-    )
-
-    open val reconnectNotice = ReconnectNoticeFeature(
-        clientState = runtime.call.state,
-        settings = settingsSnapshot,
-        platform = featurePlatform,
-    )
+    init {
+        val main = CoroutineScope(appScope.coroutineContext + Dispatchers.Main.immediate)
+        chatLog.start(main)
+        overlay.start(main)
+        connectionNotification.start(main)
+        messageNotifications.start(main)
+        tts.start(main)
+        PttSoundsFeature(
+            context, runtime.call.state, runtime.talkActivity, runtime.routeState, settingsSnapshot,
+        ).start(main)
+        HotCorner(
+            context, runtime.call.state, runtime.talkActivity, configuration, settingsSnapshot, ::onTalkKey,
+        ).start(main)
+        ProximityFeature(context, runtime.call.state, runtime.routeState, settingsSnapshot).start(main)
+        TalkBroadcastFeature(
+            context, runtime.call.state, settingsSnapshot, call::setPtt, call::togglePtt,
+        ).start(main)
+        Notices(context, runtime.call.state, runtime.routeEvents, settingsSnapshot) {
+            settings.isBluetoothHeadset = false
+        }.start(main)
+        AvatarRequestsFeature(runtime.sessionState, call::requestTexture).start(main)
+    }
 
     /**
      * The UI's connect path. It starts the client, then a waiter starts
@@ -418,28 +296,6 @@ open class AppContainer(
             // connection continues without the service.
             Log.w(TAG, "ConnectionService start refused; continuing without it", e)
         }
-    }
-
-    /** Explicit notification actions reach the process-lifetime feature. */
-    open fun onNotificationAction(action: String) {
-        connectionNotification.handleAction(action)
-    }
-
-    init {
-        chatLog.start(appScope)
-        connectionNotification.start(appScope)
-        messageNotifications.start(appScope)
-        tts.start(appScope)
-        pttSounds.start(appScope)
-        talkKeysFeature.start(appScope)
-        hotCorner.start(appScope)
-        overlay.start(appScope)
-        proximity.start(appScope)
-        talkBroadcast.start(appScope)
-        bluetoothPermissionGuard.start(appScope)
-        scoFailure.start(appScope)
-        avatarRequests.start(appScope)
-        reconnectNotice.start(appScope)
     }
 
     private val initialVoiceSettings: VoiceSettings
@@ -533,12 +389,6 @@ sealed interface TalkKeyEvent {
     data object Up : TalkKeyEvent
     data object Cancel : TalkKeyEvent
 }
-
-/** A line one feature wants spoken by TTS. */
-data class SpeechLine(val text: String)
-
-/** An info or warning line one feature wants in the chat log. */
-data class AppLogLine(val text: String, val warning: Boolean = false)
 
 /** Every component reaches the same composition root through its context. */
 val Context.container: AppContainer

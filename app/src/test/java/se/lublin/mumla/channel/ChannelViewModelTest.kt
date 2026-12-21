@@ -75,7 +75,7 @@ class ChannelViewModelTest {
             sessionState = sessionState,
             talkActivity = talk,
             settings = settings,
-            emitTalkKey = { talkKeys.add(it) },
+            onTalkKey = { talkKeys.add(it) },
             setVoiceTargetId = { voiceTargets.add(it) },
             unregisterVoiceTarget = { unregistered.add(it) },
         )

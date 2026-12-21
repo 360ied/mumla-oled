@@ -32,7 +32,7 @@ class AvatarRequestsFeature(
     private val requested = HashMap<Int, ByteString>()
 
     fun start(scope: CoroutineScope) {
-        scope.featureChild().launch {
+        scope.launch {
             sessionState.collect { onState(it) }
         }
     }

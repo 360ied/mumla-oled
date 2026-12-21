@@ -1,0 +1,205 @@
+/*
+ * Copyright (C) 2026 Brian Zhu
+ *
+ * This program is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+package se.lublin.mumla.feature
+
+import android.app.Notification
+import android.content.Intent
+import android.view.KeyEvent
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import se.lublin.humla.client.ClientError
+import se.lublin.humla.client.ClientState
+import se.lublin.humla.client.emptyConnectTarget
+import se.lublin.humla.state.SessionEvent
+import se.lublin.humla.state.SessionEventRecord
+import se.lublin.humla.state.emptySessionState
+import se.lublin.mumla.PrefSnapshot
+import se.lublin.mumla.R
+import se.lublin.mumla.Settings
+import se.lublin.mumla.service.NotificationActionReceiver
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class ConnectionNotificationTest {
+
+    private class Fixture {
+        val state = MutableStateFlow<ClientState>(ClientState.Idle)
+        val session = MutableStateFlow(emptySessionState())
+        val events = MutableSharedFlow<SessionEventRecord>(extraBufferCapacity = 256)
+        val settings = MutableStateFlow(testSnapshot())
+        val actions = ArrayList<String>()
+        val feature = ConnectionNotification(
+            RuntimeEnvironment.getApplication(), state, session, events, settings, { false },
+        ) { actions.add(it) }
+
+        fun current(): Notification = feature.notification.value
+    }
+
+    private val actions = ArrayList<String>()
+
+    private fun callback(snapshot: PrefSnapshot = testSnapshot()) =
+        ConnectionNotification.MediaSessionCallback({ snapshot }) { actions.add(it) }
+
+    private fun mediaButton(action: Int, keyCode: Int, repeatCount: Int = 0) =
+        Intent(Intent.ACTION_MEDIA_BUTTON)
+            .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(0, 0, action, keyCode, repeatCount))
+
+    private val mediaKeyMute = ConnectionNotification.ACTION_MEDIA_KEY_MUTE
+
+    @Test fun variantsFollowClientState() = runFeature { scope ->
+        val f = Fixture()
+        f.feature.start(scope)
+        f.state.value = ClientState.Connecting(emptyConnectTarget(), 0)
+        assertEquals(0, f.current().actions?.size ?: 0)
+        f.state.value = connectedState()
+        assertEquals(4, f.current().actions.size)
+        f.state.value = ClientState.Reconnecting(
+            emptyConnectTarget(), 2, 0L,
+            ClientError.Connection("boom", null), null,
+        )
+        assertEquals(
+            RuntimeEnvironment.getApplication().getString(R.string.cancel_reconnect),
+            f.current().actions.single().title,
+        )
+    }
+
+    @Test fun permissionDeniedRepostsUnlessSuppressed() = runFeature { scope ->
+        val f = Fixture()
+        f.feature.start(scope)
+        f.state.value = connectedState()
+        val denied = SessionEventRecord(
+            SessionEvent.PermissionDenied(-1, null, null, null, null, null),
+            goldenState(),
+        )
+        val before = f.current()
+        f.events.emit(denied)
+        assertNotSame(before, f.current())
+        f.feature.suppressNotifications = true
+        val suppressed = f.current()
+        f.events.emit(denied)
+        assertSame(suppressed, f.current())
+    }
+
+    @Test fun actionIconsFollowState() {
+        assertEquals(R.drawable.ic_action_microphone, ConnectionNotification.muteIcon(false))
+        assertEquals(R.drawable.ic_action_microphone_muted, ConnectionNotification.muteIcon(true))
+        assertEquals(R.drawable.ic_action_audio, ConnectionNotification.deafenIcon(false))
+        assertEquals(R.drawable.ic_action_audio_muted, ConnectionNotification.deafenIcon(true))
+        assertEquals(R.drawable.ic_action_overlay_off, ConnectionNotification.overlayIcon(false))
+        assertEquals(R.drawable.ic_action_overlay_on, ConnectionNotification.overlayIcon(true))
+    }
+
+    @Test fun muteToggleKeyCodes() {
+        for (key in listOf(
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_HEADSETHOOK,
+        )) {
+            assertTrue(ConnectionNotification.isMuteToggleKeyCode(key))
+        }
+        for (key in listOf(
+            KeyEvent.KEYCODE_MEDIA_STOP, KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_UNKNOWN,
+        )) {
+            assertFalse(ConnectionNotification.isMuteToggleKeyCode(key))
+        }
+    }
+
+    @Test fun playAndPauseToggleMute() {
+        callback().onPlay()
+        callback().onPause()
+        assertEquals(listOf(mediaKeyMute, mediaKeyMute), actions)
+    }
+
+    @Test fun toggleKeyDownTogglesAndConsumes() {
+        val cb = callback()
+        for (key in listOf(
+            KeyEvent.KEYCODE_MEDIA_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_HEADSETHOOK,
+        )) {
+            assertTrue(cb.onMediaButtonEvent(mediaButton(KeyEvent.ACTION_DOWN, key)))
+        }
+        assertEquals(4, actions.size)
+    }
+
+    @Test fun keyUpAndAutoRepeatAreConsumedWithoutToggle() {
+        val cb = callback()
+        assertTrue(cb.onMediaButtonEvent(mediaButton(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PAUSE)))
+        assertTrue(cb.onMediaButtonEvent(mediaButton(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE, 1)))
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test fun pttBoundKeyIsConsumedWithoutToggle() {
+        val snapshot = testSnapshot().copy(talkKey = KeyEvent.KEYCODE_MEDIA_PAUSE)
+        assertTrue(
+            callback(snapshot).onMediaButtonEvent(mediaButton(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE)),
+        )
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test fun unrelatedOrMissingKeysFallThrough() {
+        val cb = callback()
+        assertFalse(cb.onMediaButtonEvent(mediaButton(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_VOLUME_UP)))
+        assertFalse(cb.onMediaButtonEvent(null))
+        assertFalse(cb.onMediaButtonEvent(Intent(Intent.ACTION_MEDIA_BUTTON)))
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test fun disabledMediaKeysAreInert() {
+        val off = testSnapshot(mediaKeyMute = false)
+        callback(off).onPlay()
+        callback(off).onPause()
+        assertFalse(
+            callback(off).onMediaButtonEvent(mediaButton(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE)),
+        )
+        val offPtt = off.copy(talkKey = KeyEvent.KEYCODE_MEDIA_PAUSE)
+        assertFalse(
+            callback(offPtt).onMediaButtonEvent(mediaButton(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE)),
+        )
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test fun customActionsPassThroughAndUnknownOnesAreIgnored() {
+        val cb = callback()
+        cb.onCustomAction(NotificationActionReceiver.ACTION_MUTE, null)
+        cb.onCustomAction("se.lublin.mumla.action.BOGUS", null)
+        assertEquals(listOf(NotificationActionReceiver.ACTION_MUTE), actions)
+    }
+
+    @Test fun actionConstantsAreDistinct() {
+        val all = listOf(
+            NotificationActionReceiver.ACTION_DISCONNECT,
+            NotificationActionReceiver.ACTION_MUTE,
+            NotificationActionReceiver.ACTION_DEAFEN,
+            NotificationActionReceiver.ACTION_TOGGLE_OVERLAY,
+            NotificationActionReceiver.ACTION_CANCEL_RECONNECT,
+            ConnectionNotification.ACTION_MEDIA_KEY_MUTE,
+        )
+        assertEquals(all.size, all.toSet().size)
+        assertEquals("bigtext", Settings.DEFAULT_NOTIFICATION_STYLE)
+    }
+}
