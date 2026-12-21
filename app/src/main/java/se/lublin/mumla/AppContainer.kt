@@ -227,7 +227,7 @@ open class AppContainer(
 
     open val tts = TextToSpeechFeature(
         context, runtime.events, runtime.call.state, runtime.sessionState, settingsSnapshot,
-        logWarning = { chatLog.log(it, warning = true) },
+        log = chatLog::log,
     )
 
     init {

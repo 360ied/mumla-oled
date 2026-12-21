@@ -18,7 +18,6 @@
 package se.lublin.mumla.feature
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -40,10 +39,12 @@ class ChatLogGoldensTest {
     @Test
     fun eventStringsAreUnchanged() {
         for (case in goldenCases) {
-            val expected = ChatLogGoldens.events.getValue(case.name).map {
-                ChatLine(it.text, it.warning)
-            }
-            assertEquals(case.name, expected, formatter.lines(SessionEventRecord(case.event, case.state)))
+            val expected = ChatLogGoldens.events.getValue(case.name).map { it.text }
+            assertEquals(
+                case.name,
+                expected,
+                listOfNotNull(formatter.line(SessionEventRecord(case.event, case.state))),
+            )
         }
     }
 
@@ -60,15 +61,13 @@ class ChatLogGoldensTest {
         assertEquals(
             "Maximum server network bandwidth is only 32 kbit/s. " +
                 "Adjusting audio quality to 24 kbit/s (60 ms).",
-            line?.text,
+            line,
         )
-        assertTrue(line?.warning == true)
     }
 
     @Test
-    fun pipelineErrorIsLoggedAsAWarning() {
+    fun pipelineErrorIsLogged() {
         val line = formatter.voiceLine(VoiceEvent.PipelineError("capture failed"))
-        assertEquals("Voice pipeline error: capture failed", line?.text)
-        assertTrue(line?.warning == true)
+        assertEquals("Voice pipeline error: capture failed", line)
     }
 }

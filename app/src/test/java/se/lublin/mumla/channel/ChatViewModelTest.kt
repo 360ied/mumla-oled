@@ -52,7 +52,7 @@ import se.lublin.humla.state.SessionEventRecord
 import se.lublin.humla.state.UserInfo
 import se.lublin.humla.state.emptySessionState
 import se.lublin.mumla.feature.ChatLogFeature
-import se.lublin.mumla.service.IChatMessage
+import se.lublin.mumla.feature.ChatMessage
 
 /** Chat routing, size checks, clearing, and one log entry per sent message. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -73,7 +73,7 @@ class ChatViewModelTest {
         )
         val sessionState = MutableStateFlow(syncedState(settings))
         val target = MutableStateFlow(ChatTargetDisplay())
-        val messages = MutableStateFlow<List<IChatMessage>>(emptyList())
+        val messages = MutableStateFlow<List<ChatMessage>>(emptyList())
         val sent = ArrayList<SentCall>()
         var cleared = 0
         val viewModel = ChatViewModel(
@@ -236,7 +236,7 @@ class ChatViewModelTest {
             assertEquals(ChatSendResult.SENT, viewModel.send("hello"))
             val entries = feature.messages.value
             assertEquals(1, entries.size)
-            val text = entries.single() as IChatMessage.TextMessage
+            val text = entries.single() as ChatMessage.Text
             assertEquals("hello", text.body)
             assertTrue(text.isSelfAuthored)
         } finally {

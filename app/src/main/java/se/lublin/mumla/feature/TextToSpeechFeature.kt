@@ -45,7 +45,7 @@ class TextToSpeechFeature(
     private val sessionState: StateFlow<SessionState>,
     private val settings: StateFlow<PrefSnapshot>,
     /** Puts an engine failure in the chat log. */
-    private val logWarning: (String) -> Unit,
+    private val log: (String) -> Unit,
 ) {
     private var tts: TextToSpeech? = null
     /** The (enabled, engine) pair the engine was built for; null before the first attempt. */
@@ -110,7 +110,7 @@ class TextToSpeechFeature(
         val engine = snap.ttsEngine
         val onInit = TextToSpeech.OnInitListener { status ->
             if (status == TextToSpeech.ERROR) {
-                logWarning(
+                log(
                     if (engine != null) context.getString(R.string.tts_failed_engine, engine)
                     else context.getString(R.string.tts_failed),
                 )

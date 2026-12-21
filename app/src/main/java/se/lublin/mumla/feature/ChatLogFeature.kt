@@ -34,7 +34,6 @@ import se.lublin.humla.net.VoiceEvent
 import se.lublin.humla.state.SessionEvent
 import se.lublin.humla.state.SessionEventRecord
 import se.lublin.humla.state.SessionState
-import se.lublin.mumla.service.IChatMessage
 
 /**
  * Process-lifetime chat history. Today's limits and LRU policy move here
@@ -52,16 +51,16 @@ class ChatLogFeature(
     private val appContext = context.applicationContext
 
     /** LRU over server keys, in least-recently-used order. */
-    private val serverLogs = object : LinkedHashMap<String, MutableList<IChatMessage>>(
+    private val serverLogs = object : LinkedHashMap<String, MutableList<ChatMessage>>(
         MAX_CACHED_SERVERS + 1, 0.75f, true,
     ) {
         override fun removeEldestEntry(
-            eldest: MutableMap.MutableEntry<String, MutableList<IChatMessage>>,
+            eldest: MutableMap.MutableEntry<String, MutableList<ChatMessage>>,
         ): Boolean = size > MAX_CACHED_SERVERS
     }
 
-    private val _messages = MutableStateFlow<List<IChatMessage>>(emptyList())
-    val messages: StateFlow<List<IChatMessage>> = _messages.asStateFlow()
+    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
 
     private var activeKey = ""
     private var currentTarget: ConnectTarget? = null
@@ -85,16 +84,16 @@ class ChatLogFeature(
         mainScope = scope
         scope.launch {
             events.collect { record ->
-                textEntry(record)?.let { appendMessage(it) }
-                for (line in formatter.lines(record)) append(line)
+                textEntry(record)?.let { append(it) }
+                formatter.line(record)?.let { append(ChatMessage.Info(it)) }
             }
         }
         scope.launch { clientState.collect { onClientState(it) } }
-        scope.launch { voiceEvents.collect { event -> formatter.voiceLine(event)?.let { append(it) } } }
+        scope.launch { voiceEvents.collect { event -> formatter.voiceLine(event)?.let { append(ChatMessage.Info(it)) } } }
     }
 
     /** Adds an app line, not one from the server, to the current log. */
-    fun log(text: String, warning: Boolean = false) = onMain { append(ChatLine(text, warning)) }
+    fun log(text: String) = onMain { append(ChatMessage.Info(text)) }
 
     private fun onClientState(state: ClientState) {
         when (state) {
@@ -106,25 +105,20 @@ class ChatLogFeature(
             is ClientState.Connected -> {
                 switchServer(state.target)
                 if (wasReconnecting) {
-                    append(ChatLine(ConnectionLines.reconnected(appContext)))
+                    append(ChatMessage.Info(ConnectionLines.reconnected(appContext)))
                 }
                 wasReconnecting = false
             }
             is ClientState.Reconnecting -> {
                 if (!wasReconnecting) {
-                    append(
-                        ChatLine(
-                            ConnectionLines.disconnected(appContext, state.lastError.displayMessage()),
-                            warning = true,
-                        ),
-                    )
+                    append(ChatMessage.Info(ConnectionLines.disconnected(appContext, state.lastError.displayMessage())))
                 }
                 wasReconnecting = true
             }
             is ClientState.Failed -> {
                 val cause = state.error.displayMessage()
                 if (cause != null) {
-                    append(ChatLine(ConnectionLines.disconnected(appContext, cause), warning = true))
+                    append(ChatMessage.Info(ConnectionLines.disconnected(appContext, cause)))
                 }
                 wasReconnecting = false
             }
@@ -151,7 +145,7 @@ class ChatLogFeature(
     }
 
     /** Defensive, unmodifiable copy of the current value. */
-    fun currentMessages(): List<IChatMessage> = _messages.value
+    fun currentMessages(): List<ChatMessage> = _messages.value
 
     fun clear() {
         onMain {
@@ -165,10 +159,10 @@ class ChatLogFeature(
      * The text entry a record produces, with sender and target names resolved
      * from the record's own state snapshot.
      */
-    private fun textEntry(record: SessionEventRecord): IChatMessage.TextMessage? {
+    private fun textEntry(record: SessionEventRecord): ChatMessage.Text? {
         val event = record.event
         return when (event) {
-            is SessionEvent.TextMessageReceived -> IChatMessage.TextMessage(
+            is SessionEvent.TextMessageReceived -> ChatMessage.Text(
                 actorName = event.actorName,
                 targetNames = targetNames(event.channels, event.trees, event.users, record.state),
                 body = event.message,
@@ -179,7 +173,7 @@ class ChatLogFeature(
                 // name check kept for parity when the session is absent.
                 isSelfAuthored = isSelfAuthored(event, record.state),
             )
-            is SessionEvent.TextMessageSent -> IChatMessage.TextMessage(
+            is SessionEvent.TextMessageSent -> ChatMessage.Text(
                 actorName = record.state.server.self?.name,
                 targetNames = targetNames(event.channels, event.trees, event.users, record.state),
                 body = event.message,
@@ -215,16 +209,7 @@ class ChatLogFeature(
         return names
     }
 
-    private fun append(line: ChatLine) {
-        appendMessage(
-            IChatMessage.InfoMessage(
-                if (line.warning) IChatMessage.InfoMessage.Type.WARNING else IChatMessage.InfoMessage.Type.INFO,
-                line.text,
-            ),
-        )
-    }
-
-    private fun appendMessage(message: IChatMessage) {
+    private fun append(message: ChatMessage) {
         ensureActiveServer()
         val log = serverLogs.getOrPut(activeKey) { ArrayList() }
         if (log.size >= MAX_CHAT_LOG_SIZE) log.removeAt(0)
@@ -233,7 +218,7 @@ class ChatLogFeature(
         _messages.value = snapshot(log)
     }
 
-    private fun snapshot(log: List<IChatMessage>?): List<IChatMessage> =
+    private fun snapshot(log: List<ChatMessage>?): List<ChatMessage> =
         Collections.unmodifiableList(ArrayList(log ?: emptyList()))
 
     companion object {

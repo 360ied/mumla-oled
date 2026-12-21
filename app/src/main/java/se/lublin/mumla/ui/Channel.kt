@@ -152,7 +152,7 @@ import se.lublin.mumla.channel.ChatSendResult
 import se.lublin.mumla.channel.ChatTarget
 import se.lublin.mumla.channel.ChatViewModel
 import se.lublin.mumla.channel.comment.CommentViewModel
-import se.lublin.mumla.service.IChatMessage
+import se.lublin.mumla.feature.ChatMessage
 import se.lublin.mumla.util.BitmapUtils
 import se.lublin.mumla.util.ChatLinkPolicy
 import se.lublin.mumla.util.MumbleImageGetter
@@ -1084,8 +1084,8 @@ fun ChatActions(vm: ChatViewModel) {
 
 /** The old chat item: a card per message, sender and time in small grey, own messages on the right. */
 @Composable
-private fun ChatMessageRow(message: IChatMessage, imageGetter: MumbleImageGetter, time: String) {
-    val text = message as? IChatMessage.TextMessage
+private fun ChatMessageRow(message: ChatMessage, imageGetter: MumbleImageGetter, time: String) {
+    val text = message as? ChatMessage.Text
     val end = text?.isSelfAuthored == true
     val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
     val linkColor = MaterialTheme.colorScheme.primary.toArgb()
@@ -1107,8 +1107,7 @@ private fun ChatMessageRow(message: IChatMessage, imageGetter: MumbleImageGetter
                 }
                 Text(header, Modifier.padding(bottom = 4.dp), fontSize = 11.sp, color = ChatMeta)
             }
-            val body = message.body ?: ""
-            AndroidView(
+                        AndroidView(
                 factory = { ctx ->
                     TextView(ctx).apply {
                         setTextIsSelectable(true)
@@ -1120,7 +1119,7 @@ private fun ChatMessageRow(message: IChatMessage, imageGetter: MumbleImageGetter
                     view.setTextColor(textColor)
                     view.setLinkTextColor(linkColor)
                     view.gravity = if (end) Gravity.RIGHT else Gravity.LEFT
-                    view.text = renderChatHtml(body, imageGetter)
+                    view.text = renderChatHtml(message.body, imageGetter)
                 },
             )
             Text(time, fontSize = 11.sp, color = ChatMeta)

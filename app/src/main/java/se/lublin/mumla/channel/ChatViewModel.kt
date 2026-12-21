@@ -22,7 +22,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.StateFlow
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.state.SessionState
-import se.lublin.mumla.service.IChatMessage
+import se.lublin.mumla.feature.ChatMessage
 
 /** The server's message-size limits; 0 means unlimited or not yet known. */
 data class ChatLimits(
@@ -49,7 +49,7 @@ enum class ChatSendResult {
  */
 class ChatViewModel(
     /** The chat log feature's current server log. */
-    val messages: StateFlow<List<IChatMessage>>,
+    val messages: StateFlow<List<ChatMessage>>,
     /** The chat target owned by the parent channel screen. */
     val target: StateFlow<ChatTargetDisplay>,
     private val clientState: StateFlow<ClientState>,

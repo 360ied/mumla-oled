@@ -48,7 +48,6 @@ import se.lublin.humla.model.Server
 import se.lublin.humla.net.VoiceEvent
 import se.lublin.humla.state.SessionEvent
 import se.lublin.humla.state.SessionEventRecord
-import se.lublin.mumla.service.IChatMessage
 
 /** Chat-log history, LRU policy, text entries, event formatting and backpressure. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -231,7 +230,7 @@ class ChatLogFeatureTest {
                 ),
             )
         }
-        val entry = f.feature.currentMessages().single() as IChatMessage.TextMessage
+        val entry = f.feature.currentMessages().single() as ChatMessage.Text
         assertEquals("Alice", entry.actorName)
         assertEquals(listOf("Root", "Bob"), entry.targetNames)
         assertEquals("hi all", entry.body)
@@ -260,7 +259,7 @@ class ChatLogFeatureTest {
                 ),
             )
         }
-        val entry = f.feature.currentMessages().single() as IChatMessage.TextMessage
+        val entry = f.feature.currentMessages().single() as ChatMessage.Text
         assertTrue("an echo of the self user keeps today's right alignment", entry.isSelfAuthored)
         f.close()
     }
@@ -272,7 +271,7 @@ class ChatLogFeatureTest {
         channels: List<Int> = listOf(0),
         trees: List<Int> = emptyList(),
         users: List<Int> = emptyList(),
-    ): IChatMessage.TextMessage {
+    ): ChatMessage.Text {
         kotlinx.coroutines.runBlocking {
             events.emit(
                 SessionEventRecord(
@@ -281,7 +280,7 @@ class ChatLogFeatureTest {
                 ),
             )
         }
-        return feature.currentMessages().last() as IChatMessage.TextMessage
+        return feature.currentMessages().last() as ChatMessage.Text
     }
 
     @Test fun selfAuthorshipUsesTheSessionThenFallsBackToTheName() {
@@ -318,7 +317,7 @@ class ChatLogFeatureTest {
         f.sent("hello", channels = listOf(0))
         val entries = f.feature.currentMessages()
         assertEquals(1, entries.size)
-        val entry = entries.single() as IChatMessage.TextMessage
+        val entry = entries.single() as ChatMessage.Text
         assertEquals("Self", entry.actorName)
         assertEquals(listOf("Root"), entry.targetNames)
         assertEquals("hello", entry.body)
@@ -418,7 +417,7 @@ class ChatLogFeatureTest {
     @Test fun appLinesReachTheChatLog() {
         val f = Fixture()
         f.start()
-        f.feature.log("Could not start TTS", warning = true)
+        f.feature.log("Could not start TTS")
         assertEquals("Could not start TTS", f.feature.currentMessages().last().body)
         f.close()
     }
