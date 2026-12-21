@@ -95,7 +95,7 @@ class Call(
     private val clock: Clock = Clock.systemUTC(),
     private val nanoTime: () -> Long = System::nanoTime,
     private val io: CoroutineDispatcher = Dispatchers.IO,
-) {
+) : SessionIntents {
     private val scope = CoroutineScope(
         parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]) + dispatcher,
     )
@@ -283,13 +283,13 @@ class Call(
         if (s.server.phase == SyncPhase.SYNCED) build(s)?.let { send(type, it) }
     }
 
-    fun setSelfMuteDeaf(mute: Boolean, deaf: Boolean) = withLink { selfMuteDeaf(mute, deaf) }
+    override fun setSelfMuteDeaf(mute: Boolean, deaf: Boolean) = withLink { selfMuteDeaf(mute, deaf) }
 
     fun setPtt(pressed: Boolean) = withLink { update(applyPttIntent(s, pressed).state) }
 
     fun togglePtt() = withLink { update(applyTogglePttIntent(s).state) }
 
-    fun setLocalMute(session: Int, muted: Boolean) = withLink {
+    override fun setLocalMute(session: Int, muted: Boolean) = withLink {
         val userId = s.server.users[session]?.userId
         update(applyLocalMuteIntent(s, session, muted).state)
         if (userId != null) {
@@ -298,7 +298,7 @@ class Call(
         }
     }
 
-    fun setLocalIgnore(session: Int, ignored: Boolean) = withLink {
+    override fun setLocalIgnore(session: Int, ignored: Boolean) = withLink {
         val userId = s.server.users[session]?.userId
         update(applyLocalIgnoreIntent(s, session, ignored).state)
         if (userId != null) {
@@ -311,8 +311,7 @@ class Call(
 
     fun unregisterWhisperTarget(id: Int) = withLink { update(applyUnregisterWhisperIntent(s, id).state) }
 
-    /** Shout to [target]: replaces a live whisper target and switches to it. */
-    fun shout(target: WhisperTarget) = withLink {
+    override fun shout(target: WhisperTarget) = withLink {
         if (s.local.voiceTargetMode() == VoiceTargetMode.WHISPER) {
             update(applyUnregisterWhisperIntent(s, s.local.voiceTargetId).state)
         }
@@ -323,19 +322,19 @@ class Call(
         update(applyVoiceTargetIntent(s, result.whisperId).state)
     }
 
-    fun setListening(channel: Int, on: Boolean) = request(HumlaTCPMessageType.UserState) { s ->
+    override fun setListening(channel: Int, on: Boolean) = request(HumlaTCPMessageType.UserState) { s ->
         val self = s.server.selfSession ?: return@request null
         val b = Mumble.UserState.newBuilder().setSession(self)
         if (on) b.addListeningChannelAdd(channel) else b.addListeningChannelRemove(channel)
         b.build()
     }
 
-    fun joinChannel(channel: Int) = request(HumlaTCPMessageType.UserState) { s ->
+    override fun joinChannel(channel: Int) = request(HumlaTCPMessageType.UserState) { s ->
         val self = s.server.selfSession ?: return@request null
         Mumble.UserState.newBuilder().setSession(self).setChannelId(channel).build()
     }
 
-    fun moveUserToChannel(session: Int, channel: Int) = request(HumlaTCPMessageType.UserState) {
+    override fun moveUserToChannel(session: Int, channel: Int) = request(HumlaTCPMessageType.UserState) {
         Mumble.UserState.newBuilder().setSession(session).setChannelId(channel).build()
     }
 
@@ -343,7 +342,7 @@ class Call(
         send(HumlaTCPMessageType.Authenticate, Mumble.Authenticate.newBuilder().addAllTokens(tokens).build())
     }
 
-    fun requestPermissions(channel: Int) = request(HumlaTCPMessageType.PermissionQuery) {
+    override fun requestPermissions(channel: Int) = request(HumlaTCPMessageType.PermissionQuery) {
         Mumble.PermissionQuery.newBuilder().setChannelId(channel).build()
     }
 
@@ -359,43 +358,43 @@ class Call(
         Mumble.RequestBlob.newBuilder().addChannelDescription(channel).build()
     }
 
-    fun registerUser(session: Int) = request(HumlaTCPMessageType.UserState) {
+    override fun registerUser(session: Int) = request(HumlaTCPMessageType.UserState) {
         Mumble.UserState.newBuilder().setSession(session).setUserId(0).build()
     }
 
-    fun kickBanUser(session: Int, reason: String?, ban: Boolean) = request(HumlaTCPMessageType.UserRemove) {
+    override fun kickBanUser(session: Int, reason: String?, ban: Boolean) = request(HumlaTCPMessageType.UserRemove) {
         val b = Mumble.UserRemove.newBuilder().setSession(session).setBan(ban)
         if (reason != null) b.reason = reason
         b.build()
     }
 
-    fun setComment(session: Int, comment: String?) = request(HumlaTCPMessageType.UserState) {
+    override fun setComment(session: Int, comment: String?) = request(HumlaTCPMessageType.UserState) {
         val b = Mumble.UserState.newBuilder().setSession(session)
         if (comment != null) b.comment = comment
         b.build()
     }
 
-    fun setPrioritySpeaker(session: Int, priority: Boolean) = request(HumlaTCPMessageType.UserState) {
+    override fun setPrioritySpeaker(session: Int, priority: Boolean) = request(HumlaTCPMessageType.UserState) {
         Mumble.UserState.newBuilder().setSession(session).setPrioritySpeaker(priority).build()
     }
 
     /** Server mute/deafen of another user: deafen implies mute. */
-    fun setMuteDeafState(session: Int, mute: Boolean, deaf: Boolean) = request(HumlaTCPMessageType.UserState) {
+    override fun setMuteDeafState(session: Int, mute: Boolean, deaf: Boolean) = request(HumlaTCPMessageType.UserState) {
         val m = mute || deaf
         val b = Mumble.UserState.newBuilder().setSession(session).setMute(m).setDeaf(deaf)
         if (!m) b.suppress = false
         b.build()
     }
 
-    fun linkChannels(a: Int, b: Int) = request(HumlaTCPMessageType.ChannelState) {
+    override fun linkChannels(a: Int, b: Int) = request(HumlaTCPMessageType.ChannelState) {
         Mumble.ChannelState.newBuilder().setChannelId(a).addLinksAdd(b).build()
     }
 
-    fun unlinkChannels(a: Int, b: Int) = request(HumlaTCPMessageType.ChannelState) {
+    override fun unlinkChannels(a: Int, b: Int) = request(HumlaTCPMessageType.ChannelState) {
         Mumble.ChannelState.newBuilder().setChannelId(a).addLinksRemove(b).build()
     }
 
-    fun unlinkAllChannels(channel: Int) = request(HumlaTCPMessageType.ChannelState) { s ->
+    override fun unlinkAllChannels(channel: Int) = request(HumlaTCPMessageType.ChannelState) { s ->
         val info = s.server.channels[channel] ?: return@request null
         Mumble.ChannelState.newBuilder().setChannelId(channel).addAllLinksRemove(info.links).build()
     }

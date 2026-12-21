@@ -502,7 +502,7 @@ private fun ChannelList(
                 },
                 confirmButton = {
                     TextButton(onClick = {
-                        vm.kickBanUser(d.session, reason, d.ban)
+                        vm.intents.kickBanUser(d.session, reason, d.ban)
                         dialog = null
                     }) { Text(title) }
                 },
@@ -511,7 +511,7 @@ private fun ChannelList(
         }
         is ListDialog.ResetComment -> ConfirmDialog(
             message = stringResource(R.string.confirm_reset_comment, d.user.name ?: ""),
-            onConfirm = { vm.setUserComment(d.user.session, "") },
+            onConfirm = { vm.intents.setComment(d.user.session, "") },
             onDismiss = { dialog = null },
         )
         is ListDialog.Move -> {
@@ -527,7 +527,7 @@ private fun ChannelList(
                                 Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        vm.moveUserToChannel(d.session, channel.id)
+                                        vm.intents.moveUserToChannel(d.session, channel.id)
                                         dialog = null
                                     }
                                     .padding(vertical = 12.dp),
@@ -639,7 +639,7 @@ private fun ChannelRowView(
         Icon(
             drawablePainter(R.drawable.ic_action_move),
             stringResource(R.string.channel_join),
-            Modifier.width(32.dp).fillMaxHeight().borderlessClick { vm.joinChannel(channel.id) },
+            Modifier.width(32.dp).fillMaxHeight().borderlessClick { vm.intents.joinChannel(channel.id) },
             tint = secondary,
         )
         MoreButton(menu, { menu = true }) { ChannelMenu(channel.id, vm, onDialog) { menu = false } }
@@ -728,7 +728,7 @@ private fun TalkStateIcon(user: UserInfo, talkState: TalkState, avatars: AvatarC
 private fun rememberPermissions(vm: ChannelListViewModel, channelId: Int): Int {
     val flow = remember(channelId) { vm.permissionsFor(channelId) }
     val permissions by flow.collectAsStateWithLifecycle()
-    LaunchedEffect(channelId) { if (flow.value == 0) vm.requestPermissions(channelId) }
+    LaunchedEffect(channelId) { if (flow.value == 0) vm.intents.requestPermissions(channelId) }
     return permissions
 }
 
@@ -745,21 +745,21 @@ private fun ChannelMenu(channelId: Int, vm: ChannelListViewModel, onDialog: (Lis
     MumlaMenu(expanded = true, onDismissRequest = close) {
         if (channel == null) return@MumlaMenu
         fun act(block: () -> Unit) = { block(); close() }
-        MenuItem(stringResource(R.string.channel_join), onClick = act { vm.joinChannel(channelId) })
+        MenuItem(stringResource(R.string.channel_join), onClick = act { vm.intents.joinChannel(channelId) })
         val selfChannel = state.server.self?.channelId
         if (selfChannel != null) {
             val linked = channel.links.contains(selfChannel)
             MenuItem(stringResource(R.string.context_channel_link), linked, act {
-                if (linked) vm.unlinkChannels(selfChannel, channelId) else vm.linkChannels(selfChannel, channelId)
+                if (linked) vm.intents.unlinkChannels(selfChannel, channelId) else vm.intents.linkChannels(selfChannel, channelId)
             })
             val listening = vm.isListening(channelId)
             MenuItem(
                 stringResource(if (listening) R.string.context_channel_stop_listen else R.string.context_channel_listen),
                 listening,
-                act { vm.setListening(channelId, !listening) },
+                act { vm.intents.setListening(channelId, !listening) },
             )
         }
-        MenuItem(stringResource(R.string.context_channel_unlink_all), onClick = act { vm.unlinkAllChannels(channelId) })
+        MenuItem(stringResource(R.string.context_channel_unlink_all), onClick = act { vm.intents.unlinkAllChannels(channelId) })
         MenuItem(stringResource(R.string.context_channel_shout), onClick = act { onDialog(ListDialog.Shout(channelId)) })
         if (channel.description != null || channel.descriptionHash != null) {
             MenuItem(stringResource(R.string.channel_menu_view_description), onClick = act {
@@ -799,12 +799,12 @@ private fun UserMenu(session: Int, vm: ChannelListViewModel, onDialog: (ListDial
         if (canMuteDeafen && (!self || user.muted || user.suppressed)) {
             val muted = user.muted || user.suppressed
             MenuItem(stringResource(R.string.user_menu_mute), muted, act {
-                vm.setMuteDeafState(session, !muted, user.deafened)
+                vm.intents.setMuteDeafState(session, !muted, user.deafened)
             })
         }
         if (canMuteDeafen && (!self || user.deafened)) {
             MenuItem(stringResource(R.string.user_menu_deafen), user.deafened, act {
-                vm.setMuteDeafState(session, user.muted, !user.deafened)
+                vm.intents.setMuteDeafState(session, user.muted, !user.deafened)
             })
         }
         if (!self && perms and Permissions.Move != 0) {
@@ -812,15 +812,15 @@ private fun UserMenu(session: Int, vm: ChannelListViewModel, onDialog: (ListDial
         }
         if (canMuteDeafen) {
             MenuItem(stringResource(R.string.user_menu_priority_speaker), user.prioritySpeaker, act {
-                vm.setPrioritySpeaker(session, !user.prioritySpeaker)
+                vm.intents.setPrioritySpeaker(session, !user.prioritySpeaker)
             })
         }
         if (!self) {
             MenuItem(stringResource(R.string.user_menu_local_mute), user.localMuted, act {
-                vm.setLocalMute(session, !user.localMuted)
+                vm.intents.setLocalMute(session, !user.localMuted)
             })
             MenuItem(stringResource(R.string.user_menu_ignore_messages), user.localIgnored, act {
-                vm.setLocalIgnore(session, !user.localIgnored)
+                vm.intents.setLocalIgnore(session, !user.localIgnored)
             })
         }
         if (hasComment) {
@@ -842,7 +842,7 @@ private fun UserMenu(session: Int, vm: ChannelListViewModel, onDialog: (ListDial
         if ((user.userId ?: -1) < 0 && !user.certHash.isNullOrEmpty() &&
             perms and (registerPerm or Permissions.Write) != 0
         ) {
-            MenuItem(stringResource(R.string.user_menu_register), onClick = act { vm.registerUser(session) })
+            MenuItem(stringResource(R.string.user_menu_register), onClick = act { vm.intents.registerUser(session) })
         }
     }
 }
