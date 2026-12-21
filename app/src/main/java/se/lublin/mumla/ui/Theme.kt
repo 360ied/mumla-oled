@@ -112,8 +112,9 @@ private val OledChrome = MumlaChrome(
     pttPressed = Color(0xFF222222),
     pttContent = Color(0xFFDDDDDD),
     actionMode = Color.Black,
-    // A shadow cannot show on black, so OLED menus get a lifted fill and an edge.
-    menu = Color(0xFF161616),
+    // Black like every other OLED surface; a shadow cannot show on black,
+    // so the thin edge separates the menu instead.
+    menu = Color.Black,
     menuBorder = Color(0xFF333333),
 )
 

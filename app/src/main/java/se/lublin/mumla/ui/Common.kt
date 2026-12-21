@@ -35,7 +35,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.ArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -61,6 +61,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -205,14 +206,14 @@ fun UnderlinedField(
     )
 }
 
-/** A popup menu in the old Material popup style: 4dp corners on a visible surface. */
+/** A popup menu: 2dp corners like the cards, on the chrome menu surface and edge. */
 @Composable
 fun MumlaMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
     val chrome = LocalMumlaChrome.current
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        shape = RoundedCornerShape(4.dp),
+        shape = RoundedCornerShape(2.dp),
         containerColor = chrome.menu,
         border = chrome.menuBorder?.let { BorderStroke(1.dp, it) },
         content = content,
@@ -222,17 +223,17 @@ fun MumlaMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composa
 /** How a [MumlaMenuItem] shows its state, always at the trailing edge. */
 enum class MenuMark { NONE, CHECK, RADIO, SUBMENU }
 
-/** A popup menu row: 16sp text, its checkbox, radio, or submenu arrow at the end. */
+/** A popup menu row: 16sp light text like the drawer, its checkbox, radio, or submenu arrow at the end. */
 @Composable
 fun MumlaMenuItem(text: String, mark: MenuMark = MenuMark.NONE, checked: Boolean = false, onClick: () -> Unit) {
     DropdownMenuItem(
-        text = { Text(text, style = MaterialTheme.typography.bodyLarge) },
+        text = { Text(text, fontSize = 16.sp, fontWeight = FontWeight.Light) },
         onClick = onClick,
         trailingIcon = when (mark) {
             MenuMark.NONE -> null
             MenuMark.CHECK -> ({ Checkbox(checked, null) })
             MenuMark.RADIO -> ({ RadioButton(checked, null) })
-            MenuMark.SUBMENU -> ({ Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) })
+            MenuMark.SUBMENU -> ({ Icon(Icons.AutoMirrored.Filled.ArrowRight, null) })
         },
     )
 }
