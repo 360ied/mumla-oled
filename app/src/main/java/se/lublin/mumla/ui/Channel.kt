@@ -31,6 +31,7 @@ import android.text.style.ClickableSpan
 import android.text.style.URLSpan
 import android.util.Base64
 import android.util.Log
+import android.view.Gravity
 import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -45,10 +46,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,33 +63,38 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -95,17 +107,26 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -117,6 +138,8 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -155,61 +178,15 @@ fun ChannelScreen(
     onChatPage: (Boolean) -> Unit,
 ) {
     val state by channelVm.state.collectAsStateWithLifecycle()
-    val chatTarget by channelVm.chatTargetDisplay.collectAsStateWithLifecycle()
     val pager = rememberPagerState { 2 }
     val scope = rememberCoroutineScope()
     LaunchedEffect(pager.currentPage) { onChatPage(pager.currentPage == 1) }
 
     Column(Modifier.fillMaxSize()) {
-        val tabText = MaterialTheme.typography.labelLarge.copy(
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Normal,
-            letterSpacing = 0.sp,
-        )
-        PrimaryTabRow(
-            selectedTabIndex = pager.currentPage,
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            divider = {},
-            indicator = {
-                TabRowDefaults.SecondaryIndicator(
-                    Modifier.tabIndicatorOffset(pager.currentPage).padding(horizontal = 60.dp),
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                )
-            },
-        ) {
-            listOf(R.string.channel, R.string.chat).forEachIndexed { index, title ->
-                Tab(
-                    selected = pager.currentPage == index,
-                    onClick = { scope.launch { pager.animateScrollToPage(index) } },
-                    selectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    unselectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.6f),
-                    text = { Text(stringResource(title).uppercase(), style = tabText) },
-                )
-            }
-        }
-        if (chatTarget.target != null) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(chatTarget.name ?: "", fontWeight = FontWeight.Bold)
-                        Text(
-                            stringResource(R.string.current_chat_target),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                    IconButton(onClick = { channelVm.setChatTarget(null) }) {
-                        Icon(Icons.Default.Close, stringResource(android.R.string.cancel))
-                    }
-                }
-            }
-        }
+        PagerStrip(
+            pager,
+            listOf(stringResource(R.string.channel), stringResource(R.string.chat)),
+        ) { scope.launch { pager.animateScrollToPage(it) } }
         HorizontalPager(pager, Modifier.weight(1f)) { page ->
             if (page == 0) {
                 ChannelList(container, listVm, channelVm, pinned)
@@ -219,23 +196,105 @@ fun ChannelScreen(
         }
         val whisper = state.whisperTargetName
         if (whisper != null) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(stringResource(R.string.shout_target, whisper), Modifier.weight(1f))
-                    IconButton(onClick = { channelVm.clearVoiceTarget() }) {
-                        Icon(Icons.Default.Close, stringResource(android.R.string.cancel))
-                    }
-                }
+            val chrome = LocalMumlaChrome.current
+            Box(Modifier.fillMaxWidth().background(chrome.drawer).height(IntrinsicSize.Min)) {
+                Text(
+                    stringResource(R.string.shout_target, whisper),
+                    Modifier.fillMaxWidth().padding(8.dp),
+                    color = chrome.drawerContent,
+                    // The old panel was 6pt: physical points, not scaled sp.
+                    fontSize = with(LocalDensity.current) { (6f * 160f / 72f).dp.toSp() },
+                    fontStyle = FontStyle.Italic,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(
+                    painterResource(R.drawable.ic_action_delete_dark),
+                    stringResource(android.R.string.cancel),
+                    Modifier
+                        .align(Alignment.CenterEnd)
+                        .width(24.dp)
+                        .fillMaxHeight()
+                        .clickable(
+                            interactionSource = null,
+                            indication = ripple(bounded = false),
+                        ) { channelVm.clearVoiceTarget() },
+                    tint = chrome.drawerContent,
+                )
             }
         }
         if (state.showPttButton) {
             PttButton(state.connected && state.selfTalking, state.pttButtonHeight, channelVm)
+        }
+    }
+}
+
+/**
+ * The old `PagerTabStrip`: the current title centred and underlined, the
+ * neighbours at the edges at 60% alpha, sliding with the pager. Tapping a
+ * side title pages towards it.
+ */
+@Composable
+private fun PagerStrip(pager: PagerState, titles: List<String>, onSelect: (Int) -> Unit) {
+    val background = MaterialTheme.colorScheme.primaryContainer
+    val color = MaterialTheme.colorScheme.onPrimaryContainer
+    val position = pager.currentPage + pager.currentPageOffsetFraction
+    val density = LocalDensity.current
+    val tabPadding = with(density) { 16.dp.toPx() }
+    val indicator = with(density) { 3.dp.toPx() }
+    // Left and right edges of each placed title, for the indicator and taps.
+    val titleBounds = remember(titles.size) { arrayOfNulls<Pair<Float, Float>>(titles.size) }
+    Layout(
+        content = {
+            titles.forEachIndexed { index, title ->
+                val distance = abs(index - position).coerceAtMost(1f)
+                Text(
+                    title.uppercase(),
+                    Modifier.alpha(1f - 0.4f * distance),
+                    color = color,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                )
+            }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(background)
+            .drawBehind {
+                val current = position.roundToInt().coerceIn(0, titles.size - 1)
+                val bounds = titleBounds[current] ?: return@drawBehind
+                drawRect(
+                    color,
+                    topLeft = Offset(bounds.first - tabPadding, size.height - indicator),
+                    size = Size(bounds.second - bounds.first + 2 * tabPadding, indicator),
+                )
+            }
+            .pointerInput(titles.size) {
+                detectTapGestures { tap ->
+                    val current = pager.currentPage
+                    val bounds = titleBounds[current] ?: return@detectTapGestures
+                    when {
+                        tap.x < bounds.first - tabPadding && current > 0 -> onSelect(current - 1)
+                        tap.x > bounds.second + tabPadding && current < titles.size - 1 -> onSelect(current + 1)
+                    }
+                }
+            },
+    ) { measurables, constraints ->
+        val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        val textHeight = placeables.maxOf { it.height }
+        val top = 6.dp.roundToPx()
+        val bottom = 9.dp.roundToPx()
+        val height = maxOf(32.dp.roundToPx(), top + textHeight + bottom)
+        val width = constraints.maxWidth
+        layout(width, height) {
+            placeables.forEachIndexed { index, placeable ->
+                val d = (index - position).coerceIn(-1f, 1f)
+                val centred = (width - placeable.width) / 2f
+                val edge = if (d < 0) tabPadding else width - tabPadding - placeable.width
+                val x = centred + (edge - centred) * abs(d)
+                titleBounds[index] = x to x + placeable.width
+                if (abs(index - position) < 2f) placeable.place(x.roundToInt(), top)
+            }
         }
     }
 }
@@ -269,7 +328,7 @@ private fun PttButton(talking: Boolean, heightDp: Int, vm: ChannelViewModel) {
     ) {
         Text(
             stringResource(R.string.ptt).uppercase(),
-            style = MaterialTheme.typography.titleSmall,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
             color = chrome.pttContent,
         )
@@ -530,65 +589,84 @@ private fun ChannelRowView(
 ) {
     var menu by remember { mutableStateOf(false) }
     val channel = row.channel
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         Modifier
             .fillMaxWidth()
+            .height(IntrinsicSize.Min)
             .combinedClickable(onClick = onClick, onLongClick = { menu = true })
             .padding(start = (row.depth * 25).dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onToggle, enabled = row.hasChildren) {
+        Box(
+            Modifier
+                .width(48.dp)
+                .fillMaxHeight()
+                .then(if (row.hasChildren) Modifier.borderlessClick(onToggle) else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
             if (row.hasChildren) {
                 Icon(
                     painterResource(if (row.expanded) R.drawable.ic_action_expanded else R.drawable.ic_action_collapsed),
                     null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Modifier.padding(12.dp),
+                    tint = secondary,
                 )
             }
         }
         val italic = row.linkedToSelf || (row.isSelfChannel && channel.links.isNotEmpty())
         Text(
             channel.name ?: "",
-            Modifier.weight(1f),
+            Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .wrapContentHeight(Alignment.CenterVertically)
+                .padding(4.dp),
+            fontSize = 14.sp,
             fontWeight = if (row.isSelfChannel) FontWeight.Bold else FontWeight.Normal,
             fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-            style = MaterialTheme.typography.bodyMedium,
         )
         if (row.listening) {
             Icon(
                 painterResource(R.drawable.ic_action_headphones),
                 null,
-                Modifier.size(20.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                Modifier.width(24.dp).fillMaxHeight().padding(2.dp),
+                tint = secondary,
             )
         }
         if (showUserCount) {
             Text(
                 row.userCount.toString(),
-                Modifier.padding(horizontal = 10.dp),
-                style = MaterialTheme.typography.bodyMedium,
+                Modifier.fillMaxHeight().wrapContentHeight(Alignment.CenterVertically).padding(10.dp),
+                fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
             )
         }
-        IconButton(onClick = { vm.joinChannel(channel.id) }) {
-            Icon(
-                painterResource(R.drawable.ic_action_move),
-                stringResource(R.string.channel_join),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Box {
-            IconButton(onClick = { menu = true }) {
-                Icon(
-                    painterResource(R.drawable.ic_more_vert_black_24dp),
-                    null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (menu) ChannelMenu(channel.id, vm, onDialog) { menu = false }
-        }
+        Icon(
+            painterResource(R.drawable.ic_action_move),
+            stringResource(R.string.channel_join),
+            Modifier.width(32.dp).fillMaxHeight().borderlessClick { vm.joinChannel(channel.id) },
+            tint = secondary,
+        )
+        MoreButton(menu, { menu = true }) { ChannelMenu(channel.id, vm, onDialog) { menu = false } }
     }
 }
+
+/** The old 32dp-wide overflow icon of channel and user rows. */
+@Composable
+private fun MoreButton(open: Boolean, onOpen: () -> Unit, menu: @Composable () -> Unit) {
+    Box(Modifier.width(32.dp).fillMaxHeight().borderlessClick(onOpen), contentAlignment = Alignment.Center) {
+        Icon(
+            painterResource(R.drawable.ic_more_vert_black_24dp),
+            null,
+            Modifier.padding(start = 8.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (open) menu()
+    }
+}
+
+private fun Modifier.borderlessClick(onClick: () -> Unit): Modifier =
+    clickable(interactionSource = null, indication = ripple(bounded = false), onClick = onClick)
 
 @Composable
 private fun UserRowView(
@@ -603,28 +681,21 @@ private fun UserRowView(
     Row(
         Modifier
             .fillMaxWidth()
+            .height(IntrinsicSize.Min)
             .combinedClickable(onClick = onClick, onLongClick = { menu = true })
-            .padding(start = ((row.depth + 1) * 25).dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = ((row.depth + 1) * 25).dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TalkStateIcon(user, row.talkState, avatars)
-        Spacer(Modifier.width(10.dp))
+        Box(Modifier.padding(8.dp)) { TalkStateIcon(user, row.talkState, avatars) }
         Text(
             user.name ?: "",
-            Modifier.weight(1f),
+            Modifier.weight(1f).padding(start = 10.dp),
+            fontSize = 14.sp,
             fontWeight = if (row.isSelf) FontWeight.Bold else FontWeight.Normal,
-            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
-        Box {
-            IconButton(onClick = { menu = true }) {
-                Icon(
-                    painterResource(R.drawable.ic_more_vert_black_24dp),
-                    null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (menu) UserMenu(user.session, vm, onDialog) { menu = false }
-        }
+        MoreButton(menu, { menu = true }) { UserMenu(user.session, vm, onDialog) { menu = false } }
     }
 }
 
@@ -646,14 +717,14 @@ private fun TalkStateIcon(user: UserInfo, talkState: TalkState, avatars: AvatarC
         else -> null
     }
     if (res != null) {
-        Image(painterResource(res), null, modifier)
+        Image(drawablePainter(res), null, modifier)
         return
     }
     val avatar = avatars.get(user.session, user.textureCacheKey(), user.texture?.toByteArray())
     if (avatar != null) {
         Image(avatar.asImageBitmap(), null, modifier.clip(CircleShape))
     } else {
-        Image(painterResource(R.drawable.outline_circle_talking_off), null, modifier)
+        Image(drawablePainter(R.drawable.outline_circle_talking_off), null, modifier)
     }
 }
 
@@ -922,30 +993,58 @@ private fun ChatPane(vm: ChatViewModel) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState) {
+        LazyColumn(
+            Modifier.weight(1f).fillMaxWidth(),
+            state = listState,
+            contentPadding = PaddingValues(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
             items(messages) { message ->
                 ChatMessageRow(message, imageGetter, timeFormat.format(Date(message.receivedTime)))
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { picker.launch("image/*") }) { Icon(Icons.Default.Image, null) }
+        val divider = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
+        HorizontalDivider(color = divider)
+        Row(Modifier.height(IntrinsicSize.Min)) {
+            val iconTint = MaterialTheme.colorScheme.onSurface
+            Icon(
+                drawablePainter(android.R.drawable.ic_menu_upload),
+                null,
+                Modifier
+                    .width(48.dp)
+                    .fillMaxHeight()
+                    .clickable { picker.launch("image/*") }
+                    .wrapContentHeight(Alignment.Bottom)
+                    .padding(vertical = 12.dp),
+                tint = iconTint,
+            )
+            VerticalDivider(color = divider)
             val hint = target.name?.let { name ->
                 stringResource(
                     if (target.target?.session != null) R.string.messageToUser else R.string.messageToChannel,
                     name,
                 )
-            }
-            TextField(
+            } ?: stringResource(R.string.send_message)
+            UnderlinedField(
                 value = text,
                 onValueChange = { text = it },
-                modifier = Modifier.weight(1f),
-                placeholder = hint?.let { { Text(it) } },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { send() }),
+                hint = hint,
+                onSend = { send() },
+                modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
             )
-            IconButton(onClick = { send() }, enabled = text.isNotEmpty()) {
-                Icon(Icons.AutoMirrored.Filled.Send, null)
-            }
+            VerticalDivider(color = divider)
+            val canSend = text.isNotEmpty()
+            Icon(
+                painterResource(R.drawable.ic_action_send),
+                null,
+                Modifier
+                    .width(48.dp)
+                    .fillMaxHeight()
+                    .clickable(enabled = canSend) { send() }
+                    .wrapContentHeight(Alignment.Bottom)
+                    .padding(vertical = 12.dp),
+                tint = if (canSend) iconTint else iconTint.copy(alpha = 0.38f),
+            )
         }
     }
 
@@ -986,37 +1085,94 @@ fun ChatActions(vm: ChatViewModel) {
     }
 }
 
+/** An `EditText`-style field: bare text over a single underline, up to four lines. */
+@Composable
+private fun UnderlinedField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    hint: String,
+    onSend: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val colors = MaterialTheme.colorScheme
+    val textStyle = LocalTextStyle.current.copy(fontSize = 18.sp, color = colors.onSurface)
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.heightIn(min = 48.dp),
+        textStyle = textStyle,
+        maxLines = 4,
+        cursorBrush = SolidColor(colors.primary),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Sentences,
+            autoCorrectEnabled = true,
+            imeAction = ImeAction.Send,
+        ),
+        keyboardActions = KeyboardActions(onSend = { onSend() }),
+        interactionSource = interaction,
+        decorationBox = { inner ->
+            Column(Modifier.heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
+                Box(Modifier.padding(horizontal = 4.dp, vertical = 10.dp)) {
+                    if (value.isEmpty()) {
+                        Text(hint, style = textStyle, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    inner()
+                }
+                HorizontalDivider(
+                    Modifier.padding(horizontal = 4.dp),
+                    thickness = if (focused) 2.dp else 1.dp,
+                    color = if (focused) colors.primary else colors.onSurfaceVariant,
+                )
+            }
+        },
+    )
+}
+
+/** The old chat item: a card per message, sender and time in small grey, own messages on the right. */
 @Composable
 private fun ChatMessageRow(message: IChatMessage, imageGetter: MumbleImageGetter, time: String) {
     val text = message as? IChatMessage.TextMessage
     val end = text?.isSelfAuthored == true
     val textColor = MaterialTheme.colorScheme.onSurface.toArgb()
     val linkColor = MaterialTheme.colorScheme.primary.toArgb()
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalAlignment = if (end) Alignment.End else Alignment.Start,
+    Card(
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(2.dp),
+        colors = CardDefaults.cardColors(containerColor = LocalMumlaChrome.current.card),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
-        if (text != null) {
-            val header = if (text.targetNames.isNotEmpty()) {
-                stringResource(R.string.chat_message_to, text.actorName ?: "", text.targetNames[0])
-            } else {
-                text.actorName ?: stringResource(R.string.unknown)
+        Column(
+            Modifier.fillMaxWidth().padding(8.dp),
+            horizontalAlignment = if (end) Alignment.End else Alignment.Start,
+        ) {
+            if (text != null) {
+                val header = if (text.targetNames.isNotEmpty()) {
+                    stringResource(R.string.chat_message_to, text.actorName ?: "", text.targetNames[0])
+                } else {
+                    text.actorName ?: stringResource(R.string.unknown)
+                }
+                Text(header, Modifier.padding(bottom = 4.dp), fontSize = 11.sp, color = ChatMeta)
             }
-            Text(header, style = MaterialTheme.typography.labelMedium, color = ChatMeta)
+            val body = message.body ?: ""
+            AndroidView(
+                factory = { ctx ->
+                    TextView(ctx).apply {
+                        setTextIsSelectable(true)
+                        movementMethod = LinkMovementMethod.getInstance()
+                    }
+                },
+                modifier = Modifier.padding(bottom = 4.dp),
+                update = { view ->
+                    view.setTextColor(textColor)
+                    view.setLinkTextColor(linkColor)
+                    view.gravity = if (end) Gravity.RIGHT else Gravity.LEFT
+                    view.text = renderChatHtml(body, imageGetter)
+                },
+            )
+            Text(time, fontSize = 11.sp, color = ChatMeta)
         }
-        val body = message.body ?: ""
-        AndroidView(
-            factory = { ctx ->
-                TextView(ctx).apply { movementMethod = LinkMovementMethod.getInstance() }
-            },
-            update = { view ->
-                view.setTextColor(textColor)
-                view.setLinkTextColor(linkColor)
-                view.textAlignment = if (end) View.TEXT_ALIGNMENT_VIEW_END else View.TEXT_ALIGNMENT_VIEW_START
-                view.text = renderChatHtml(body, imageGetter)
-            },
-        )
-        Text(time, style = MaterialTheme.typography.labelSmall, color = ChatMeta)
     }
 }
 

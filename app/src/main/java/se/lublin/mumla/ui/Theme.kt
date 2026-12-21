@@ -72,15 +72,17 @@ class MumlaChrome(
     val ptt: Color,
     val pttPressed: Color,
     val pttContent: Color,
+    val actionMode: Color,
 )
 
 private val LightChrome = MumlaChrome(
     card = Color.White,
-    drawer = IndigoPressed,
+    drawer = Indigo,
     drawerContent = Color.White,
     ptt = Indigo,
     pttPressed = IndigoPressed,
     pttContent = Color.White,
+    actionMode = Color(0xFF212121),
 )
 
 private val DarkChrome = MumlaChrome(
@@ -89,7 +91,8 @@ private val DarkChrome = MumlaChrome(
     drawerContent = Color(0xFFDDDDDD),
     ptt = Navy,
     pttPressed = NavyPressed,
-    pttContent = Color.White,
+    pttContent = Color(0xFFDDDDDD),
+    actionMode = Color(0xFF212121),
 )
 
 private val OledChrome = MumlaChrome(
@@ -98,7 +101,8 @@ private val OledChrome = MumlaChrome(
     drawerContent = Color(0xFFDDDDDD),
     ptt = Color.Black,
     pttPressed = Color(0xFF222222),
-    pttContent = Color.White,
+    pttContent = Color(0xFFDDDDDD),
+    actionMode = Color.Black,
 )
 
 val LocalMumlaChrome = staticCompositionLocalOf { LightChrome }

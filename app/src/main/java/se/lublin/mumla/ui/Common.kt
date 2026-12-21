@@ -17,6 +17,7 @@
 
 package se.lublin.mumla.ui
 
+import android.graphics.drawable.Drawable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -30,12 +31,19 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlin.math.roundToInt
 import se.lublin.mumla.R
 
 /** A ViewModel that lives exactly as long as the calling composable. */
@@ -84,5 +92,29 @@ fun CheckRow(text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     ) {
         Checkbox(checked, onChange)
         Text(text)
+    }
+}
+
+/**
+ * A painter for any platform drawable. [androidx.compose.ui.res.painterResource]
+ * only loads vectors and bitmaps; the talk-state rings are layer-lists.
+ */
+@Composable
+fun drawablePainter(id: Int): Painter {
+    val context = LocalContext.current
+    return remember(context, id) { DrawablePainter(checkNotNull(context.getDrawable(id)) { "drawable $id" }) }
+}
+
+private class DrawablePainter(private val drawable: Drawable) : Painter() {
+    override val intrinsicSize: Size
+        get() = if (drawable.intrinsicWidth > 0 && drawable.intrinsicHeight > 0) {
+            Size(drawable.intrinsicWidth.toFloat(), drawable.intrinsicHeight.toFloat())
+        } else {
+            Size.Unspecified
+        }
+
+    override fun DrawScope.onDraw() {
+        drawable.setBounds(0, 0, size.width.roundToInt(), size.height.roundToInt())
+        drawIntoCanvas { drawable.draw(it.nativeCanvas) }
     }
 }

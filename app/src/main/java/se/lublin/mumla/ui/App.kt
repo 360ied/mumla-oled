@@ -21,26 +21,28 @@ import android.text.format.DateUtils
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,10 +54,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -79,14 +78,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import java.security.GeneralSecurityException
@@ -213,7 +214,7 @@ fun App(
     ModalNavigationDrawer(
         drawerState = drawer,
         drawerContent = {
-            Drawer(connection, nav.stack.first()) { screen ->
+            Drawer(connection) { screen ->
                 scope.launch { drawer.close() }
                 nav.reset(screen)
             }
@@ -221,37 +222,44 @@ fun App(
     ) {
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = {
-                        Text(
-                            stringResource(nav.top.title),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    navigationIcon = {
-                        if (nav.stack.size > 1) {
-                            IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) }
-                        } else {
-                            IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, null) }
-                        }
-                    },
-                    actions = {
-                        when (nav.top) {
-                            Screen.SERVERS -> ServersActions { app.edit = it }
-                            Screen.CHANNELS, Screen.PINNED ->
-                                if (app.chatTab) ChatActions(chatVm) else ChannelActions(listVm)
-                            else -> Unit
-                        }
-                        Overflow(container, nav.top, connected, channelVm, main)
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        navigationIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-                )
+                val chatTarget by channelVm.chatTargetDisplay.collectAsStateWithLifecycle()
+                val onSession = connected && (nav.top == Screen.CHANNELS || nav.top == Screen.PINNED)
+                if (onSession && chatTarget.target != null) {
+                    ChatTargetBar(chatTarget.name) { channelVm.setChatTarget(null) }
+                } else {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                stringResource(nav.top.title),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        navigationIcon = {
+                            if (nav.stack.size > 1) {
+                                IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) }
+                            } else {
+                                IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Default.Menu, null) }
+                            }
+                        },
+                        actions = {
+                            when (nav.top) {
+                                Screen.SERVERS -> ServersActions { app.edit = it }
+                                Screen.CHANNELS, Screen.PINNED ->
+                                    if (app.chatTab) ChatActions(chatVm) else ChannelActions(listVm)
+                                else -> Unit
+                            }
+                            Overflow(container, nav.top, connected, channelVm, main)
+                        },
+                        expandedHeight = 56.dp,
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            navigationIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        ),
+                    )
+                }
             },
             snackbarHost = { SnackbarHost(snackbar) },
         ) { padding ->
@@ -331,63 +339,109 @@ fun App(
     }
 }
 
+/** The old 240dp list drawer: a logo strip, flat rows, session rows greyed out while disconnected. */
 @Composable
-private fun Drawer(connection: ConnectionUi, current: Screen, onSelect: (Screen) -> Unit) {
+private fun Drawer(connection: ConnectionUi, onSelect: (Screen) -> Unit) {
     val connected = connection is ConnectionUi.Connected
     val chrome = LocalMumlaChrome.current
-    ModalDrawerSheet(drawerContainerColor = chrome.drawer, drawerContentColor = chrome.drawerContent) {
-        Column(Modifier.verticalScroll(rememberScrollState())) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(64.dp))
-                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
-            }
-            HorizontalDivider()
-            DrawerHeader(
-                if (connected) {
-                    val server = (connection as ConnectionUi.Connected).target.server
-                    server.name?.takeIf { it.isNotEmpty() } ?: server.host
-                } else {
-                    stringResource(R.string.drawer_not_connected)
-                },
+    Column(
+        Modifier
+            .width(240.dp)
+            .fillMaxHeight()
+            .background(chrome.drawer)
+            .windowInsetsPadding(WindowInsets.systemBars)
+            .verticalScroll(rememberScrollState()),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(
+                painterResource(R.drawable.ic_launcher_foreground),
+                stringResource(R.string.app_name),
+                Modifier.size(64.dp),
             )
-            @Composable
-            fun item(screen: Screen, label: Int, icon: ImageVector, enabled: Boolean = true) {
-                NavigationDrawerItem(
-                    label = { Text(stringResource(label)) },
-                    icon = { Icon(icon, null) },
-                    selected = screen == current,
-                    onClick = { if (enabled) onSelect(screen) },
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    colors = NavigationDrawerItemDefaults.colors(
-                        selectedContainerColor = chrome.drawerContent.copy(alpha = 0.14f),
-                        selectedIconColor = chrome.drawerContent,
-                        selectedTextColor = chrome.drawerContent,
-                        unselectedIconColor = chrome.drawerContent.copy(alpha = if (enabled) 1f else 0.33f),
-                        unselectedTextColor = chrome.drawerContent.copy(alpha = if (enabled) 1f else 0.33f),
-                    ),
+            Text(
+                stringResource(R.string.app_name),
+                Modifier.padding(start = 8.dp),
+                color = chrome.drawerContent,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Medium,
+            )
+        }
+        DrawerHeader(
+            if (connected) {
+                val server = (connection as ConnectionUi.Connected).target.server
+                server.name?.takeIf { it.isNotEmpty() } ?: server.host ?: ""
+            } else {
+                stringResource(R.string.drawer_not_connected)
+            },
+        )
+        @Composable
+        fun item(screen: Screen, label: Int, icon: Int, enabled: Boolean = true) {
+            val color = chrome.drawerContent.copy(alpha = if (enabled) 1f else 0x55 / 255f)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = enabled) { onSelect(screen) }
+                    .padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painterResource(icon), null, Modifier.size(32.dp).padding(4.dp), tint = color)
+                Text(
+                    stringResource(label),
+                    Modifier.padding(start = 8.dp),
+                    color = color,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Light,
                 )
             }
-            if (connected) {
-                item(Screen.CHANNELS, R.string.drawer_server, Icons.AutoMirrored.Filled.List)
-                item(Screen.PINNED, R.string.drawer_pinned, Icons.Default.PushPin)
-                item(Screen.INFO, R.string.information, Icons.Default.Info)
-                item(Screen.TOKENS, R.string.drawer_tokens, Icons.Default.Key)
-            }
-            DrawerHeader(stringResource(R.string.drawer_header_servers))
-            item(Screen.SERVERS, R.string.drawer_favorites, Icons.Default.Star)
-            DrawerHeader(stringResource(R.string.general))
-            item(Screen.SETTINGS, R.string.action_settings, Icons.Default.Settings)
         }
+        item(Screen.CHANNELS, R.string.drawer_server, R.drawable.ic_action_channels, connected)
+        item(Screen.PINNED, R.string.drawer_pinned, R.drawable.ic_action_comment, connected)
+        item(Screen.INFO, R.string.information, R.drawable.ic_action_info_dark, connected)
+        item(Screen.TOKENS, R.string.drawer_tokens, R.drawable.ic_action_save, connected)
+        DrawerHeader(stringResource(R.string.drawer_header_servers))
+        item(Screen.SERVERS, R.string.drawer_favorites, R.drawable.ic_action_favourite_on)
+        DrawerHeader(stringResource(R.string.general))
+        item(Screen.SETTINGS, R.string.action_settings, R.drawable.ic_action_settings)
     }
 }
 
 @Composable
 private fun DrawerHeader(text: String) {
     Text(
-        text,
-        Modifier.padding(start = 28.dp, top = 16.dp, bottom = 8.dp),
-        style = MaterialTheme.typography.titleSmall,
-        color = LocalMumlaChrome.current.drawerContent,
+        text.uppercase(),
+        Modifier.fillMaxWidth().padding(8.dp),
+        color = LocalMumlaChrome.current.drawerContent.copy(alpha = 0.7f),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+    )
+}
+
+/** The old chat-target action mode: it covers the toolbar until dismissed. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatTargetBar(name: String?, onClose: () -> Unit) {
+    val chrome = LocalMumlaChrome.current
+    TopAppBar(
+        title = {
+            Column {
+                Text(name ?: "Unknown", fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    stringResource(R.string.current_chat_target),
+                    fontSize = 16.sp,
+                    maxLines = 1,
+                    color = Color.White.copy(alpha = 0.7f),
+                )
+            }
+        },
+        navigationIcon = {
+            IconButton(onClick = onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) }
+        },
+        expandedHeight = 56.dp,
+        colors = TopAppBarDefaults.topAppBarColors(
+            containerColor = chrome.actionMode,
+            titleContentColor = Color.White,
+            navigationIconContentColor = Color.White,
+        ),
     )
 }
 

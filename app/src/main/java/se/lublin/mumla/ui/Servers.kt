@@ -18,30 +18,30 @@
 package se.lublin.mumla.ui
 
 import android.content.Intent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.FlashOn
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -57,11 +57,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,10 +94,10 @@ private val pingDispatcher = Dispatchers.IO.limitedParallelism(50)
 @Composable
 fun ServersActions(onEdit: (EditRequest) -> Unit) {
     IconButton(onClick = { onEdit(EditRequest(null, EditAction.ADD, false)) }) {
-        Icon(Icons.Default.Add, stringResource(R.string.add))
+        Icon(painterResource(R.drawable.ic_action_add_dark), stringResource(R.string.add), tint = Color.Unspecified)
     }
     IconButton(onClick = { onEdit(EditRequest(null, EditAction.CONNECT, true)) }) {
-        Icon(Icons.Default.FlashOn, stringResource(R.string.quickConnect))
+        Icon(painterResource(R.drawable.ic_action_quick_connect), stringResource(R.string.quickConnect), tint = Color.Unspecified)
     }
 }
 
@@ -122,11 +128,17 @@ fun ServersScreen(
     val list = servers ?: return
     if (list.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(stringResource(R.string.no_servers), Modifier.padding(32.dp))
+            Text(stringResource(R.string.no_servers), fontWeight = FontWeight.Light, textAlign = TextAlign.Center)
         }
         return
     }
-    LazyVerticalGrid(GridCells.Adaptive(300.dp), Modifier.fillMaxSize().padding(4.dp)) {
+    LazyVerticalGrid(
+        GridCells.Adaptive(320.dp),
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
         items(list, key = { it.id }) { server ->
             ServerCard(
                 server = server,
@@ -167,6 +179,7 @@ private fun shareUrl(server: Server): String {
     return "mumble://" + host + (if (server.port == 0) "" else ":" + server.port) + "/"
 }
 
+/** The old server card: light type, status line over user and host rows, overflow in the corner. */
 @Composable
 private fun ServerCard(
     server: Server,
@@ -177,27 +190,63 @@ private fun ServerCard(
     onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
+    val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     Card(
-        Modifier.fillMaxWidth().padding(4.dp).clickable(onClick = onClick),
+        Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(2.dp),
         colors = CardDefaults.cardColors(containerColor = LocalMumlaChrome.current.card),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
-        Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 12.dp)) {
-            Column(Modifier.weight(1f)) {
-                Text(server.getName() ?: "", style = MaterialTheme.typography.titleLarge)
-                Text(server.username ?: "")
-                Text(server.host + (if (server.port == 0) "" else ":" + server.port))
-                when {
-                    ping == null -> CircularProgressIndicator(Modifier.padding(top = 4.dp).size(20.dp), strokeWidth = 2.dp)
-                    ping.isDummy -> Text(stringResource(R.string.offline), color = MaterialTheme.colorScheme.error)
-                    else -> Text(
-                        stringResource(R.string.online) + " (" + ping.getVersionString() + ")  " +
-                            ping.currentUsers + "/" + ping.maximumUsers + "  " + ping.latency + "ms",
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+        Box(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+            Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 10.dp, bottom = 18.dp)) {
+                Text(
+                    server.getName() ?: "",
+                    Modifier.fillMaxWidth(),
+                    color = secondary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Light,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Box(Modifier.fillMaxWidth().height(30.dp).padding(bottom = 2.dp), contentAlignment = Alignment.CenterStart) {
+                    when {
+                        ping == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                        ping.isDummy -> Text(stringResource(R.string.offline), color = secondary, fontWeight = FontWeight.Light)
+                        else -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    stringResource(R.string.online) + " (" + ping.getVersionString() + ")",
+                                    color = secondary,
+                                    fontWeight = FontWeight.Light,
+                                )
+                                Text(
+                                    "${ping.currentUsers}/${ping.maximumUsers}",
+                                    Modifier.padding(start = 8.dp),
+                                    color = secondary,
+                                    fontWeight = FontWeight.Light,
+                                    maxLines = 1,
+                                )
+                            }
+                            Text(
+                                "${ping.latency}ms",
+                                Modifier.align(Alignment.CenterEnd),
+                                color = secondary,
+                                fontWeight = FontWeight.Light,
+                            )
+                        }
+                    }
                 }
+                ServerCardLine(R.drawable.ic_user_light, server.username ?: "", Modifier.padding(bottom = 4.dp))
+                ServerCardLine(R.drawable.ic_server_light, server.host + (if (server.port == 0) "" else ":" + server.port))
             }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, null) }
+            Box(Modifier.align(Alignment.TopEnd)) {
+                Image(
+                    painterResource(R.drawable.ic_menu_moreoverflow_card_dark_normal),
+                    null,
+                    Modifier
+                        .clickable { menu = true }
+                        .padding(top = 4.dp, end = 8.dp),
+                )
                 DropdownMenu(menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem({ Text(stringResource(R.string.edit)) }, { menu = false; onEdit() })
                     DropdownMenuItem({ Text(stringResource(R.string.share)) }, { menu = false; onShare() })
@@ -205,6 +254,14 @@ private fun ServerCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ServerCardLine(icon: Int, text: String, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(icon), null, Modifier.padding(end = 5.dp), tint = MaterialTheme.colorScheme.onSurface)
+        Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
