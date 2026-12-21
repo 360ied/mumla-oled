@@ -481,7 +481,7 @@ internal class RouteControl(
     private fun queryMediaDevicesPresent(): Boolean {
         if (!platform.hasManager) return false
         return try {
-            platform.getOutputDevices()?.any { it != null && it.type in MEDIA_SINKS } == true
+            platform.getOutputDevices()?.any { it.type in MEDIA_SINKS } == true
         } catch (e: Exception) {
             Log.w(TAG, "Media-sink query failed", e)
             false
