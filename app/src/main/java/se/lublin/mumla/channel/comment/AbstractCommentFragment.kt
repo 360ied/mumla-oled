@@ -177,9 +177,9 @@ abstract class AbstractCommentFragment : DialogFragment() {
         commentSettings.allowContentAccess = false
         commentSettings.allowFileAccessFromFileURLs = false
         commentSettings.allowUniversalAccessFromFileURLs = false
-        val loadExternalImages = requireContext().container.settings.shouldLoadExternalImages
-        commentSettings.blockNetworkImage = !loadExternalImages
-        commentSettings.blockNetworkLoads = !loadExternalImages
+        // Like upstream Mumble: comments render embedded data only.
+        commentSettings.blockNetworkImage = true
+        commentSettings.blockNetworkLoads = true
     }
 
     /**

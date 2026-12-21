@@ -16,6 +16,6 @@
   ~ along with this program.  If not, see <http://www.gnu.org/licenses/>.
   -->
 <paths>
-    <!-- Staged share payloads (*.txt); the store dir itself is never shared. -->
-    <cache-path name="crash-shares" path="crash-shares/" />
+    <!-- Plain-text crash reports written by CrashLog. -->
+    <files-path name="crashes" path="crashes/" />
 </paths>

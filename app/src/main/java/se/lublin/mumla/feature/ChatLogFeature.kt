@@ -29,7 +29,7 @@ import se.lublin.humla.Constants
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.client.ConnectTarget
 import se.lublin.humla.model.Server
-import se.lublin.humla.net.TlsHostnameVerifier
+import se.lublin.humla.net.HostNames
 import se.lublin.humla.net.VoiceEvent
 import se.lublin.humla.state.SessionEvent
 import se.lublin.humla.state.SessionEventRecord
@@ -292,7 +292,7 @@ class ChatLogFeature(
         fun serverKey(server: Server?): String {
             if (server == null) return ""
             if (server.isSaved()) return "id:" + server.id
-            val host = TlsHostnameVerifier.canonicalizeHost(server.host?.trim()) ?: ""
+            val host = HostNames.canonicalizeHost(server.host?.trim()) ?: ""
             val port = if (server.port > 0) server.port else Constants.DEFAULT_PORT
             return "endpoint:$host:$port:${server.username ?: ""}"
         }

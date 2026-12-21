@@ -45,19 +45,15 @@ void logError(const char* what, aaudio_result_t result) {
                         static_cast<int>(result));
 }
 
-// AAudio's documentation forbids stopping, closing, or reopening a stream
-// from its error callback, and callbacks must not log either. Record the
-// generation and error; the notifier delivers the generation on its next
-// tick and the control thread logs the error when it tears the streams down.
+// AAudio forbids stopping, closing, or reopening a stream from its error
+// callback; Kotlin posts the reopen to the call thread.
 void streamErrorCallback(AAudioStream* /*stream*/, void* userData,
                          aaudio_result_t error) {
     auto* data = static_cast<mumla::voice_io::VoiceStreamCallbackData*>(userData);
-    if (data == nullptr || data->context == nullptr) {
+    if (data == nullptr || data->context == nullptr || !data->context->onDisconnect) {
         return;
     }
-    data->context->streamError.store(error, std::memory_order_relaxed);
-    data->context->streamDisconnect.store(data->generation,
-                                          std::memory_order_release);
+    data->context->onDisconnect(data->generation, static_cast<int32_t>(error));
 }
 
 aaudio_data_callback_result_t outputDataCallback(AAudioStream* /*stream*/,
@@ -72,9 +68,7 @@ aaudio_data_callback_result_t outputDataCallback(AAudioStream* /*stream*/,
         std::memset(audioData, 0, static_cast<size_t>(numFrames) * sizeof(int16_t));
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
-    // The silence report is for the JNI test entry; the callback always
-    // delivers the full buffer so the output stream stays active.
-    (void)mumla::voice_io::renderStreamFrames(
+    mumla::voice_io::renderStreamFrames(
         data->context, static_cast<int16_t*>(audioData),
         static_cast<size_t>(numFrames));
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
@@ -215,20 +209,6 @@ void stopStream(AAudioStream* stream, const char* which) {
                         AAudioStream_getXRunCount(stream));
 }
 
-void logStreamError(mumla::voice_io::VoiceStreamContext* ctx) {
-    if (ctx == nullptr) {
-        return;
-    }
-    const int32_t error =
-        ctx->streamError.exchange(0, std::memory_order_acq_rel);
-    if (error != 0) {
-        __android_log_print(
-            ANDROID_LOG_WARN, kLogTag, "stream error: %s (%d)",
-            AAudio_convertResultToText(static_cast<aaudio_result_t>(error)),
-            error);
-    }
-}
-
 void closeStream(AAudioStream* stream, const char* which) {
     if (stream == nullptr) {
         return;
@@ -252,8 +232,6 @@ void failOpen(mumla::voice_io::VoiceStreamContext* ctx, AAudioStream* input,
     closeStream(output, "close output after failed open");
     ctx->inputStream = nullptr;
     ctx->outputStream = nullptr;
-    ctx->streamDisconnect.store(0, std::memory_order_release);
-    ctx->streamError.store(0, std::memory_order_release);
 }
 
 } // namespace
@@ -271,7 +249,6 @@ void stopAndCloseVoiceStreams(VoiceStreamContext* ctx) {
     if (ctx->outputStream != nullptr) {
         stopStream(static_cast<AAudioStream*>(ctx->outputStream), "output");
     }
-    logStreamError(ctx);
     closeBoth(ctx);
 }
 
@@ -288,18 +265,13 @@ Java_se_lublin_humla_voice_NativeVoiceEngine_nativeOpenStreams(
         return nullptr;
     }
     // Kotlin closes before reopening; clean up defensively so a failure in
-    // the previous teardown cannot leak a stream. Clear the disconnect slot
-    // before registering callbacks; any error from this attempt writes the
-    // new generation, while a stale value from a dead pair can never match.
+    // the previous teardown cannot leak a stream.
     if (ctx->inputStream != nullptr || ctx->outputStream != nullptr) {
         closeBoth(ctx);
     }
-    ctx->streamDisconnect.store(0, std::memory_order_release);
-    ctx->streamError.store(0, std::memory_order_release);
-    // Each attempt consumes a generation, including failures. Never rolling
-    // back keeps a late disconnect from a dead pair from being reused.
-    const uint64_t generation =
-        ctx->streamGeneration.fetch_add(1, std::memory_order_acq_rel) + 1;
+    // Each attempt consumes a generation, including failures, so a late
+    // disconnect from a dead pair never matches a later one.
+    const uint64_t generation = ++ctx->streamGeneration;
     mumla::voice_io::resetRenderCarry(ctx);
     ctx->inputCallback.context = ctx;
     ctx->inputCallback.generation = generation;
@@ -394,7 +366,6 @@ Java_se_lublin_humla_voice_NativeVoiceEngine_nativeStopStreams(
     if (ctx->outputStream != nullptr) {
         stopStream(static_cast<AAudioStream*>(ctx->outputStream), "output");
     }
-    logStreamError(ctx);
 }
 
 JNIEXPORT void JNICALL
@@ -402,8 +373,7 @@ Java_se_lublin_humla_voice_NativeVoiceEngine_nativeCloseStreams(
     JNIEnv* /*env*/, jclass /*clazz*/, jlong handle) {
     auto* ctx = mumla::voice_io::streamContextFromHandle(handle);
     if (ctx != nullptr) {
-        logStreamError(ctx);
-        closeBoth(ctx);
+            closeBoth(ctx);
     }
 }
 

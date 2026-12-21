@@ -33,87 +33,74 @@ import javax.security.auth.x500.X500Principal;
  */
 public class TlsIdentityTest extends TestCase {
 
-    public void testExactDnsMatch() throws Exception {
+    private static final X509Certificate[] NO_CHAIN = new X509Certificate[0];
+
+    private static HandshakeFailure verdict(X509Certificate leaf, boolean caValid,
+            boolean hostValid, boolean onion, X509Certificate pin) {
+        X509Certificate[] chain = leaf == null ? NO_CHAIN : new X509Certificate[]{leaf};
+        return HumlaSSLSocketFactory.verdict(chain, caValid, () -> hostValid, onion, pin);
+    }
+
+    public void testCaValidForHostIsTrusted() throws Exception {
         X509Certificate leaf = CertMint.leaf("example.com");
-        assertTrue(TlsHostnameVerifier.verifyHostname("example.com", leaf));
+        assertEquals(HandshakeFailure.NONE, verdict(leaf, true, true, false, null));
     }
 
-    public void testWrongHostRejected() throws Exception {
+    public void testCaValidWrongHostIsMismatch() throws Exception {
         X509Certificate leaf = CertMint.leaf("other.example");
-        assertFalse(TlsHostnameVerifier.verifyHostname("example.com", leaf));
+        assertEquals(HandshakeFailure.HOSTNAME_MISMATCH, verdict(leaf, true, false, false, null));
     }
 
-    public void testCaseAndTrailingDot() throws Exception {
-        X509Certificate leaf = CertMint.leaf("Example.COM");
-        assertTrue(TlsHostnameVerifier.verifyHostname("example.com.", leaf));
-        assertTrue(TlsHostnameVerifier.verifyHostname("EXAMPLE.COM", leaf));
+    public void testCaValidWrongHostTrustedWhenPinned() throws Exception {
+        X509Certificate leaf = CertMint.leaf("other.example");
+        assertEquals(HandshakeFailure.NONE, verdict(leaf, true, false, false, leaf));
     }
 
-    public void testCnFallbackWhenNoSans() throws Exception {
-        X509Certificate leaf = CertMint.cnOnly("legacy.example");
-        assertTrue(TlsHostnameVerifier.verifyHostname("legacy.example", leaf));
-        assertFalse(TlsHostnameVerifier.verifyHostname("other.example", leaf));
+    public void testUnknownIssuerWithoutPinIsUntrusted() throws Exception {
+        X509Certificate leaf = CertMint.leaf("example.com");
+        assertEquals(HandshakeFailure.UNTRUSTED_ISSUER, verdict(leaf, false, true, false, null));
     }
 
-    public void testSanPreferredOverCn() throws Exception {
-        X509Certificate leaf = CertMint.sanAndCn("san.example", "cn.example");
-        assertTrue(TlsHostnameVerifier.verifyHostname("san.example", leaf));
-        // CN must not be consulted while a dNSName SAN is present.
-        assertFalse(TlsHostnameVerifier.verifyHostname("cn.example", leaf));
+    public void testPinnedKeyIsTrusted() throws Exception {
+        X509Certificate leaf = CertMint.leaf("example.com");
+        assertEquals(HandshakeFailure.NONE, verdict(leaf, false, false, false, leaf));
     }
 
-    public void testSingleLabelWildcard() throws Exception {
-        X509Certificate leaf = CertMint.leaf("*.example.com");
-        assertTrue(TlsHostnameVerifier.verifyHostname("voice.example.com", leaf));
-        assertFalse(TlsHostnameVerifier.verifyHostname("deep.voice.example.com", leaf));
-        assertFalse(TlsHostnameVerifier.verifyHostname("example.com", leaf));
+    public void testDifferentKeyThanPinIsPinChanged() throws Exception {
+        X509Certificate leaf = CertMint.leaf("example.com");
+        X509Certificate pinned = CertMint.leaf("example.com");
+        assertEquals(HandshakeFailure.PIN_CHANGED, verdict(leaf, false, true, false, pinned));
     }
 
-    public void testIpLiteralMatchesIpSanOnly() throws Exception {
-        X509Certificate leaf = CertMint.ipLeaf("10.1.2.3");
-        assertTrue(TlsHostnameVerifier.verifyHostname("10.1.2.3", leaf));
-        assertFalse(TlsHostnameVerifier.verifyHostname("10.1.2.4", leaf));
-
-        X509Certificate dnsLeaf = CertMint.leaf("10.1.2.3");
-        assertFalse(TlsHostnameVerifier.verifyHostname("10.1.2.3", dnsLeaf));
-
-        X509Certificate cnLeaf = CertMint.cnOnly("10.1.2.3");
-        assertFalse(TlsHostnameVerifier.verifyHostname("10.1.2.3", cnLeaf));
+    public void testOnionSkipsHostnameButNeedsTrust() throws Exception {
+        X509Certificate leaf = CertMint.leaf("x.onion");
+        assertEquals(HandshakeFailure.NONE, verdict(leaf, true, false, true, null));
+        assertEquals(HandshakeFailure.UNTRUSTED_ISSUER, verdict(leaf, false, false, true, null));
     }
 
-    public void testIpv6CanonicalFormsMatch() throws Exception {
-        X509Certificate leaf = CertMint.ipLeaf("2001:db8::1");
-        assertTrue(TlsHostnameVerifier.verifyHostname("2001:db8::1", leaf));
-        assertTrue(TlsHostnameVerifier.verifyHostname("2001:0db8:0000:0000:0000:0000:0000:0001", leaf));
-        assertTrue(TlsHostnameVerifier.verifyHostname("2001:DB8::1", leaf));
-        assertFalse(TlsHostnameVerifier.verifyHostname("2001:db8::2", leaf));
+    public void testEmptyChainIsUntrusted() throws Exception {
+        assertEquals(HandshakeFailure.UNTRUSTED_ISSUER, verdict(null, true, true, false, null));
     }
 
     public void testIsIpLiteralForms() {
-        assertTrue(TlsHostnameVerifier.isIpLiteral("10.1.2.3"));
-        assertTrue(TlsHostnameVerifier.isIpLiteral("2001:db8::1"));
-        assertFalse(TlsHostnameVerifier.isIpLiteral("example.com"));
-        assertFalse(TlsHostnameVerifier.isIpLiteral(null));
+        assertTrue(HostNames.isIpLiteral("10.1.2.3"));
+        assertTrue(HostNames.isIpLiteral("2001:db8::1"));
+        assertFalse(HostNames.isIpLiteral("example.com"));
+        assertFalse(HostNames.isIpLiteral(null));
     }
 
     public void testClaimedNamesIncludesIpAndCnFallback() throws Exception {
-        assertTrue(TlsHostnameVerifier.claimedNames(CertMint.ipLeaf("10.1.2.3")).contains("10.1.2.3"));
-        assertTrue(TlsHostnameVerifier.claimedNames(CertMint.leaf("san.example")).contains("san.example"));
-        assertTrue(TlsHostnameVerifier.claimedNames(CertMint.cnOnly("cn.example")).contains("cn.example"));
-        assertTrue(TlsHostnameVerifier.claimedNames(null).isEmpty());
-    }
-
-    public void testWildcardEdgesRejected() throws Exception {
-        assertFalse(TlsHostnameVerifier.verifyHostname("a.example.com", CertMint.leaf("*")));
-        assertFalse(TlsHostnameVerifier.verifyHostname("ab.example.com", CertMint.leaf("a*b.example.com")));
-        assertFalse(TlsHostnameVerifier.verifyHostname("a.b.example.com", CertMint.leaf("*.*.example.com")));
+        assertTrue(HostNames.claimedNames(CertMint.ipLeaf("10.1.2.3")).contains("10.1.2.3"));
+        assertTrue(HostNames.claimedNames(CertMint.leaf("san.example")).contains("san.example"));
+        assertTrue(HostNames.claimedNames(CertMint.cnOnly("cn.example")).contains("cn.example"));
+        assertTrue(HostNames.claimedNames(null).isEmpty());
     }
 
     public void testCanonicalizeHost() {
-        assertEquals("example.com", TlsHostnameVerifier.canonicalizeHost("EXAMPLE.COM."));
-        assertNull(TlsHostnameVerifier.canonicalizeHost(null));
-        assertTrue(TlsHostnameVerifier.isOnionHost("Example.ONION."));
-        assertFalse(TlsHostnameVerifier.isOnionHost("example.com"));
+        assertEquals("example.com", HostNames.canonicalizeHost("EXAMPLE.COM."));
+        assertNull(HostNames.canonicalizeHost(null));
+        assertTrue(HostNames.isOnionHost("Example.ONION."));
+        assertFalse(HostNames.isOnionHost("example.com"));
     }
 
     public void testSameSpki() throws Exception {

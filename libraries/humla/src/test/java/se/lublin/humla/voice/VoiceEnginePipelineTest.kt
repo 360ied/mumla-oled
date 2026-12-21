@@ -59,11 +59,11 @@ class VoiceEnginePipelineTest {
         )
 
         fun start() {
-            engine.startVoice("example.org", 64738, protobufFormat(), null)
+            engine.start("example.org", 64738, protobufFormat(), null)
         }
 
         fun stop() {
-            engine.stopVoice()
+            engine.stop()
         }
 
         fun ready(
@@ -172,7 +172,7 @@ class VoiceEnginePipelineTest {
     }
 
     @Test
-    fun `changed Start tears down live pipeline before reset`() {
+    fun `second start tears down live pipeline before reset`() {
         val h = Harness()
         h.start()
         h.ready()
@@ -180,7 +180,7 @@ class VoiceEnginePipelineTest {
         assertNotNull(first)
         // Same session, new endpoint: the live streams are stopped and closed
         // first, then a full Start rebuilds them.
-        h.engine.startVoice("other.example", 64739, protobufFormat(), null)
+        h.engine.start("other.example", 64739, protobufFormat(), null)
         val second = h.engine.pipelineForTests()
         assertNotNull(second)
         assertTrue(first !== second)

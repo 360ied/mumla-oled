@@ -30,7 +30,6 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.mockito.Mockito.mock
 import se.lublin.humla.client.ClientState
-import se.lublin.humla.client.Session
 import se.lublin.humla.client.emptyConnectTarget
 import se.lublin.mumla.PrefSnapshot
 import se.lublin.mumla.Settings
@@ -84,7 +83,6 @@ fun testSnapshot(
     muted = false,
     deafened = false,
     firstRun = false,
-    loadImages = true,
     audioPerPacket = "2",
     halfDuplex = false,
     handsetMode = handsetMode,
@@ -103,7 +101,7 @@ fun testSnapshot(
 
 /** A Connected client state whose Session is never dereferenced by features. */
 fun connectedState(): ClientState.Connected =
-    ClientState.Connected(emptyConnectTarget(), mock(Session::class.java))
+    ClientState.Connected(emptyConnectTarget())
 
 /** Runs a feature on a test main dispatcher and cancels its child scope. */
 @OptIn(ExperimentalCoroutinesApi::class)

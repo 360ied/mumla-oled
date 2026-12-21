@@ -25,28 +25,29 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.emptyFlow
+import se.lublin.humla.client.Call
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.client.ConnectTarget
-import se.lublin.humla.client.HumlaClient
 import se.lublin.humla.client.InMemoryLocalFactsStore
-import se.lublin.humla.client.NetworkMonitor
-import se.lublin.humla.client.NoopRouteLifecycle
+import se.lublin.humla.client.RouteLifecycle
 import se.lublin.humla.client.ServerEndpoint
-import se.lublin.humla.client.Session
 import se.lublin.humla.client.TrustStoreRef
-import se.lublin.humla.client.VoiceLifecycle
+import se.lublin.humla.net.Connection
 import se.lublin.humla.net.CryptKeys
-import se.lublin.humla.net.DefaultTransportFactory
-import se.lublin.humla.net.VoiceCommand
 import se.lublin.humla.net.UdpFormat
+import kotlinx.collections.immutable.persistentSetOf
+import kotlinx.collections.immutable.toPersistentSet
+import se.lublin.humla.voice.InputMode
 import se.lublin.humla.voice.VoiceEngine
+import se.lublin.humla.voice.VoicePolicy
+import se.lublin.humla.voice.VoiceSettings
 import se.lublin.humla.net.VoiceLink
 
 private const val AWAIT_TIMEOUT_NANOS = 30_000_000_000L
 private const val POLL_MILLIS = 100L
 
 /**
- * Java-friendly factory for murmur interop clients (step 3 drives HumlaClient).
+ * Java-friendly factory for murmur interop clients driving [Call].
  * Hides PersistentList, Function1, CoroutineScope, and Flow construction from Java.
  */
 object InteropClient {
@@ -117,18 +118,18 @@ object InteropClient {
     }
 
     @JvmStatic
-    fun create(): HumlaClientHandle = create(Voice.FORCED_TCP)
+    fun create(): CallHandle = create(Voice.FORCED_TCP)
 
     @JvmStatic
-    fun create(voice: Voice): HumlaClientHandle {
+    fun create(voice: Voice): CallHandle {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        // Unconfined: harness commands apply synchronously like the unit
-        // tests, so no second thread exists even in the harness. The tunnel
-        // sink routes to the current session's transport (present only in
-        // tunnel mode), exactly like the production voice link.
+        // One call thread for the call and voice control, as in production.
+        val dispatcher = Dispatchers.IO.limitedParallelism(1)
+        lateinit var call: Call
+        // Tunnelled voice goes through the call, like production.
         val link = VoiceEngine(
-            tunnelSink = {},
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            tunnelSink = { packet -> call.sendTunnelled(packet) },
+            scope = CoroutineScope(SupervisorJob() + dispatcher),
         )
         val blocked = when (voice) {
             Voice.UDP_SILENTLY_BLOCKED -> NoUdpVoice(link, reportSocketFailure = false)
@@ -136,34 +137,22 @@ object InteropClient {
             Voice.UDP, Voice.FORCED_TCP -> null
         }
         val voiceLink: VoiceLink = blocked ?: link
-        val voiceLifecycle: VoiceLifecycle = blocked ?: link
-        val route = NoopRouteLifecycle()
-        val network = object : NetworkMonitor {
-            // The network-available path is intentionally unexercised here;
-            // virtual-time client tests pin it instead.
-            override val available = emptyFlow<Unit>()
+        val route = object : RouteLifecycle {
+            override fun sessionStarted() = Unit
+            override fun sessionEnded() = Unit
         }
-        val client = HumlaClient(
+        call = Call(
             parentScope = scope,
-            transports = DefaultTransportFactory(),
-            voiceLifecycle = voiceLifecycle,
-            routeLifecycle = route,
-            voiceLink = voiceLink,
-            network = network,
+            dispatcher = dispatcher,
+            connector = Connection.connector,
+            voice = voiceLink,
+            route = route,
+            // The network-available path is pinned by the virtual-time tests.
+            networkAvailable = emptyFlow(),
             localFactsStore = InMemoryLocalFactsStore(),
             clock = Clock.systemUTC(),
         )
-        // Tunnel sink routes to the current session's transport (present
-        // only in tunnel mode), exactly like the production voice link. Wired
-        // after the client exists; the send thread calls it for tunnelled
-        // voice (non-realtime).
-        link.setTunnelSink { packet ->
-            try {
-                client.currentSession.value?.transport?.sendTunnelled(packet)
-            } catch (ignored: Exception) {
-            }
-        }
-        return HumlaClientHandle(client, link, scope)
+        return CallHandle(call, link, scope, dispatcher)
     }
 
     private fun remainingNanos(startNanos: Long): Long =
@@ -175,7 +164,7 @@ object InteropClient {
      * Call before sending, then await; cancel in a finally.
      */
     @JvmStatic
-    fun watchText(client: HumlaClient, body: String): TextWaiter {
+    fun watchText(client: Call, body: String): TextWaiter {
         val latch = java.util.concurrent.CountDownLatch(1)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope.launch {
@@ -204,11 +193,11 @@ object InteropClient {
     }
 
     @JvmStatic
-    fun awaitConnected(client: HumlaClient, what: String): Session {
+    fun awaitConnected(client: Call, what: String): Call {
         val start = System.nanoTime()
         while (remainingNanos(start) > 0) {
             when (val s = client.state.value) {
-                is ClientState.Connected -> return s.session
+                is ClientState.Connected -> return client
                 is ClientState.Failed -> throw AssertionError(
                     "Failed while waiting for $what: ${s.error}",
                 )
@@ -219,7 +208,7 @@ object InteropClient {
     }
 
     @JvmStatic
-    fun awaitIdle(client: HumlaClient, what: String) {
+    fun awaitIdle(client: Call, what: String) {
         val start = System.nanoTime()
         while (remainingNanos(start) > 0) {
             if (client.state.value is ClientState.Idle) return
@@ -229,7 +218,7 @@ object InteropClient {
     }
 
     @JvmStatic
-    fun awaitFailed(client: HumlaClient, what: String): ClientState.Failed {
+    fun awaitFailed(client: Call, what: String): ClientState.Failed {
         val start = System.nanoTime()
         while (remainingNanos(start) > 0) {
             when (val s = client.state.value) {
@@ -242,13 +231,13 @@ object InteropClient {
 
     @JvmStatic
     fun awaitUser(
-        session: Session,
+        session: Call,
         name: String,
         what: String,
     ) {
         val start = System.nanoTime()
         while (remainingNanos(start) > 0) {
-            val users = session.state.value.server.users.values
+            val users = session.sessionState.value.server.users.values
             for (u in users) {
                 if (u.name == name) return
             }
@@ -258,7 +247,7 @@ object InteropClient {
     }
 
     @JvmStatic
-    fun awaitReconnecting(client: HumlaClient, what: String) {
+    fun awaitReconnecting(client: Call, what: String) {
         val start = System.nanoTime()
         while (remainingNanos(start) > 0) {
             if (client.state.value is ClientState.Reconnecting) return
@@ -269,13 +258,13 @@ object InteropClient {
 
     @JvmStatic
     fun awaitChannel(
-        session: Session,
+        session: Call,
         channelId: Int,
         what: String,
     ) {
         val start = System.nanoTime()
         while (remainingNanos(start) > 0) {
-            if (session.state.value.server.channels.containsKey(channelId)) return
+            if (session.sessionState.value.server.channels.containsKey(channelId)) return
             Thread.sleep(POLL_MILLIS)
         }
         throw AssertionError("Timed out waiting for $what")
@@ -283,14 +272,14 @@ object InteropClient {
 
     @JvmStatic
     fun awaitUserInChannel(
-        session: Session,
+        session: Call,
         name: String,
         channelId: Int,
         what: String,
     ) {
         val start = System.nanoTime()
         while (remainingNanos(start) > 0) {
-            val users = session.state.value.server.users.values
+            val users = session.sessionState.value.server.users.values
             for (u in users) {
                 if (u.name == name && u.channelId == channelId) return
             }
@@ -301,7 +290,7 @@ object InteropClient {
 
     @JvmStatic
     fun awaitSelfMute(
-        session: Session,
+        session: Call,
         name: String,
         mute: Boolean,
         deaf: Boolean,
@@ -309,7 +298,7 @@ object InteropClient {
     ) {
         val start = System.nanoTime()
         while (remainingNanos(start) > 0) {
-            val users = session.state.value.server.users.values
+            val users = session.sessionState.value.server.users.values
             for (u in users) {
                 if (u.name == name && u.selfMuted == mute && u.selfDeafened == deaf) return
             }
@@ -320,14 +309,14 @@ object InteropClient {
 
     @JvmStatic
     fun awaitUsingUdp(
-        session: Session,
+        session: Call,
         expected: Boolean,
         what: String,
     ) = awaitUsingUdp(session, expected, what, 30L)
 
     @JvmStatic
     fun awaitUsingUdp(
-        session: Session,
+        session: Call,
         expected: Boolean,
         what: String,
         timeoutSeconds: Long,
@@ -335,22 +324,22 @@ object InteropClient {
         val start = System.nanoTime()
         val budgetNanos = timeoutSeconds * 1_000_000_000L
         while (System.nanoTime() - start < budgetNanos) {
-            if (session.stats.value.usingUdp == expected) return
+            if (session.stats.value?.usingUdp == expected) return
             Thread.sleep(POLL_MILLIS)
         }
         throw AssertionError(
-            "Timed out waiting for $what; usingUdp=${session.stats.value.usingUdp}",
+            "Timed out waiting for $what; usingUdp=${session.stats.value?.usingUdp}",
         )
     }
 
     @JvmStatic
     fun awaitUdpLatency(
-        session: Session,
+        session: Call,
         what: String,
     ) {
         val start = System.nanoTime()
         while (remainingNanos(start) > 0) {
-            if (session.stats.value.udpLatencyMicros != null) return
+            if (session.stats.value?.udpLatencyMicros != null) return
             Thread.sleep(POLL_MILLIS)
         }
         throw AssertionError("Timed out waiting for $what")
@@ -373,33 +362,72 @@ object InteropClient {
 internal class NoUdpVoice(
     private val delegate: VoiceEngine,
     private val reportSocketFailure: Boolean,
-) : VoiceLink by delegate,
-    VoiceLifecycle by delegate {
-    override fun startVoice(host: String, port: Int, format: UdpFormat, keys: CryptKeys?) {
-        // UDP stays closed for the session: start normally, then force the
-        // tunnel route. A later switch-to-UDP is dropped in submit, so the
-        // socket the blocked mode closes never opens. Format and keys flow
-        // through the normal Start path.
-        delegate.submit(VoiceCommand.Start(host, port, keys, format))
-        delegate.submit(VoiceCommand.SetVoiceRoute(false))
-        if (reportSocketFailure) {
-            delegate.onUdpUnavailable()
-        }
+) : VoiceLink by delegate {
+    override fun start(host: String, port: Int, format: UdpFormat, keys: CryptKeys?) {
+        delegate.start(host, port, format, keys)
+        if (reportSocketFailure) delegate.onUdpUnavailable()
     }
 
-    override fun submit(command: VoiceCommand) {
-        // Blocked modes never route to UDP (see startVoice): drop the
-        // switch so the transport's health rule cannot open the socket.
-        if (command is VoiceCommand.SetVoiceRoute && command.udp) return
-        delegate.submit(command)
+    // UDP stays closed for the session: the transport's switch to UDP is
+    // dropped, so the socket never opens.
+    override fun setUdp(udp: Boolean) {
+        if (!udp) delegate.setUdp(false)
     }
 }
 
-class HumlaClientHandle(
-    val client: HumlaClient,
+class CallHandle(
+    val client: Call,
     val voice: VoiceEngine,
     private val scope: CoroutineScope,
+    /** The call thread: voice control calls from tests go through it. */
+    val dispatcher: kotlinx.coroutines.CoroutineDispatcher,
 ) {
+    private var muted = persistentSetOf<Int>()
+    private var known = persistentSetOf<Int>()
+    private var policy = VoicePolicy(
+        transmitAllowed = true,
+        pttPressed = false,
+        voiceTarget = 0,
+        bitrate = 40000,
+        framesPerPacket = 2,
+        locallyMuted = muted,
+        knownSessions = known,
+    )
+
+    /**
+     * Sets the native sender filter and opens the gate in continuous mode,
+     * so captured frames transmit with no session policy behind them.
+     */
+    fun filter(muted: IntArray, known: IntArray) {
+        policy = policy.copy(locallyMuted = muted.toList().toPersistentSet(), knownSessions = known.toList().toPersistentSet())
+        apply(InputMode.CONTINUOUS)
+    }
+
+    /** Sets the transmit gate, keeping the filter. */
+    fun gate(transmitAllowed: Boolean, pttPressed: Boolean) {
+        policy = policy.copy(transmitAllowed = transmitAllowed, pttPressed = pttPressed)
+        kotlinx.coroutines.runBlocking(dispatcher) { voice.setPolicy(policy) }
+    }
+
+    fun pushToTalk() = apply(InputMode.PUSH_TO_TALK)
+
+    private fun apply(mode: InputMode) {
+        val settings = VoiceSettings(
+            inputMode = mode,
+            vadMax = 1.0f,
+            vadMin = 0.7f,
+            amplitudeBoost = 1.0f,
+            targetBitrate = 40000,
+            targetFramesPerPacket = 2,
+            halfDuplex = false,
+            adaptiveLeveler = true,
+        )
+        kotlinx.coroutines.runBlocking(dispatcher) {
+            voice.setPolicy(policy)
+            voice.setSettings(settings)
+        }
+    }
+
     fun disconnectAndClose() {
         try {
             client.disconnect()
@@ -419,7 +447,7 @@ class HumlaClientHandle(
             Thread.currentThread().interrupt()
         }
         try {
-            voice.close()
+            kotlinx.coroutines.runBlocking(dispatcher) { voice.close() }
         } catch (e: Exception) {
             java.util.logging.Logger.getLogger("InteropClient")
                 .fine("Teardown voice close dropped: $e")

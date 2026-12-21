@@ -17,47 +17,8 @@
 
 package se.lublin.humla.client
 
-import se.lublin.humla.net.CryptKeys
-import se.lublin.humla.net.UdpFormat
-
-/**
- * Platform lifecycle boundaries the client sequences but never implements.
- * See docs/target-architecture/client.md#humlaclient.
- *
- * Android-free: small interfaces so the client runs in plain JVM tests
- * with fakes. The app wires the real VoiceEngine/RouteControl in step 4+.
- */
-interface VoiceLifecycle {
-    /**
-     * Start network voice with the session's UDP address, the transport's
-     * voice format, and the latest keys (null when CryptSetup has not
-     * arrived yet; the CryptSetup path installs them then). The route is
-     * not an argument: voice follows the transport's `SetVoiceRoute`,
-     * including for forced-TCP targets, which the transport keeps tunnelled.
-     */
-    fun startVoice(host: String, port: Int, format: UdpFormat, keys: CryptKeys?)
-    fun stopVoice()
-}
-
+/** The audio route's side of the call: a session holds the route. */
 interface RouteLifecycle {
     fun sessionStarted()
     fun sessionEnded()
-}
-
-/**
- * Main-thread guard. From step 3 on, every method that may block starts
- * with this (see migration.md ground rules).
- *
- * Android-free implementation: the JVM/Android main thread is named
- * "main". This deliberately avoids the platform main-looper API so the
- * package stays import-clean for plain JVM tests; the app-layer
- * route/voice threads (step 4) assert off-main the same way.
- */
-fun checkNotMainThread() {
-    if (Thread.currentThread().name != "main") return
-    if (se.lublin.humla.BuildConfig.DEBUG) {
-        throw IllegalStateException("must not block the main thread")
-    }
-    java.util.logging.Logger.getLogger("HumlaClient")
-        .warning("blocking call on the main thread")
 }

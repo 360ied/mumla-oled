@@ -163,10 +163,6 @@ class ChannelChatFragment : Fragment() {
     override fun onDestroyView() {
         super.onDestroyView()
         dismissImageConfirmDialog()
-        val adapter = mChatAdapter
-        if (adapter != null) {
-            adapter.shutdown()
-        }
         mChatList = null
         mChatAdapter = null
         mChatTextEdit = null
@@ -435,17 +431,13 @@ class ChannelChatFragment : Fragment() {
 
     private class ChannelChatAdapter(context: Context) :
         ArrayAdapter<IChatMessage>(context, 0, ArrayList()) {
-        private val mImageGetter: MumbleImageGetter = MumbleImageGetter(context, this::notifyDataSetChanged)
+        private val mImageGetter: MumbleImageGetter = MumbleImageGetter(context)
         private val mDateFormat: DateFormat = SimpleDateFormat.getTimeInstance()
 
         fun submit(messages: List<IChatMessage>) {
             clear()
             addAll(messages)
             notifyDataSetChanged()
-        }
-
-        fun shutdown() {
-            mImageGetter.shutdown()
         }
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {

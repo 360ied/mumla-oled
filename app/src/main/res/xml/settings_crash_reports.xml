@@ -35,17 +35,14 @@
         <Preference
             android:key="crash_test_java"
             android:title="@string/crash_test_java"
-            android:summary="@string/crash_test_summary"
             app:iconSpaceReserved="false" />
         <Preference
             android:key="crash_test_native"
             android:title="@string/crash_test_native"
-            android:summary="@string/crash_test_summary"
             app:iconSpaceReserved="false" />
         <Preference
             android:key="crash_test_anr"
             android:title="@string/crash_test_anr"
-            android:summary="@string/crash_test_summary"
             app:iconSpaceReserved="false" />
     </PreferenceCategory>
 </PreferenceScreen>

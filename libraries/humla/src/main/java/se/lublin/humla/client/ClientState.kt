@@ -27,15 +27,12 @@ import se.lublin.humla.state.ServerState
  * Client connection lifecycle. See
  * docs/target-architecture/client.md#clientstate.
  *
- * Android-free and deeply immutable (see StateImmutabilityTest): the
- * Connected branch holds a Session, which is a lifetime object, not a
- * value — the immutability walk stops at Session and never descends into
- * its scope, transport, or flows.
+ * Android-free and deeply immutable (see StateImmutabilityTest).
  */
 sealed interface ClientState {
     data object Idle : ClientState
     data class Connecting(val target: ConnectTarget, val attempt: Int) : ClientState
-    data class Connected(val target: ConnectTarget, val session: Session) : ClientState
+    data class Connected(val target: ConnectTarget) : ClientState
     data class Reconnecting(
         val target: ConnectTarget,
         val attempt: Int,

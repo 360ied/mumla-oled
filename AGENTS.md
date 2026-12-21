@@ -46,12 +46,14 @@
 - **Third-Party Submodules**: Registered directly in the root
   `.gitmodules` (not nested inside another submodule):
   `libraries/humla/src/main/jni/{opus, rnnoise, nanopb}`.
-- **Target Architecture**: Check `docs/target-architecture/`
-  (`README.md`, `PROGRESS.md`, `enforcement.md`, `testing.md`) before
-  modifying state, networking, routing, or voice code. Migration steps
-  start only on explicit request, and `scripts/check_architecture.py`
-  enforces concurrency, Android-free package, native-layer, and
-  `voice_io` `RenderGuard` checks, plus the boundary-only rule (the
+- **Vision**: [`docs/vision/`](docs/vision/README.md) sets the
+  direction: one thread owns the call, only the outside world gets a
+  boundary, lean on the platform, match upstream. Prefer deleting and
+  collapsing code over adding layers. `docs/target-architecture/`
+  describes the structure being taken apart; it is history, not a
+  guide. Until the gate is cut down, `scripts/check_architecture.py`
+  enforces concurrency, Android-free package, and native-layer
+  checks, plus the boundary-only rule (the
   allowlist and `BOUNDARY_FILES` must list the same paths), the R8
   keep-rule check (every `se.lublin.` name in `app/proguard-rules.pro`
   must have production code), and the unreferenced-type check (no

@@ -20,10 +20,8 @@ package se.lublin.humla.audio
 /**
  * SCO link port behind the route policy.
  *
- * Every method is called on the route thread, and the implementation
- * delivers its listener callbacks there (see
- * docs/target-architecture/route.md, Thread). Off-thread readers use the
- * route controller's published state, never the link.
+ * Every method is called on the call thread, and the implementation
+ * delivers its listener callbacks there.
  *
  * The production implementation is [BluetoothScoManager]; controller
  * tests use trivial fakes. Instance-method-for-instance-method with the manager's
@@ -44,9 +42,6 @@ internal interface ScoLink {
      * teardown run without racing a stale connect or drop event.
      */
     fun stop()
-
-    /** Cancels the manager scope; called once from the service teardown. */
-    fun destroy()
 
     /** True when no bring-up is in progress and no link is up. */
     fun isIdle(): Boolean
@@ -69,7 +64,7 @@ internal interface ScoLink {
     fun isScoDeviceAvailable(): Boolean
 
     /**
-     * Link callbacks, delivered on the route thread, each after the state
+     * Link callbacks, delivered on the call thread, each after the state
      * flip it reports (see [isActive]). The route controller supplies the
      * listener when it builds the link, so nothing outside it holds one.
      * Callbacks must not throw: a [RuntimeException] is logged and contained,

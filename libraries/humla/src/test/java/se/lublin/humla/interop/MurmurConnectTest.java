@@ -41,8 +41,7 @@ import java.util.concurrent.TimeUnit;
 import se.lublin.humla.client.ClientError;
 import se.lublin.humla.client.ClientState;
 import se.lublin.humla.client.ConnectTarget;
-import se.lublin.humla.client.HumlaClient;
-import se.lublin.humla.client.Session;
+import se.lublin.humla.client.Call;
 import se.lublin.humla.net.HumlaTCPMessageType;
 import se.lublin.humla.protobuf.Mumble;
 import se.lublin.humla.net.HandshakeFailure;
@@ -51,7 +50,7 @@ import se.lublin.humla.util.HumlaException;
 import java.security.cert.X509Certificate;
 
 /**
- * Step-3 murmur interop scenarios driving {@link HumlaClient} directly.
+ * Step-3 murmur interop scenarios driving {@link Call} directly.
  *
  * <p>Plain JVM (no Robolectric): the client runs on real dispatchers and
  * polls StateFlows with timeouts. Most scenarios force TCP; the ones that
@@ -63,7 +62,7 @@ import java.security.cert.X509Certificate;
 @Category(MurmurInterop.class)
 public class MurmurConnectTest {
     private MurmurTestServer server;
-    private final List<HumlaClientHandle> open = new ArrayList<>();
+    private final List<CallHandle> open = new ArrayList<>();
     private final List<Path> tempStores = new ArrayList<>();
 
     @Before
@@ -73,7 +72,7 @@ public class MurmurConnectTest {
 
     @After
     public void tearDown() {
-        for (HumlaClientHandle h : open) {
+        for (CallHandle h : open) {
             try {
                 h.disconnectAndClose();
             } catch (Exception ignored) {
@@ -120,55 +119,55 @@ public class MurmurConnectTest {
         return store.toString();
     }
 
-    private HumlaClient connect(String username, String password) throws Exception {
+    private Call connect(String username, String password) throws Exception {
         return connect(username, password, InteropClient.Voice.FORCED_TCP);
     }
 
-    private HumlaClientHandle connectHandle(
+    private CallHandle connectHandle(
             String username, String password, InteropClient.Voice voice) throws Exception {
         String trustStore = trustStoreForTestCert();
         ConnectTarget target = InteropClient.target(
                 server.host(), server.port(), username, password, trustStore,
                 voice == InteropClient.Voice.FORCED_TCP);
-        HumlaClientHandle handle = InteropClient.create(voice);
+        CallHandle handle = InteropClient.create(voice);
         open.add(handle);
         handle.getClient().connect(target);
         return handle;
     }
 
-    private HumlaClient connect(
+    private Call connect(
             String username, String password, InteropClient.Voice voice) throws Exception {
         return connectHandle(username, password, voice).getClient();
     }
 
     @Test
     public void connectSyncDisconnect() throws Exception {
-        HumlaClient client = connect("InteropAlice", null);
-        Session session = InteropClient.awaitConnected(client, "sync");
-        assertTrue(session.getState().getValue().getServer().getUsers().size() >= 1);
+        Call client = connect("InteropAlice", null);
+        Call session = InteropClient.awaitConnected(client, "sync");
+        assertTrue(session.getSessionState().getValue().getServer().getUsers().size() >= 1);
         client.disconnect();
         InteropClient.awaitIdle(client, "clean disconnect");
     }
 
     @Test
     public void twoClientsSeeEachOther() throws Exception {
-        HumlaClient alice = connect("InteropAlice", null);
-        Session aliceSession = InteropClient.awaitConnected(alice, "alice sync");
+        Call alice = connect("InteropAlice", null);
+        Call aliceSession = InteropClient.awaitConnected(alice, "alice sync");
 
-        HumlaClient bob = connect("InteropBob", null);
+        Call bob = connect("InteropBob", null);
         InteropClient.awaitConnected(bob, "bob sync");
         InteropClient.awaitUser(aliceSession, "InteropBob", "alice sees bob join");
     }
 
     @Test
     public void channelTextReachesOtherClient() throws Exception {
-        HumlaClient alice = connect("InteropAlice", null);
-        Session aliceSession = InteropClient.awaitConnected(alice, "alice sync");
+        Call alice = connect("InteropAlice", null);
+        Call aliceSession = InteropClient.awaitConnected(alice, "alice sync");
 
         String trustStore = trustStoreForTestCert();
         ConnectTarget bobTarget = InteropClient.target(
                 server.host(), server.port(), "InteropBob", null, trustStore);
-        HumlaClientHandle bobHandle = InteropClient.create();
+        CallHandle bobHandle = InteropClient.create();
         open.add(bobHandle);
         InteropClient.TextWaiter waiter = InteropClient.watchText(bobHandle.getClient(), "interop-hello");
         try {
@@ -193,7 +192,7 @@ public class MurmurConnectTest {
         server.stop();
         server = MurmurTestServer.start(true);
 
-        HumlaClient client = connect("InteropAlice", server.serverPassword());
+        Call client = connect("InteropAlice", server.serverPassword());
         InteropClient.awaitConnected(client, "sync");
         client.disconnect();
         InteropClient.awaitIdle(client, "clean disconnect");
@@ -204,7 +203,7 @@ public class MurmurConnectTest {
         server.stop();
         server = MurmurTestServer.start(true);
 
-        HumlaClient client = connect("InteropAlice", "wrong-password");
+        Call client = connect("InteropAlice", "wrong-password");
         ClientState.Failed failed = InteropClient.awaitFailed(client, "reject");
         assertTrue("expected a Reject failure, got " + failed.getError(),
                 failed.getError() instanceof ClientError.Rejected);
@@ -212,17 +211,17 @@ public class MurmurConnectTest {
 
     @Test
     public void kickLeadsToRemovedWithoutReconnect() throws Exception {
-        HumlaClient alice = connect("InteropAlice", null);
+        Call alice = connect("InteropAlice", null);
         InteropClient.awaitConnected(alice, "alice sync");
-        HumlaClient bob = connect("InteropBob", null);
+        Call bob = connect("InteropBob", null);
         InteropClient.awaitConnected(bob, "bob sync");
 
-        HumlaClient superuser = connect("SuperUser", server.superuserPassword());
-        Session suSession = InteropClient.awaitConnected(superuser, "superuser sync");
+        Call superuser = connect("SuperUser", server.superuserPassword());
+        Call suSession = InteropClient.awaitConnected(superuser, "superuser sync");
         int bobSession = -1;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (bobSession < 0 && System.nanoTime() < deadline) {
-            for (var e : suSession.getState().getValue().getServer().getUsers().entrySet()) {
+            for (var e : suSession.getSessionState().getValue().getServer().getUsers().entrySet()) {
                 if ("InteropBob".equals(e.getValue().getName())) {
                     bobSession = e.getKey();
                     break;
@@ -240,7 +239,7 @@ public class MurmurConnectTest {
                 && !(bob.getState().getValue() instanceof ClientState.Failed)) {
             if (bob.getState().getValue() instanceof ClientState.Connected) {
                 int liveBobSession = -1;
-                for (var e : suSession.getState().getValue().getServer().getUsers().entrySet()) {
+                for (var e : suSession.getSessionState().getValue().getServer().getUsers().entrySet()) {
                     if ("InteropBob".equals(e.getValue().getName())) {
                         liveBobSession = e.getKey();
                         break;
@@ -267,31 +266,31 @@ public class MurmurConnectTest {
 
     @Test
     public void serverRestartReconnects() throws Exception {
-        HumlaClientHandle aliceHandle = connectHandle(
+        CallHandle aliceHandle = connectHandle(
                 "InteropAlice", null, InteropClient.Voice.FORCED_TCP);
-        HumlaClient alice = aliceHandle.getClient();
+        Call alice = aliceHandle.getClient();
         InteropClient.awaitConnected(alice, "alice sync");
         server.restart();
         InteropClient.awaitReconnecting(alice, "restart triggers reconnect");
-        Session recovered = InteropClient.awaitConnected(alice, "reconnect after restart");
-        assertTrue(recovered.getState().getValue().getServer().getUsers().size() >= 1);
+        Call recovered = InteropClient.awaitConnected(alice, "reconnect after restart");
+        assertTrue(recovered.getSessionState().getValue().getServer().getUsers().size() >= 1);
         // Done-when (d): the restarted session carries voice afterward.
         // Bob joins after the restart and sends synthetic PCM through the
         // production encode + tunnel path; Alice renders it through the
         // shared native engine. Mirrors tunnelVoicePlaysThroughNativeRender.
-        HumlaClientHandle bobHandle = connectHandle(
+        CallHandle bobHandle = connectHandle(
                 "InteropBob", null, InteropClient.Voice.FORCED_TCP);
-        Session bobSession = InteropClient.awaitConnected(
+        Call bobSession = InteropClient.awaitConnected(
                 bobHandle.getClient(), "bob sync after restart");
-        final int bobId = bobSession.getState().getValue().getServer().getSelfSession();
+        final int bobId = bobSession.getSessionState().getValue().getServer().getSelfSession();
         InteropClient.awaitUser(recovered, "InteropBob", "receiver sees sender after restart");
         final se.lublin.humla.voice.VoiceEngine receiverVoice = aliceHandle.getVoice();
-        receiverVoice.setFilterForTests(new int[0], new int[]{bobId});
-        // Step 5a.4: the sender drives the native capture entry directly;
-        // the send thread tunnels through the live session transport (wired
-        // in InteropClient), and the receiver renders the shared engine.
+        aliceHandle.filter(new int[0], new int[]{bobId});
+        // The sender drives the native capture entry directly; capture
+        // tunnels through the live session transport (wired in
+        // InteropClient), and the receiver renders the shared engine.
         final se.lublin.humla.voice.VoiceEngine senderVoice = bobHandle.getVoice();
-        senderVoice.setFilterForTests(new int[0], new int[0]);
+        bobHandle.filter(new int[0], new int[0]);
         short[] sine = new short[480];
         for (int i = 0; i < sine.length; i++) {
             sine[i] = (short) (10000.0 * Math.sin(2.0 * Math.PI * 440.0 * i / 48000.0));
@@ -323,13 +322,13 @@ public class MurmurConnectTest {
             }
             Thread.sleep(50);
         }
-        assertTrue("notifier must report the sender talking after restart", sawSender);
+        assertTrue("render must report the sender talking after restart", sawSender);
     }
 
     @Test
     public void selfMuteDeafenEchoWithCoercion() throws Exception {
-        HumlaClient alice = connect("InteropAlice", null);
-        Session session = InteropClient.awaitConnected(alice, "alice sync");
+        Call alice = connect("InteropAlice", null);
+        Call session = InteropClient.awaitConnected(alice, "alice sync");
         session.setSelfMuteDeaf(true, false);
         InteropClient.awaitSelfMute(session, "InteropAlice", true, false, "self-mute echo");
         // Deafen implies mute: a deaf-only request coerces to mute+deaf.
@@ -341,20 +340,20 @@ public class MurmurConnectTest {
 
     @Test
     public void channelJoinAndMove() throws Exception {
-        HumlaClient alice = connect("InteropAlice", null);
-        Session aliceSession = InteropClient.awaitConnected(alice, "alice sync");
-        HumlaClient bob = connect("InteropBob", null);
-        Session bobSession = InteropClient.awaitConnected(bob, "bob sync");
-        HumlaClient superuser = connect("SuperUser", server.superuserPassword());
-        Session suSession = InteropClient.awaitConnected(superuser, "superuser sync");
+        Call alice = connect("InteropAlice", null);
+        Call aliceSession = InteropClient.awaitConnected(alice, "alice sync");
+        Call bob = connect("InteropBob", null);
+        Call bobSession = InteropClient.awaitConnected(bob, "bob sync");
+        Call superuser = connect("SuperUser", server.superuserPassword());
+        Call suSession = InteropClient.awaitConnected(superuser, "superuser sync");
         // SuperUser creates a subchannel under root; the server assigns its id.
         Mumble.ChannelState create = Mumble.ChannelState.newBuilder()
                 .setParent(0).setName("interop-room").build();
-        suSession.getTransport().send(create, HumlaTCPMessageType.ChannelState);
+        suSession.sendMessage(HumlaTCPMessageType.ChannelState, create);
         int roomId = -1;
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (roomId < 0 && System.nanoTime() < deadline) {
-            for (var e : aliceSession.getState().getValue().getServer().getChannels().entrySet()) {
+            for (var e : aliceSession.getSessionState().getValue().getServer().getChannels().entrySet()) {
                 if ("interop-room".equals(e.getValue().getName())) {
                     roomId = e.getKey();
                     break;
@@ -372,7 +371,7 @@ public class MurmurConnectTest {
         int aliceSessionId = -1;
         deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
         while (aliceSessionId < 0 && System.nanoTime() < deadline) {
-            for (var e : suSession.getState().getValue().getServer().getUsers().entrySet()) {
+            for (var e : suSession.getSessionState().getValue().getServer().getUsers().entrySet()) {
                 if ("InteropAlice".equals(e.getValue().getName())) {
                     aliceSessionId = e.getKey();
                     break;
@@ -388,8 +387,8 @@ public class MurmurConnectTest {
 
     @Test
     public void forcedTcpUsesTunnel() throws Exception {
-        HumlaClient alice = connect("InteropAlice", null, InteropClient.Voice.FORCED_TCP);
-        Session session = InteropClient.awaitConnected(alice, "alice sync");
+        Call alice = connect("InteropAlice", null, InteropClient.Voice.FORCED_TCP);
+        Call session = InteropClient.awaitConnected(alice, "alice sync");
         // Forced TCP never leaves tunnel mode: no flip to UDP while pings flow.
         InteropClient.awaitUsingUdp(session, false, "forced TCP uses tunnel");
         Thread.sleep(3000);
@@ -399,8 +398,8 @@ public class MurmurConnectTest {
 
     @Test
     public void udpEnabledUsesUdp() throws Exception {
-        HumlaClient alice = connect("InteropAlice", null, InteropClient.Voice.UDP);
-        Session session = InteropClient.awaitConnected(alice, "alice sync");
+        Call alice = connect("InteropAlice", null, InteropClient.Voice.UDP);
+        Call session = InteropClient.awaitConnected(alice, "alice sync");
         InteropClient.awaitUsingUdp(session, true, "UDP enabled");
         // A measured UDP latency proves real ping round-trips, not just the seed.
         InteropClient.awaitUdpLatency(session, "UDP pings flow");
@@ -416,15 +415,15 @@ public class MurmurConnectTest {
         // hermetic stand-in for wire-level blocking; it is equivalent at the
         // decision (an OR over the two counters), not identical, because a
         // blocked wire still lets the client send.
-        HumlaClientHandle aliceHandle = connectHandle(
+        CallHandle aliceHandle = connectHandle(
                 "InteropAlice", null, InteropClient.Voice.UDP_SILENTLY_BLOCKED);
-        HumlaClient alice = aliceHandle.getClient();
-        Session session = InteropClient.awaitConnected(alice, "alice sync");
+        Call alice = aliceHandle.getClient();
+        Call session = InteropClient.awaitConnected(alice, "alice sync");
 
         String trustStore = trustStoreForTestCert();
         ConnectTarget bobTarget = InteropClient.target(
                 server.host(), server.port(), "InteropBob", null, trustStore, false);
-        HumlaClientHandle bobHandle = InteropClient.create(InteropClient.Voice.UDP);
+        CallHandle bobHandle = InteropClient.create(InteropClient.Voice.UDP);
         open.add(bobHandle);
         InteropClient.TextWaiter waiter = InteropClient.watchText(bobHandle.getClient(), "tunnel-hello");
         bobHandle.getClient().connect(bobTarget);
@@ -461,10 +460,10 @@ public class MurmurConnectTest {
         // must land far inside the 20 s giveup window, which only the event
         // path can do (the giveup needs a zero counter AND > 20 s).
         long startNanos = System.nanoTime();
-        HumlaClientHandle aliceHandle = connectHandle(
+        CallHandle aliceHandle = connectHandle(
                 "InteropAlice", null, InteropClient.Voice.UDP_SOCKET_FAILS);
-        HumlaClient alice = aliceHandle.getClient();
-        Session session = InteropClient.awaitConnected(alice, "alice sync");
+        Call alice = aliceHandle.getClient();
+        Call session = InteropClient.awaitConnected(alice, "alice sync");
         InteropClient.awaitUsingUdp(session, false, "immediate tunnel", 10L);
         long elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
         assertTrue("tunnel switch must not wait for the 20 s giveup, took "
@@ -484,18 +483,18 @@ public class MurmurConnectTest {
         // Step 5a.4 done-when: voice from a peer over the tunnel plays
         // non-silent PCM through the shared native voice path. Both clients
         // force TCP; the sender drives the native capture entry with
-        // synthetic PCM, the send thread tunnels it, the native receive
+        // synthetic PCM, capture tunnels it, the native receive
         // parses and filters, and the test renders the shared engine.
         // No AudioRecord/AudioTrack exists on the host.
-        HumlaClientHandle receiverHandle = connectHandle(
+        CallHandle receiverHandle = connectHandle(
                 "InteropAlice", null, InteropClient.Voice.FORCED_TCP);
-        Session receiverSession = InteropClient.awaitConnected(
+        Call receiverSession = InteropClient.awaitConnected(
                 receiverHandle.getClient(), "receiver sync");
-        HumlaClientHandle senderHandle = connectHandle(
+        CallHandle senderHandle = connectHandle(
                 "InteropBob", null, InteropClient.Voice.FORCED_TCP);
-        Session senderSession = InteropClient.awaitConnected(
+        Call senderSession = InteropClient.awaitConnected(
                 senderHandle.getClient(), "sender sync");
-        final int senderId = senderSession.getState().getValue().getServer().getSelfSession();
+        final int senderId = senderSession.getSessionState().getValue().getServer().getSelfSession();
         InteropClient.awaitUser(receiverSession, "InteropBob", "receiver sees sender");
 
         // No PolicyCollector in the harness: open the native sender filter
@@ -503,13 +502,12 @@ public class MurmurConnectTest {
         // plus an open gate for the sender so its capture transmits without
         // a collector.
         final se.lublin.humla.voice.VoiceEngine receiverVoice = receiverHandle.getVoice();
-        receiverVoice.setFilterForTests(new int[0], new int[]{senderId});
+        receiverHandle.filter(new int[0], new int[]{senderId});
         final se.lublin.humla.voice.VoiceEngine senderVoice = senderHandle.getVoice();
-        senderVoice.setFilterForTests(new int[0], new int[0]);
+        senderHandle.filter(new int[0], new int[0]);
         // 30 frames of 440 Hz sine at 48 kHz: continuous mode transmits
-        // everything, so encoding needs no VAD warmup. Step 5a.4 drives the
-        // native capture entry; the send thread tunnels via InteropClient's
-        // sink and the receiver renders the shared engine.
+        // everything, so encoding needs no VAD warmup. Capture tunnels via
+        // InteropClient's sink and the receiver renders the shared engine.
         short[] sine = new short[480];
         for (int i = 0; i < sine.length; i++) {
             sine[i] = (short) (10000.0 * Math.sin(2.0 * Math.PI * 440.0 * i / 48000.0));
@@ -535,8 +533,8 @@ public class MurmurConnectTest {
         }
         assertTrue("native render must play non-silent PCM, peak=" + peak,
                 peak > 100);
-        // The sender's talk level arrives through the service-lifetime
-        // publisher fed by the shared notifier.
+        // The sender's talk level arrives through the publisher, reported
+        // by native render.
         boolean sawSender = false;
         deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (!sawSender && System.nanoTime() < deadline) {
@@ -546,13 +544,13 @@ public class MurmurConnectTest {
             }
             Thread.sleep(50);
         }
-        assertTrue("notifier must report the sender talking", sawSender);
+        assertTrue("render must report the sender talking", sawSender);
         // Both directions over the tunnel: reverse Alice -> Bob through the
         // same native path.
-        final int receiverId = receiverSession.getState().getValue().getServer().getSelfSession();
+        final int receiverId = receiverSession.getSessionState().getValue().getServer().getSelfSession();
         InteropClient.awaitUser(senderSession, "InteropAlice", "sender sees receiver");
-        senderVoice.setFilterForTests(new int[0], new int[]{receiverId});
-        receiverVoice.setFilterForTests(new int[0], new int[0]);
+        senderHandle.filter(new int[0], new int[]{receiverId});
+        receiverHandle.filter(new int[0], new int[0]);
         for (int i = 0; i < 30; i++) {
             receiverVoice.captureFrame(sine, 0, sine.length);
         }
@@ -577,27 +575,27 @@ public class MurmurConnectTest {
     public void udpVoicePlaysThroughNativeReceive() throws Exception {
         // Step 5a.4 done-when: voice from a peer over UDP plays non-silent
         // PCM through the shared native voice path. The sender drives the
-        // native capture entry with synthetic PCM; the send thread encrypts
-        // and sends on the shared socket; the native receive thread
+        // native capture entry with synthetic PCM; capture encrypts and
+        // sends on the shared socket; the native receive thread
         // decrypts, parses, and filters; the test renders the shared engine
         // directly. No AudioRecord/AudioTrack exists on the host.
-        HumlaClientHandle receiverHandle = connectHandle(
+        CallHandle receiverHandle = connectHandle(
                 "InteropAlice", null, InteropClient.Voice.UDP);
-        Session receiverSession = InteropClient.awaitConnected(
+        Call receiverSession = InteropClient.awaitConnected(
                 receiverHandle.getClient(), "receiver sync");
-        HumlaClientHandle senderHandle = connectHandle(
+        CallHandle senderHandle = connectHandle(
                 "InteropBob", null, InteropClient.Voice.UDP);
-        Session senderSession = InteropClient.awaitConnected(
+        Call senderSession = InteropClient.awaitConnected(
                 senderHandle.getClient(), "sender sync");
-        final int senderId = senderSession.getState().getValue().getServer().getSelfSession();
+        final int senderId = senderSession.getSessionState().getValue().getServer().getSelfSession();
         InteropClient.awaitUser(receiverSession, "InteropBob", "receiver sees sender");
         InteropClient.awaitUsingUdp(receiverSession, true, "receiver on UDP", 15L);
         InteropClient.awaitUsingUdp(senderSession, true, "sender on UDP", 15L);
 
         final se.lublin.humla.voice.VoiceEngine receiverVoice = receiverHandle.getVoice();
-        receiverVoice.setFilterForTests(new int[0], new int[]{senderId});
+        receiverHandle.filter(new int[0], new int[]{senderId});
         final se.lublin.humla.voice.VoiceEngine senderVoice = senderHandle.getVoice();
-        senderVoice.setFilterForTests(new int[0], new int[0]);
+        senderHandle.filter(new int[0], new int[0]);
         short[] sine = new short[480];
         for (int i = 0; i < sine.length; i++) {
             sine[i] = (short) (10000.0 * Math.sin(2.0 * Math.PI * 440.0 * i / 48000.0));
@@ -629,12 +627,12 @@ public class MurmurConnectTest {
             }
             Thread.sleep(50);
         }
-        assertTrue("notifier must report the sender talking", sawSender);
+        assertTrue("render must report the sender talking", sawSender);
         // Both directions over UDP: reverse Alice -> Bob through the same
-        // native path (sender gate already open via setFilterForTests).
-        final int receiverId = receiverSession.getState().getValue().getServer().getSelfSession();
-        senderVoice.setFilterForTests(new int[0], new int[]{receiverId});
-        receiverVoice.setFilterForTests(new int[0], new int[0]);
+        // native path (sender gate already open via filter).
+        final int receiverId = receiverSession.getSessionState().getValue().getServer().getSelfSession();
+        senderHandle.filter(new int[0], new int[]{receiverId});
+        receiverHandle.filter(new int[0], new int[0]);
         for (int i = 0; i < 30; i++) {
             receiverVoice.captureFrame(sine, 0, sine.length);
         }
@@ -663,20 +661,20 @@ public class MurmurConnectTest {
         // (desired mute wins, echo deafen closes, PTT pressed flows), so
         // here the harness drives the gate directly and asserts no audio
         // traverses, then reopens and asserts voice returns.
-        HumlaClientHandle receiverHandle = connectHandle(
+        CallHandle receiverHandle = connectHandle(
                 "InteropAlice", null, InteropClient.Voice.FORCED_TCP);
-        Session receiverSession = InteropClient.awaitConnected(
+        Call receiverSession = InteropClient.awaitConnected(
                 receiverHandle.getClient(), "receiver sync");
-        HumlaClientHandle senderHandle = connectHandle(
+        CallHandle senderHandle = connectHandle(
                 "InteropBob", null, InteropClient.Voice.FORCED_TCP);
-        Session senderSession = InteropClient.awaitConnected(
+        Call senderSession = InteropClient.awaitConnected(
                 senderHandle.getClient(), "sender sync");
-        final int senderId = senderSession.getState().getValue().getServer().getSelfSession();
+        final int senderId = senderSession.getSessionState().getValue().getServer().getSelfSession();
         InteropClient.awaitUser(receiverSession, "InteropBob", "receiver sees sender");
         final se.lublin.humla.voice.VoiceEngine receiverVoice = receiverHandle.getVoice();
-        receiverVoice.setFilterForTests(new int[0], new int[]{senderId});
+        receiverHandle.filter(new int[0], new int[]{senderId});
         final se.lublin.humla.voice.VoiceEngine senderVoice = senderHandle.getVoice();
-        senderVoice.setFilterForTests(new int[0], new int[0]);
+        senderHandle.filter(new int[0], new int[0]);
         short[] sine = new short[480];
         for (int i = 0; i < sine.length; i++) {
             sine[i] = (short) (10000.0 * Math.sin(2.0 * Math.PI * 440.0 * i / 48000.0));
@@ -700,7 +698,7 @@ public class MurmurConnectTest {
         }
         assertTrue("open gate must transmit, peak=" + peak, peak > 100);
         // Drain the burst so the mute phase starts silent: render until the
-        // inbound ring and jitter empty (no new captures during the drain).
+        // jitter buffers empty (no new captures during the drain).
         // Without this, leftover baseline voice would play into the mute
         // window and falsely trip the silence assert.
         long drainDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
@@ -711,7 +709,7 @@ public class MurmurConnectTest {
         // Mute closes the gate: terminator only, then silence. Push a closed
         // gate (transmitAllowed false) and capture; the receiver must stay
         // silent (peak <= 100) over 3 s of render.
-        senderVoice.setGateForTests(false, false);
+        senderHandle.gate(false, false);
         for (int i = 0; i < 30; i++) {
             senderVoice.captureFrame(sine, 0, sine.length);
         }
@@ -738,7 +736,7 @@ public class MurmurConnectTest {
         assertTrue("muted gate must stay silent, peak=" + mutePeak + " self=" + muteSelf, mutePeak <= 100);
         // Deafen closes the same gate (server also stops forwarding, but the
         // client-side gate is what this pins): same closed gate stays silent.
-        senderVoice.setGateForTests(false, false);
+        senderHandle.gate(false, false);
         for (int i = 0; i < 10; i++) {
             senderVoice.captureFrame(sine, 0, sine.length);
         }
@@ -762,8 +760,8 @@ public class MurmurConnectTest {
         assertTrue("deafened gate must stay silent, peak=" + deafPeak, deafPeak <= 100);
         // Push-to-talk: PTT mode with pttPressed false stays silent; pressed
         // transmits. Settings switch to PTT, gate carries pttPressed.
-        senderVoice.setSettingsForTests(se.lublin.humla.voice.InputMode.PUSH_TO_TALK, false);
-        senderVoice.setGateForTests(true, false);
+        senderHandle.pushToTalk();
+        senderHandle.gate(true, false);
         for (int i = 0; i < 10; i++) {
             senderVoice.captureFrame(sine, 0, sine.length);
         }
@@ -785,7 +783,7 @@ public class MurmurConnectTest {
             }
         }
         assertTrue("PTT idle must stay silent, peak=" + pttIdlePeak, pttIdlePeak <= 100);
-        senderVoice.setGateForTests(true, true);
+        senderHandle.gate(true, true);
         for (int i = 0; i < 30; i++) {
             senderVoice.captureFrame(sine, 0, sine.length);
         }

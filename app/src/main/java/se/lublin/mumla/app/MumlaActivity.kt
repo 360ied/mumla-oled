@@ -70,7 +70,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import se.lublin.humla.model.Server
-import se.lublin.humla.net.TlsHostnameVerifier
+import se.lublin.humla.net.HostNames
 import se.lublin.humla.protobuf.Mumble
 import se.lublin.humla.util.MumbleURLParser
 import se.lublin.mumla.BuildConfig
@@ -881,7 +881,7 @@ class MumlaActivity : BaseActivity(), AdapterView.OnItemClickListener,
 
     /** CA-valid cert for the wrong host: no Allow, no pinning — disconnect only. */
     private fun showMismatchDialog(prompt: TrustPrompt) {
-        val claimed = TlsHostnameVerifier.claimedNames(prompt.certificate)
+        val claimed = HostNames.claimedNames(prompt.certificate)
         val names = if (claimed.isEmpty()) getString(R.string.unknown) else TextUtils.join(", ", claimed)
         val layout = layoutInflater.inflate(R.layout.certificate_info, null)
         val textView = layout.findViewById<TextView>(R.id.certificate_info_text)
@@ -1096,10 +1096,7 @@ class MumlaActivity : BaseActivity(), AdapterView.OnItemClickListener,
         connectToServerWithPerm()
     }
 
-    // InlinedApi: BLUETOOTH_CONNECT (31) and POST_NOTIFICATIONS (33) are
-    // referenced below but guarded by SDK_INT; the inlined values are safe
-    // on older platforms (unknown permission strings simply check/request
-    // as denied/ignored, and the guards prevent ever reaching them).
+    // InlinedApi: POST_NOTIFICATIONS (33) is referenced below behind an SDK_INT guard.
     @SuppressLint("InlinedApi")
     fun connectToServerWithPerm() {
         if (ContextCompat.checkSelfPermission(
@@ -1117,11 +1114,7 @@ class MumlaActivity : BaseActivity(), AdapterView.OnItemClickListener,
 
         // NPE-exact: the original dereferenced mSettings unconditionally.
         val settings = mSettings ?: throw NullPointerException("mSettings")
-        // BLUETOOTH_CONNECT is an API 31+ runtime permission; below S the
-        // legacy BLUETOOTH/BLUETOOTH_ADMIN manifest grants (maxSdk 30) cover
-        // SCO routing and no runtime ask exists.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            settings.isBluetoothHeadset &&
+        if (settings.isBluetoothHeadset &&
             ContextCompat.checkSelfPermission(
                 this@MumlaActivity,
                 Manifest.permission.BLUETOOTH_CONNECT

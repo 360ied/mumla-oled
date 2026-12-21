@@ -34,17 +34,7 @@ import se.lublin.humla.state.emptySessionState
 import se.lublin.humla.voice.TalkActivity
 import se.lublin.humla.voice.TalkActivityPublisher
 
-/**
- * Talk-level tests for the service-lifetime publisher (5a.4): the native
- * notifier is the only writer, publishing remote and self atomically via
- * [TalkActivityPublisher.updateAll]; Stop clears through the same path
- * (native clears engines/rings, notifier delivers the final empty
- * snapshot). Handles read live (absent means passive).
- *
- * The step-2 stuck-indicator regression (comparing a fresh handle's
- * talkState against a new event) is structurally impossible here: nothing
- * stamps handles anymore.
- */
+/** Talk levels: the remote table replaces wholesale; absent means passive. */
 class TalkActivityPublisherTest {
 
     private fun channelMsg(id: Int, name: String, parent: Int? = null): Mumble.ChannelState {
@@ -74,18 +64,21 @@ class TalkActivityPublisherTest {
             TalkState.PASSIVE,
             flow.value.talkStateOf(2, publisher.talkActivity.value),
         )
-        publisher.updateAll(mapOf(2 to TalkState.TALKING), false)
+        publisher.setUsers(mapOf(2 to TalkState.TALKING))
+        publisher.setSelfTalking(false)
         assertEquals(
             TalkState.TALKING,
             flow.value.talkStateOf(2, publisher.talkActivity.value),
         )
-        publisher.updateAll(mapOf(2 to TalkState.SHOUTING), false)
+        publisher.setUsers(mapOf(2 to TalkState.SHOUTING))
+        publisher.setSelfTalking(false)
         assertEquals(
             TalkState.SHOUTING,
             flow.value.talkStateOf(2, publisher.talkActivity.value),
         )
         // A fresh table without the user reads passive, no event needed.
-        publisher.updateAll(emptyMap(), false)
+        publisher.setUsers(emptyMap())
+        publisher.setSelfTalking(false)
         assertEquals(
             TalkState.PASSIVE,
             flow.value.talkStateOf(2, publisher.talkActivity.value),
@@ -99,9 +92,12 @@ class TalkActivityPublisherTest {
         val job = launch(Dispatchers.Unconfined) {
             publisher.talkActivity.collect { emissions.add(it.users.toMap()) }
         }
-        publisher.updateAll(mapOf(2 to TalkState.TALKING), false)
-        publisher.updateAll(mapOf(2 to TalkState.TALKING), false)
-        publisher.updateAll(mapOf(2 to TalkState.WHISPERING), false)
+        publisher.setUsers(mapOf(2 to TalkState.TALKING))
+        publisher.setSelfTalking(false)
+        publisher.setUsers(mapOf(2 to TalkState.TALKING))
+        publisher.setSelfTalking(false)
+        publisher.setUsers(mapOf(2 to TalkState.WHISPERING))
+        publisher.setSelfTalking(false)
         job.cancel()
         // Initial + TALKING + WHISPERING: the repeated table emits nothing.
         assertEquals(3, emissions.size)
@@ -111,19 +107,19 @@ class TalkActivityPublisherTest {
     }
 
     @Test
-    fun `notifier empty snapshot clears users after talking`() {
+    fun `empty table clears users after talking`() {
         val publisher = TalkActivityPublisher()
         val flow = flowWithUser()
-        publisher.updateAll(mapOf(2 to TalkState.TALKING), true)
+        publisher.setUsers(mapOf(2 to TalkState.TALKING))
+        publisher.setSelfTalking(true)
         assertEquals(
             TalkState.TALKING,
             flow.value.talkStateOf(2, publisher.talkActivity.value),
         )
-        // Stop: native clears engines/rings and the notifier delivers the
-        // final empty snapshot (remote + self atomically); no stale entry
-        // lights the indicator (or a different user, since Murmur reuses
-        // IDs), and no Kotlin writer is involved.
-        publisher.updateAll(emptyMap(), false)
+        // Stop reports an empty table: no stale entry lights the indicator
+        // (or a different user, since Murmur reuses IDs).
+        publisher.setUsers(emptyMap())
+        publisher.setSelfTalking(false)
         assertTrue(publisher.talkActivity.value.users.isEmpty())
         assertEquals(
             TalkState.PASSIVE,
@@ -134,38 +130,27 @@ class TalkActivityPublisherTest {
     @Test
     fun `self talking toggles without touching remote`() {
         val publisher = TalkActivityPublisher()
-        publisher.updateAll(mapOf(2 to TalkState.TALKING), true)
+        publisher.setUsers(mapOf(2 to TalkState.TALKING))
+        publisher.setSelfTalking(true)
         assertTrue(publisher.talkActivity.value.selfTalking)
         assertEquals(1, publisher.talkActivity.value.users.size)
-        publisher.updateAll(mapOf(2 to TalkState.TALKING), true)
-        publisher.updateAll(mapOf(2 to TalkState.TALKING), false)
+        publisher.setUsers(mapOf(2 to TalkState.TALKING))
+        publisher.setSelfTalking(true)
+        publisher.setUsers(mapOf(2 to TalkState.TALKING))
+        publisher.setSelfTalking(false)
         assertTrue(!publisher.talkActivity.value.selfTalking)
         assertEquals(1, publisher.talkActivity.value.users.size)
     }
 
     @Test
-    fun `stop snapshot resets self talking after disconnect`() {
+    fun `stop resets self talking after disconnect`() {
         val publisher = TalkActivityPublisher()
-        // Speaking exactly at disconnect: the final notifier snapshot
-        // carries self false atomically with the emptied remote table, so
-        // true cannot survive into the next connection with no emission to
-        // correct it (a later true is a no-op dedup).
-        publisher.updateAll(mapOf(2 to TalkState.TALKING), true)
-        publisher.updateAll(emptyMap(), false)
+        // Speaking exactly at disconnect: stop reports self false, so true
+        // cannot survive into the next connection.
+        publisher.setUsers(mapOf(2 to TalkState.TALKING))
+        publisher.setSelfTalking(true)
+        publisher.setUsers(emptyMap())
+        publisher.setSelfTalking(false)
         assertEquals(TalkActivity.initial(), publisher.talkActivity.value)
-    }
-
-    @Test
-    fun `publisher exposes a single mutator`() {
-        // 5a.4 notifier-only-writer invariant: updateAll must remain the
-        // sole public mutator. A second writer (capture callback, stop
-        // clear) would resurrect the step-2 stuck-indicator class, so fail
-        // here if one is added instead of routing through the notifier.
-        val mutators = TalkActivityPublisher::class.members.filter {
-            it.name.startsWith("update") ||
-                it.name.startsWith("clear") ||
-                it.name.startsWith("set")
-        }.map { it.name }.toSet()
-        assertEquals(setOf("updateAll"), mutators)
     }
 }

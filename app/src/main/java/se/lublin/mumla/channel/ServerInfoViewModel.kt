@@ -19,19 +19,13 @@ package se.lublin.mumla.channel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import se.lublin.humla.Constants
-import se.lublin.humla.client.ClientState
-import se.lublin.humla.client.Session
 import se.lublin.humla.client.SessionStats
 import se.lublin.humla.state.ServerState
 import se.lublin.humla.state.SessionState
@@ -57,39 +51,18 @@ data class ServerInfoUiState(
  * statistics and resolved endpoint. Replaces the fragment's 1 Hz polling
  * executor and main-thread handler: every value is a flow emission.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class ServerInfoViewModel(
-    clientState: StateFlow<ClientState>,
+    stats: StateFlow<SessionStats?>,
     sessionState: StateFlow<SessionState>,
 ) : ViewModel() {
 
-    /** The parts that exist only while a session lives. */
-    private data class LiveSession(
-        val stats: SessionStats,
-        val host: String,
-        val port: Int,
-    )
-
-    private val live: Flow<LiveSession?> = clientState
-        .map { (it as? ClientState.Connected)?.session }
-        .distinctUntilChanged()
-        .flatMapLatest { session: Session? ->
-            if (session == null) {
-                flowOf(null)
-            } else {
-                session.stats.map { stats ->
-                    LiveSession(stats, session.transport.remoteHost, session.transport.remotePort)
-                }
-            }
-        }
-
     val state: StateFlow<ServerInfoUiState> = combine(
         sessionState.map { it.server }.distinctUntilChanged(),
-        live,
+        stats,
     ) { server, current -> uiState(server, current) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ServerInfoUiState())
 
-    private fun uiState(server: ServerState, live: LiveSession?): ServerInfoUiState {
+    private fun uiState(server: ServerState, live: SessionStats?): ServerInfoUiState {
         val info = server.info
         // Today's release formatting: an explicit release string wins, then
         // the (v2-encoded) protocol version; unknown stays unknown pre-sync.
@@ -100,13 +73,13 @@ class ServerInfoViewModel(
             release = release,
             osName = info.os,
             osVersion = info.osVersion,
-            tcpLatencyMicros = live?.stats?.tcpLatencyMicros,
-            udpLatencyMicros = live?.stats?.udpLatencyMicros,
+            tcpLatencyMicros = live?.tcpLatencyMicros,
+            udpLatencyMicros = live?.udpLatencyMicros,
             host = live?.host,
             port = live?.port,
             codecName = if (info.opus) "Opus" else null,
             maxBandwidth = info.maxBandwidth,
-            currentBandwidth = live?.stats?.currentBandwidth,
+            currentBandwidth = live?.currentBandwidth,
         )
     }
 }

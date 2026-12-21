@@ -101,7 +101,7 @@ android {
         // above still sets the test package. Add testNamespace if AGP 9
         // starts warning on the missing key.
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        minSdkVersion 30
+        minSdkVersion 31
         targetSdk 36
 
         ndk {

@@ -27,16 +27,10 @@ import kotlinx.coroutines.flow.update
 import se.lublin.humla.model.TalkState
 
 /**
- * Service-lifetime remote and self talk levels (step 5a.4: the native
- * notifier is the only writer, publishing remote and self atomically).
+ * Remote and self talk levels for the service lifetime. [users] holds
+ * every remote session currently talking; absence means passive.
  *
- * Talk state travels as levels, never events: [users] holds every
- * currently talking remote session, and absence means passive, so a slow
- * reader sees a newer table, never a contradiction or a gap. See
- * docs/target-architecture/voice.md#outputs.
- *
- * Android-free, so the mapping and the immutability walk run in plain JVM
- * tests.
+ * Android-free, so the mapping runs in plain JVM tests.
  */
 data class TalkActivity(
     val selfTalking: Boolean,
@@ -51,27 +45,20 @@ data class TalkActivity(
 }
 
 /**
- * Production publisher for [TalkActivity]. Owned by the runtime (one
- * instance for the service lifetime, so subscribers never sit on a dead
- * flow); fed only by the native notifier via [updateAll] (remote levels
- * plus self-talking in one atomic write). Session Stop clears through the
- * same path: native clears the engines/rings and the notifier delivers the
- * final empty snapshot — no Kotlin writer touches this flow.
+ * Owns [TalkActivity]. The native engine reports the remote table from the
+ * render callback and self talk from the capture callback; session stop
+ * reports an empty table and self false through the same calls.
  */
 class TalkActivityPublisher {
     private val _talkActivity = MutableStateFlow(TalkActivity.initial())
     val talkActivity: StateFlow<TalkActivity> = _talkActivity.asStateFlow()
 
-    /**
-     * Single-writer update from 5a.4: the notifier is the only writer of
-     * talkActivity, publishing remote levels and self-talking together so
-     * collectors never observe a half-applied snapshot.
-     */
-    fun updateAll(users: Map<Int, TalkState>, selfTalking: Boolean) {
+    fun setUsers(users: Map<Int, TalkState>) {
         val persistent = users.toPersistentMap()
-        _talkActivity.update { current ->
-            if (current.users == persistent && current.selfTalking == selfTalking) current
-            else current.copy(users = persistent, selfTalking = selfTalking)
-        }
+        _talkActivity.update { if (it.users == persistent) it else it.copy(users = persistent) }
+    }
+
+    fun setSelfTalking(talking: Boolean) {
+        _talkActivity.update { if (it.selfTalking == talking) it else it.copy(selfTalking = talking) }
     }
 }

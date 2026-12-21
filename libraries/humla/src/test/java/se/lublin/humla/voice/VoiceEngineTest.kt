@@ -21,23 +21,26 @@ import com.google.protobuf.ByteString
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.collections.immutable.toPersistentSet
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Test
+import se.lublin.humla.client.CryptCounts
 import se.lublin.humla.interop.NoUdpVoice
 import se.lublin.humla.model.TalkState
 import se.lublin.humla.net.CryptKeys
 import se.lublin.humla.net.UdpFormat
-import se.lublin.humla.net.VoiceCommand
+import se.lublin.humla.net.ProtobufMessages
+import se.lublin.humla.net.VoiceEvent
+import se.lublin.humla.net.VoiceLink
 
 /**
- * Facade tests for step 5a.3b with an injected fake engine (no native
- * library): lifecycle ordering, route following, send routing, policy
- * push, removal delegation, talk mapping, and status.
+ * VoiceEngine with a fake native engine: start and stop, the UDP switch,
+ * policy and settings pushes, the talk table, and native failure.
  */
 class VoiceEngineTest {
     internal class FakeEngineNative : EngineNative {
@@ -53,7 +56,7 @@ class VoiceEngineTest {
         var settingsHalfDuplex = false
         var voiceRouteUdp = false
         var rnnoiseModel: ByteArray? = null
-        var enqueuedPings = mutableListOf<Long>()
+        val sentPings = mutableListOf<Long>()
         var capturedFrames = 0
         var keys: Triple<ByteArray, ByteArray, ByteArray>? = null
         var decryptIv: ByteArray? = null
@@ -65,7 +68,6 @@ class VoiceEngineTest {
         val tunnelled = mutableListOf<ByteArray>()
         val removed = mutableListOf<Int>()
         var cryptStats = intArrayOf(1, 2, 3, 4)
-        var droppedOutbound = 0L
         var destroyed = false
         // Step 5b stream calls, shared with the route-following tests.
         val streamOpens = mutableListOf<Pair<Int, Int>>()
@@ -105,8 +107,8 @@ class VoiceEngineTest {
             return true
         }
 
-        override fun enqueuePing(timestampMicros: Long): Boolean {
-            enqueuedPings.add(timestampMicros)
+        override fun sendPing(timestampMicros: Long): Boolean {
+            sentPings.add(timestampMicros)
             return true
         }
 
@@ -144,9 +146,8 @@ class VoiceEngineTest {
             return true
         }
 
-        override fun pushRemoveUser(session: Int): Boolean {
+        override fun removeUser(session: Int) {
             removed.add(session)
-            return true
         }
 
         override fun render(out: ShortArray?, offset: Int, length: Int): Int = 0
@@ -170,10 +171,6 @@ class VoiceEngineTest {
         override fun closeStreams() {
             streamCloses++
         }
-        override fun lastDroppedInbound(): Long = 0
-        override fun lastDroppedTunnel(): Long = 0
-        override fun lastDroppedJitter(): Long = 0
-        override fun lastDroppedOutbound(): Long = droppedOutbound
         override fun getStats(): IntArray = cryptStats
         override fun destroy() {
             destroyed = true
@@ -199,40 +196,58 @@ class VoiceEngineTest {
 
     private fun protobufFormat() = UdpFormat.PROTOBUF
 
+    private fun policy(bitrate: Int = 40000, fpp: Int = 2, transmit: Boolean = true) = VoicePolicy(
+        transmitAllowed = transmit,
+        pttPressed = false,
+        voiceTarget = 0,
+        bitrate = bitrate,
+        framesPerPacket = fpp,
+        locallyMuted = setOf(7).toPersistentSet(),
+        knownSessions = setOf(7, 8).toPersistentSet(),
+    )
+
     @Test
-    fun `start resets installs keys and opens socket when routed`() {
+    fun `start resets, installs keys, and stays on the tunnel`() {
         val fake = FakeEngineNative()
         val engine = newEngine(fake)
-        engine.submit(VoiceCommand.SetVoiceRoute(true))
-        // No endpoint yet: route alone opens nothing.
-        assertTrue(fake.started.isEmpty())
-        engine.submit(VoiceCommand.Start("example.org", 64738, keys(), protobufFormat()))
+        engine.start("example.org", 64738, protobufFormat(), keys())
         assertEquals(1, fake.formatUdp)
         assertEquals(1, fake.resetCalls)
+        assertArrayEquals(ByteArray(16) { 1 }, fake.keys!!.first)
+        assertFalse(fake.voiceRouteUdp)
+        assertTrue(fake.started.isEmpty())
+        engine.setUdp(true)
+        assertTrue(fake.voiceRouteUdp)
         assertEquals(listOf("example.org" to 64738), fake.started)
-        assertTrue(engine.status.value.running)
     }
 
     @Test
-    fun `stop resets route and closes socket`() {
+    fun `stop closes the socket and a late switch to UDP opens nothing`() {
         val fake = FakeEngineNative()
         val engine = newEngine(fake)
-        engine.startVoice("example.org", 64738, protobufFormat(), keys())
-        engine.submit(VoiceCommand.SetVoiceRoute(true))
-        assertEquals(1, fake.started.size)
-        engine.stopVoice()
+        engine.start("example.org", 64738, protobufFormat(), keys())
+        engine.setUdp(true)
+        engine.stop()
         assertEquals(1, fake.stopCalls)
-        assertFalse(engine.status.value.running)
-        // A late route push after stop opens nothing.
-        engine.submit(VoiceCommand.SetVoiceRoute(true))
+        engine.setUdp(true)
         assertEquals(1, fake.started.size)
+    }
+
+    @Test
+    fun `a second start stops the first session`() {
+        val fake = FakeEngineNative()
+        val engine = newEngine(fake)
+        engine.start("example.org", 64738, protobufFormat(), keys())
+        engine.start("other.example", 64739, protobufFormat(), keys())
+        assertEquals(1, fake.stopCalls)
+        assertEquals(2, fake.resetCalls)
     }
 
     @Test
     fun `queueTunnelled and removeUser delegate native`() {
         val fake = FakeEngineNative()
         val engine = newEngine(fake)
-        engine.startVoice("example.org", 64738, protobufFormat(), keys())
+        engine.start("example.org", 64738, protobufFormat(), keys())
         engine.queueTunnelled(byteArrayOf(9, 9, 9))
         engine.removeUser(42)
         assertEquals(1, fake.tunnelled.size)
@@ -240,43 +255,62 @@ class VoiceEngineTest {
     }
 
     @Test
-    fun `sendPing enqueues native ping when UDP`() {
+    fun `pings go out only on UDP`() {
         val fake = FakeEngineNative()
         val engine = newEngine(fake)
-        engine.startVoice("example.org", 64738, protobufFormat(), keys())
-        engine.submit(VoiceCommand.SetVoiceRoute(true))
-        engine.submit(VoiceCommand.SendPing(12345L))
-        assertEquals(listOf(12345L), fake.enqueuedPings)
+        engine.start("example.org", 64738, protobufFormat(), keys())
+        engine.sendPing(1L)
+        engine.setUdp(true)
+        engine.sendPing(12345L)
+        assertEquals(listOf(12345L), fake.sentPings)
     }
 
     @Test
-    fun `setPolicy pushes muted and known lists`() {
+    fun `failed socket open reports UDP unavailable`() {
+        val fake = FakeEngineNative().also { it.startOk = false }
+        val engine = newEngine(fake)
+        var unavailable = 0
+        engine.listener = object : VoiceLink.Listener {
+            override fun onUdpPing(timestampMicros: Long, serverVersionV2: Long?, maxBandwidth: Int?) = Unit
+            override fun onCryptResyncNeeded() = Unit
+            override fun onUdpUnavailable() {
+                unavailable++
+            }
+        }
+        engine.start("example.org", 64738, protobufFormat(), keys())
+        engine.setUdp(true)
+        assertEquals(1, unavailable)
+    }
+
+    @Test
+    fun `policy pushes the filter and gate, and sets the bandwidth`() {
         val fake = FakeEngineNative()
         val engine = newEngine(fake)
-        engine.startVoice("example.org", 64738, protobufFormat(), keys())
-        engine.setPolicy(
-            VoicePolicy(
-                transmitAllowed = true,
-                pttPressed = false,
-                voiceTarget = 0,
-                bitrate = 40000,
-                framesPerPacket = 2,
-                locallyMuted = setOf(7).toPersistentSet(),
-                knownSessions = setOf(7, 8).toPersistentSet(),
-            )
-        )
+        engine.start("example.org", 64738, protobufFormat(), keys())
+        engine.setPolicy(policy(bitrate = 16000, fpp = 4, transmit = false))
         assertArrayEquals(intArrayOf(7), fake.muted)
         assertArrayEquals(intArrayOf(7, 8), fake.known!!.sortedArray())
+        assertFalse(fake.gateTransmit)
+        assertEquals(16000, fake.gateBitrate)
+        assertEquals(4, fake.gateFpp)
+        // The effective (server-capped) values, not the raw targets.
+        assertEquals(ProtobufMessages.calculateAudioBandwidth(16000, 4), engine.bandwidth())
+    }
+
+    @Test
+    fun `policy set before start reaches native on start`() {
+        val fake = FakeEngineNative()
+        val engine = newEngine(fake)
+        engine.setPolicy(policy())
+        engine.start("example.org", 64738, protobufFormat(), keys())
         assertTrue(fake.gateTransmit)
-        assertEquals(40000, fake.gateBitrate)
-        assertEquals(2, fake.gateFpp)
     }
 
     @Test
     fun `setSettings pushes native capture settings`() {
         val fake = FakeEngineNative()
         val engine = newEngine(fake)
-        engine.startVoice("example.org", 64738, protobufFormat(), keys())
+        engine.start("example.org", 64738, protobufFormat(), keys())
         engine.setSettings(
             VoiceSettings(
                 inputMode = InputMode.PUSH_TO_TALK,
@@ -294,19 +328,14 @@ class VoiceEngineTest {
     }
 
     @Test
-    fun `talk snapshot maps ordinals and drops unknown`() {
+    fun `talk table maps ordinals and drops unknown`() {
         val publisher = TalkActivityPublisher()
         val engine = VoiceEngine(
             talkPublisher = publisher,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
             engineFactory = { FakeEngineNative() },
         )
-        engine.onTalkSnapshot(
-            intArrayOf(1, 2, 3, 4, 5),
-            intArrayOf(0, 1, 3, 2, 99),
-            0L, 0L, 0L,
-            false,
-        )
+        engine.onTalk(intArrayOf(1, 2, 3, 4, 5), intArrayOf(0, 1, 3, 2, 99))
         val users = publisher.talkActivity.value.users
         assertEquals(TalkState.TALKING, users[1])
         assertEquals(TalkState.SHOUTING, users[2])
@@ -314,126 +343,52 @@ class VoiceEngineTest {
         // PASSIVE (2) and unknown ordinals never insert: absence is passive.
         assertFalse(users.containsKey(4))
         assertFalse(users.containsKey(5))
-        engine.onTalkSnapshot(intArrayOf(), intArrayOf(), 0L, 0L, 0L, false)
+        engine.onTalk(intArrayOf(), intArrayOf())
         assertTrue(publisher.talkActivity.value.users.isEmpty())
-        engine.onTalkSnapshot(intArrayOf(), intArrayOf(), 0L, 0L, 0L, true)
+        engine.onSelfTalking(true)
         assertTrue(publisher.talkActivity.value.selfTalking)
+    }
+
+    @Test
+    fun `a failing tunnel sink drops the frame`() {
+        val engine = VoiceEngine(
+            tunnelSink = { throw IllegalStateException("queue full") },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            engineFactory = { FakeEngineNative() },
+        )
         engine.onTunnelPacket(byteArrayOf(1, 2, 3))
     }
 
     @Test
-    fun `status carries running and native crypt counts`() {
+    fun `localCrypt reads the native counts`() {
         val fake = FakeEngineNative()
         fake.cryptStats = intArrayOf(11, 12, 13, 14)
         val engine = newEngine(fake)
-        engine.startVoice("example.org", 64738, protobufFormat(), keys())
-        val status = engine.status.value
-        assertTrue(status.running)
-        assertEquals(11, status.localCrypt.good)
-        assertEquals(12, status.localCrypt.late)
-        assertEquals(13, status.localCrypt.lost)
-        assertEquals(14, status.localCrypt.resync)
+        engine.start("example.org", 64738, protobufFormat(), keys())
+        assertEquals(CryptCounts(11, 12, 13, 14), engine.localCrypt())
     }
 
     @Test
-    fun `native creation failure reports PipelineError without dead voice`() {
-        val engine = VoiceEngine(
-            talkPublisher = TalkActivityPublisher(),
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
-            engineFactory = { throw RuntimeException("no lib") },
-        )
-        // Creation runs on the control thread, so there is no synchronous
-        // throw (the old inline contract died with caller-thread creation).
-        // The failure maps to PipelineError plus status, and the session is
-        // left stopped rather than half-started: loud, without dead voice.
-        engine.startVoice("example.org", 64738, protobufFormat(), keys())
-        assertEquals("voice engine unavailable", engine.status.value.lastError)
-        assertFalse(engine.status.value.running)
+    fun `native creation failure reports PipelineError and starts nothing`() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val engine = VoiceEngine(scope = scope, engineFactory = { throw RuntimeException("no lib") })
+        val events = mutableListOf<VoiceEvent>()
+        scope.launch { engine.events.collect { events.add(it) } }
+        engine.start("example.org", 64738, protobufFormat(), keys())
+        engine.setUdp(true)
+        assertEquals(listOf(VoiceEvent.PipelineError("voice engine unavailable")), events)
+        assertEquals(CryptCounts.zero(), engine.localCrypt())
+        scope.cancel()
     }
 
     @Test
-    fun `start without UDP route fixes format without opening socket`() {
-        val fake = FakeEngineNative()
-        val engine = newEngine(fake)
-        engine.startVoice("example.org", 64738, protobufFormat(), keys())
-        engine.submit(VoiceCommand.SetVoiceRoute(false))
-        assertTrue(engine.status.value.running)
-        assertTrue(fake.started.isEmpty())
-        assertEquals(1, fake.formatUdp)
-        // Session start drains stale state like Start (notifier restart).
-        assertEquals(1, fake.resetCalls)
-    }
-
-    @Test
-    fun `duplicate healthy Start is a no-op, changed Start restarts`() {
-        val fake = FakeEngineNative()
-        val engine = newEngine(fake)
-        val keys = keys()
-        val format = protobufFormat()
-        engine.submit(VoiceCommand.Start("example.org", 64738, keys, format))
-        assertEquals(1, fake.resetCalls)
-        // Identical healthy Start: dropped before reset, capture untouched.
-        engine.submit(VoiceCommand.Start("example.org", 64738, keys, format))
-        assertEquals(1, fake.resetCalls)
-        // Changed endpoint: live state torn down first, then a full Start.
-        engine.submit(VoiceCommand.Start("other.example", 64739, keys, format))
-        assertEquals(2, fake.resetCalls)
-    }
-
-    @Test
-    fun `failed socket Start retries on identical resubmit`() {
-        val fake = FakeEngineNative().also { it.startOk = false }
-        val engine = newEngine(fake)
-        val keys = keys()
-        val format = protobufFormat()
-        engine.submit(VoiceCommand.SetVoiceRoute(true))
-        engine.submit(VoiceCommand.Start("example.org", 64738, keys, format))
-        assertEquals(1, fake.started.size)
-        // Unhealthy session: the identical retry must proceed (tear down
-        // and re-drive the socket open), not skip as a duplicate.
-        engine.submit(VoiceCommand.Start("example.org", 64738, keys, format))
-        assertEquals(2, fake.resetCalls)
-        assertEquals(2, fake.started.size)
-    }
-
-    @Test
-    fun `blocked voice drops switchback to UDP`() {
+    fun `blocked voice drops the switch to UDP`() {
         val fake = FakeEngineNative()
         val engine = newEngine(fake)
         val blocked = NoUdpVoice(engine, reportSocketFailure = false)
-        blocked.startVoice("example.org", 64738, protobufFormat(), keys())
+        blocked.start("example.org", 64738, protobufFormat(), keys())
+        blocked.setUdp(true)
         assertTrue(fake.started.isEmpty())
         assertFalse(fake.voiceRouteUdp)
-        // A later transport switch-to-UDP must not open the socket.
-        blocked.submit(VoiceCommand.SetVoiceRoute(true))
-        assertTrue(fake.started.isEmpty())
-        assertFalse(fake.voiceRouteUdp)
-    }
-
-    @Test
-    fun `setPolicy refreshes status from effective policy`() {
-        // Bandwidth source pin: status bitrate/FPP follow the effective
-        // (server-cap-applied) policy, not the raw targets, so
-        // getCurrentBandwidth via stats reports the degraded values.
-        val fake = FakeEngineNative()
-        val engine = newEngine(fake)
-        engine.startVoice("example.org", 64738, protobufFormat(), keys())
-        engine.setPolicy(
-            VoicePolicy(
-                transmitAllowed = false,
-                pttPressed = false,
-                voiceTarget = 0,
-                bitrate = 16000,
-                framesPerPacket = 4,
-                locallyMuted = emptySet<Int>().toPersistentSet(),
-                knownSessions = emptySet<Int>().toPersistentSet(),
-            )
-        )
-        // Unconfined scope: the control-thread publish already ran.
-        assertFalse(fake.gateTransmit)
-        assertEquals(16000, fake.gateBitrate)
-        assertEquals(4, fake.gateFpp)
-        assertEquals(16000, engine.status.value.bitrate)
-        assertEquals(4, engine.status.value.framesPerPacket)
     }
 }

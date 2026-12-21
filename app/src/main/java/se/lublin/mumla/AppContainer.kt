@@ -220,18 +220,17 @@ open class AppContainer(
         override fun talkActivity(): StateFlow<TalkActivity> = runtime.talkActivity
     }
 
-    // Intent functions: features take functions, never the client itself.
-    private fun currentSession() = runtime.client.currentSession.value
-    private val setPtt: (Boolean) -> Unit = { currentSession()?.setPtt(it) }
-    private val togglePtt: () -> Unit = { currentSession()?.togglePtt() }
-    private val isTalking: () -> Boolean =
-        { currentSession()?.state?.value?.local?.pttPressed ?: false }
+    // Intent functions: features take functions, never the call itself.
+    private val call get() = runtime.call
+    private val setPtt: (Boolean) -> Unit = { call.setPtt(it) }
+    private val togglePtt: () -> Unit = { call.togglePtt() }
+    private val isTalking: () -> Boolean = { runtime.sessionState.value.local.pttPressed }
     private val setSelfMuteDeaf: (Boolean, Boolean) -> Unit =
-        { muted, deafened -> currentSession()?.setSelfMuteDeaf(muted, deafened) }
-    private val requestTexture: (Int) -> Unit = { currentSession()?.requestTexture(it) }
+        { muted, deafened -> call.setSelfMuteDeaf(muted, deafened) }
+    private val requestTexture: (Int) -> Unit = { call.requestTexture(it) }
 
     private fun toggleSelfMute(): Boolean? {
-        if (runtime.client.state.value !is ClientState.Connected) return null
+        if (runtime.call.state.value !is ClientState.Connected) return null
         val self = runtime.sessionState.value.server.self ?: return null
         val muted = !self.selfMuted
         setSelfMuteDeaf(muted, self.selfDeafened && muted)
@@ -239,7 +238,7 @@ open class AppContainer(
     }
 
     private fun toggleDeafen() {
-        if (runtime.client.state.value !is ClientState.Connected) return
+        if (runtime.call.state.value !is ClientState.Connected) return
         val self = runtime.sessionState.value.server.self ?: return
         val deafened = !self.selfDeafened
         setSelfMuteDeaf(deafened, deafened)
@@ -261,14 +260,14 @@ open class AppContainer(
         }
         override fun onDeafenToggled() = toggleDeafen()
         override fun onOverlayToggled() = overlay.setShown(!overlay.isShown())
-        override fun onCancelReconnect() = runtime.client.cancelReconnect()
-        override fun onDisconnect() = runtime.client.disconnect()
+        override fun onCancelReconnect() = runtime.call.cancelReconnect()
+        override fun onDisconnect() = runtime.call.disconnect()
     }
 
     // Features: built once, started with appScope, never closed.
     open val chatLog: ChatLogFeature = ChatLogFeature(
         context = context,
-        clientState = runtime.client.state,
+        clientState = runtime.call.state,
         events = runtime.events,
         voiceEvents = runtime.voiceEvents,
         appLog = appLog,
@@ -277,7 +276,7 @@ open class AppContainer(
 
     open val connectionNotification = ConnectionNotificationFeature(
         context = context,
-        clientState = runtime.client.state,
+        clientState = runtime.call.state,
         sessionState = runtime.sessionState,
         events = runtime.events,
         talkActivity = runtime.talkActivity,
@@ -289,7 +288,7 @@ open class AppContainer(
 
     open val messageNotifications = MessageNotificationsFeature(
         events = runtime.events,
-        clientState = runtime.client.state,
+        clientState = runtime.call.state,
         settings = settingsSnapshot,
         platform = featurePlatform,
     )
@@ -297,7 +296,7 @@ open class AppContainer(
     open val tts = TextToSpeechFeature(
         context = context,
         events = runtime.events,
-        clientState = runtime.client.state,
+        clientState = runtime.call.state,
         sessionState = runtime.sessionState,
         speech = speech,
         settings = settingsSnapshot,
@@ -306,7 +305,7 @@ open class AppContainer(
     )
 
     open val pttSounds = PttSoundsFeature(
-        clientState = runtime.client.state,
+        clientState = runtime.call.state,
         talkActivity = runtime.talkActivity,
         routeState = runtime.routeState,
         settings = settingsSnapshot,
@@ -315,7 +314,7 @@ open class AppContainer(
 
     open val talkKeysFeature = TalkKeysFeature(
         talkKeys = talkKeys,
-        clientState = runtime.client.state,
+        clientState = runtime.call.state,
         settings = settingsSnapshot,
         setPtt = setPtt,
         togglePtt = togglePtt,
@@ -323,7 +322,7 @@ open class AppContainer(
     )
 
     open val hotCorner = HotCornerFeature(
-        clientState = runtime.client.state,
+        clientState = runtime.call.state,
         talkActivity = runtime.talkActivity,
         configuration = configuration,
         settings = settingsSnapshot,
@@ -332,7 +331,7 @@ open class AppContainer(
     )
 
     open val overlay = OverlayFeature(
-        clientState = runtime.client.state,
+        clientState = runtime.call.state,
         sessionState = runtime.sessionState,
         talkActivity = runtime.talkActivity,
         configuration = configuration,
@@ -343,14 +342,14 @@ open class AppContainer(
     )
 
     open val proximity = ProximityFeature(
-        clientState = runtime.client.state,
+        clientState = runtime.call.state,
         routeState = runtime.routeState,
         settings = settingsSnapshot,
         platform = featurePlatform,
     )
 
     open val talkBroadcast = TalkBroadcastFeature(
-        clientState = runtime.client.state,
+        clientState = runtime.call.state,
         settings = settingsSnapshot,
         platform = featurePlatform,
         setPtt = setPtt,
@@ -373,7 +372,7 @@ open class AppContainer(
     )
 
     open val reconnectNotice = ReconnectNoticeFeature(
-        clientState = runtime.client.state,
+        clientState = runtime.call.state,
         settings = settingsSnapshot,
         platform = featurePlatform,
     )
@@ -397,7 +396,7 @@ open class AppContainer(
     }
 
     open fun connect(target: ConnectTarget) {
-        val client = runtime.client
+        val client = runtime.call
         serviceWaiter?.cancel()
         val priorFailed = client.state.value as? ClientState.Failed
         serviceWaiter = appScope.launch {

@@ -21,17 +21,11 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Handler
-import android.os.HandlerThread
-import android.os.Looper
 import android.util.Log
 import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.android.asCoroutineDispatcher
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -44,24 +38,20 @@ import kotlinx.coroutines.launch
 import se.lublin.humla.audio.AudioPlatform
 import se.lublin.humla.audio.ScoLink
 import se.lublin.humla.client.RouteLifecycle
-import se.lublin.humla.client.checkNotMainThread
 
 /**
- * Target route controller. Runs on, and owns the lifetime of, the route
- * thread ([RouteThread]), publishes
- * RouteState and events, and keeps a private route-session counter for
- * stale-event checks. See docs/target-architecture/route.md.
- *
- * All funnel work runs on the route dispatcher. Submit is non-blocking.
- * Voice follows state; route never waits for voice.
+ * Audio route for the call: voice mode, the SCO link, and which stream
+ * profile voice opens. Confined to the call thread: the call invokes the
+ * session hooks directly, and device, SCO, preference, and timer events all
+ * arrive on the same thread. Publishes [state], [events], and whether the
+ * media route is active for the UI.
  */
 internal class RouteControl(
     private val platform: AudioPlatform,
     private val sco: ScoLink?,
-    prefs: Flow<RoutePreferences>,
+    private val prefs: Flow<RoutePreferences>,
     private val scope: CoroutineScope,
     private val deviceHandler: Handler,
-    private val ownedThread: RouteThread? = null,
 ) : RouteLifecycle {
     companion object {
         internal const val TAG = "RouteControl"
@@ -79,61 +69,6 @@ internal class RouteControl(
         fun computeVoiceRoute(scoActive: Boolean, mediaDevicesPresent: Boolean): Boolean {
             return scoActive || !mediaDevicesPresent
         }
-
-        // The route thread: a HandlerThread named route, exposed as the
-        // handler, executor, and dispatcher its users need. Lives here
-        // because the controller is the boundary file that owns it (see
-        // docs/target-architecture/enforcement.md).
-        private fun startThread(): RouteThread {
-            val thread = HandlerThread("route")
-            thread.start()
-            val looper = thread.looper
-            val handler = Handler(looper)
-            return RouteThread(
-                handler = handler,
-                executor = java.util.concurrent.Executor { r -> handler.post(r) },
-                // The looper dispatcher route.md specifies: delay() posts to
-                // the route looper, so timers never leave the route thread.
-                dispatcher = handler.asCoroutineDispatcher("route"),
-                isCurrentCheck = { Looper.myLooper() == looper },
-                ownedThread = thread,
-            )
-        }
-
-        /**
-         * Production factory: starts the route thread, builds the SCO link
-         * on it through [scoFactory] with a listener that reports to this
-         * controller, and builds the controller on the same thread. The
-         * controller owns both: `close()` destroys the link and then quits
-         * the thread, so the thread never leaves this class, the link cannot
-         * be given a different one, and the caller needs no reference back
-         * to the controller. [scoFactory] returns null when there is no link.
-         * Tests of the decision logic use the primary constructor directly
-         * with a TestScope and a mock handler.
-         */
-        fun create(
-            platform: AudioPlatform,
-            scoFactory: (RouteThread, ScoLink.Listener) -> ScoLink?,
-            prefs: Flow<RoutePreferences>,
-            appScope: CoroutineScope,
-        ): RouteControl {
-            val thread = startThread()
-            // The link needs its listener before the controller exists, and
-            // the controller needs the link. The link only calls back once
-            // the controller has started it, from a command posted to the
-            // route thread after `control` is set.
-            lateinit var control: RouteControl
-            val listener = object : ScoLink.Listener {
-                override fun onScoConnected() = control.onScoConnected()
-                override fun onScoDisconnected() = control.onScoDisconnected()
-                override fun onScoFailed(reason: String?) = control.onScoFailed(reason)
-            }
-            val sco = scoFactory(thread, listener)
-            val parentJob = appScope.coroutineContext[Job]
-            val routeScope = CoroutineScope(SupervisorJob(parentJob) + thread.dispatcher)
-            control = RouteControl(platform, sco, prefs, routeScope, thread.handler, thread)
-            return control
-        }
     }
 
     private val _state: MutableStateFlow<RouteState> = MutableStateFlow(RouteState.Idle)
@@ -142,99 +77,57 @@ internal class RouteControl(
     private val _events = MutableSharedFlow<RouteEvent>(extraBufferCapacity = 64)
     val events: SharedFlow<RouteEvent> = _events.asSharedFlow()
 
-    private val routeSessionCounter = java.util.concurrent.atomic.AtomicInteger(0)
     private var hasSession = false
-
-    // Route thread only, like hasSession and settleAttempts: every reader and
-    // writer runs on the route dispatcher (the prefs collector, commands, and
-    // link callbacks all hop there).
     private var scoRequested = false
     // No cached "SCO route active" flag: the decision samples the link (see
     // readFacts), because a callback-fed copy goes stale on every stop this
     // controller performs itself (ScoLink.stop() reports nothing back).
-    // Atomic because isMediaRouteActive is read off the route thread.
-    private val appliedRoute = java.util.concurrent.atomic.AtomicReference(AppliedRoute.VOICE_HANDSET)
+    private var appliedRoute = AppliedRoute.VOICE_HANDSET
+    private val _mediaRouteActive = MutableStateFlow(false)
     private var modeHold: ModeHold = ModeHold.Released
 
     private var settleAttempts: Int = 0
     private var debounceJob: Job? = null
     private var settleJob: Job? = null
 
-    private val destroyed = java.util.concurrent.atomic.AtomicBoolean(false)
     private var deviceCallback: AudioDeviceCallback? = null
 
-    private val prefsFlow: Flow<RoutePreferences> = prefs
-
-    internal fun shouldDropStaleEvent(captured: Int): Boolean {
-        return destroyed.get() || captured != routeSessionCounter.get()
+    /** The SCO link reports here, on the call thread. */
+    val scoListener = object : ScoLink.Listener {
+        override fun onScoConnected() = post { if (hasSession) onScoLinkChanged(true) }
+        override fun onScoDisconnected() = post { if (hasSession) onScoLinkChanged(false) }
+        override fun onScoFailed(reason: String?) = post { handleScoFailed(reason) }
     }
 
-    fun submit(command: RouteCommand) {
-        scope.launch {
-            // Commands are never epoch-gated: SessionStarted/SessionEnded
-            // sequence the session, and dropping Ended on a counter race
-            // strands Ready (spec any->Idle). Stale device/SCO/callback
-            // paths keep their own epoch guards; teardown is terminal.
-            if (destroyed.get()) return@launch
-            handleCommand(command)
-        }
+    // Posted, never inline: a link callback can fire inside our own start().
+    private fun post(block: () -> Unit) {
+        scope.launch { block() }
     }
 
-    override fun sessionStarted() {
-        submit(RouteCommand.SessionStarted)
+    override fun sessionStarted() = onSessionStarted()
+
+    override fun sessionEnded() = onSessionEnded()
+
+    fun retrySco() = post { onRetrySco() }
+
+    private fun setApplied(route: AppliedRoute) {
+        appliedRoute = route
+        _mediaRouteActive.value = route == AppliedRoute.MEDIA
     }
 
-    override fun sessionEnded() {
-        submit(RouteCommand.SessionEnded)
-    }
-
-    fun retrySco() {
-        submit(RouteCommand.RetrySco)
-    }
-
-    private fun handleCommand(command: RouteCommand) {
-        when (command) {
-            is RouteCommand.SessionStarted -> onSessionStarted()
-            is RouteCommand.SessionEnded -> onSessionEnded()
-            is RouteCommand.RetrySco -> onRetrySco()
-        }
-    }
-
+    /** Starts listening for devices and preferences; called once. */
     fun start() {
         scope.launch {
+            setApplied(if (queryMediaDevicesPresent()) AppliedRoute.MEDIA else AppliedRoute.VOICE_HANDSET)
             registerDeviceListener()
             try {
-                prefsFlow.collect { p ->
+                prefs.collect { p ->
                     onPrefsChanged(p.bluetoothSco)
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 Log.w(TAG, "Route prefs collection ended", e)
             }
-        }
-    }
-
-    fun close(): Job {
-        // NonCancellable: Service.onDestroy cancels the parent scope right
-        // after this call; the teardown must still run to release SCO/mode.
-        val teardown = scope.launch(NonCancellable) { onDestroyed() }
-        teardown.invokeOnCompletion {
-            try {
-                scope.cancel()
-            } catch (_: Exception) {
-            }
-            try {
-                ownedThread?.quitSafely()
-            } catch (_: Exception) {
-            }
-        }
-        return teardown
-    }
-
-    fun onInit() {
-        scope.launch {
-            val media = queryMediaDevicesPresent()
-            appliedRoute.set(if (!media) AppliedRoute.VOICE_HANDSET else AppliedRoute.MEDIA)
         }
     }
 
@@ -269,33 +162,7 @@ internal class RouteControl(
         }
     }
 
-    fun onScoConnected() {
-        val captured = routeSessionCounter.get()
-        scope.launch {
-            if (shouldDropStaleEvent(captured)) return@launch
-            onScoLinkChanged(true)
-        }
-    }
-
-    fun onScoDisconnected() {
-        val captured = routeSessionCounter.get()
-        scope.launch {
-            if (shouldDropStaleEvent(captured)) return@launch
-            onScoLinkChanged(false)
-        }
-    }
-
-    fun onScoFailed(reason: String?) {
-        val captured = routeSessionCounter.get()
-        scope.launch {
-            if (shouldDropStaleEvent(captured)) return@launch
-            handleScoFailed(reason)
-        }
-    }
-
     private fun onSessionStarted() {
-        checkNotMainThread()
-        routeSessionCounter.incrementAndGet()
         hasSession = false
         settleAttempts = 0
         // Spec Idle->Settling: publish the pending target first so observers
@@ -317,39 +184,18 @@ internal class RouteControl(
     }
 
     private fun onSessionEnded() {
-        checkNotMainThread()
-        routeSessionCounter.incrementAndGet()
         hasSession = false
         cancelRouteDebounce()
         cancelRouteSettle()
         settleAttempts = 0
         sco?.let { stopScoLink(it) }
         val liveMedia = queryMediaDevicesPresent()
-        appliedRoute.set(if (liveMedia) AppliedRoute.MEDIA else AppliedRoute.VOICE_HANDSET)
-        releaseVoiceMode()
-        _state.value = RouteState.Idle
-    }
-
-    private fun onDestroyed() {
-        destroyed.set(true)
-        hasSession = false
-        cancelRouteDebounce()
-        cancelRouteSettle()
-        unregisterDeviceListener()
-        try {
-            sco?.stop()
-        } catch (_: Exception) {
-        }
-        try {
-            sco?.destroy()
-        } catch (_: Exception) {
-        }
+        setApplied(if (liveMedia) AppliedRoute.MEDIA else AppliedRoute.VOICE_HANDSET)
         releaseVoiceMode()
         _state.value = RouteState.Idle
     }
 
     private fun onRetrySco() {
-        checkNotMainThread()
         val link = sco ?: return
         if (!scoRequested || !hasSession) return
         try {
@@ -368,7 +214,6 @@ internal class RouteControl(
     // Only the SCO request decides the route; the earpiece preference is
     // VoiceEngine's (speakerphone), so an earpiece-only change is a no-op.
     private fun onPrefsChanged(requested: Boolean) {
-        if (destroyed.get()) return
         val changed = requested != scoRequested
         scoRequested = requested
         if (!hasSession) return
@@ -382,27 +227,22 @@ internal class RouteControl(
         }
     }
 
+    // Delivered on the call thread (the device handler is its handler).
     private fun onDevicesChanged(added: Array<AudioDeviceInfo>?, forRemoval: Boolean = false) {
-        val captured = routeSessionCounter.get()
-        scope.launch {
-            if (shouldDropStaleEvent(captured)) return@launch
-            if (!hasSession) return@launch
-            // Only arrivals may trigger SCO bring-up; removals just re-decide.
-            if (!forRemoval) maybeStartRequestedSco(added)
-            debounceJob?.cancel()
-            debounceJob = scope.launch {
-                delay(ROUTE_RECOMPUTE_DEBOUNCE_MS)
-                if (shouldDropStaleEvent(captured)) return@launch
-                if (!hasSession) return@launch
+        if (!hasSession) return
+        // Only arrivals may trigger SCO bring-up; removals just re-decide.
+        if (!forRemoval) maybeStartRequestedSco(added)
+        debounceJob?.cancel()
+        debounceJob = scope.launch {
+            delay(ROUTE_RECOMPUTE_DEBOUNCE_MS)
+            if (hasSession) {
                 recompute("devices changed", forceReload = false, isRecheck = false, firstCreate = false)
             }
         }
     }
 
     private fun updateScoRoute() {
-        checkNotMainThread()
         val link = sco ?: return
-        if (destroyed.get()) return
         if (scoRequested && hasSession) {
             try {
                 link.start()
@@ -417,7 +257,6 @@ internal class RouteControl(
     // Skips the platform round-trip when already idle: stop() is safe but
     // needlessly releases and bumps the callback generation.
     private fun stopScoLink(link: ScoLink) {
-        checkNotMainThread()
         try {
             if (!link.isIdle()) link.stop()
         } catch (e: Exception) {
@@ -426,7 +265,6 @@ internal class RouteControl(
     }
 
     private fun onScoLinkChanged(active: Boolean) {
-        checkNotMainThread()
         if (sco == null) {
             Log.d(TAG, "SCO link event with null link; ignoring.")
             return
@@ -446,8 +284,7 @@ internal class RouteControl(
     }
 
     private fun handleScoFailed(reason: String?) {
-        checkNotMainThread()
-        if (destroyed.get() || !hasSession) return
+        if (!hasSession) return
         if (!_events.tryEmit(RouteEvent.ScoFailed(reason))) {
             Log.w(TAG, "Route event buffer full; dropped ScoFailed")
         }
@@ -457,7 +294,6 @@ internal class RouteControl(
     }
 
     private fun recompute(reason: String, forceReload: Boolean, isRecheck: Boolean, firstCreate: Boolean) {
-        checkNotMainThread()
         val update = updateRoute()
         val voice = update.voice
         val wasClaimedHold = modeHold is ModeHold.Claimed
@@ -563,8 +399,8 @@ internal class RouteControl(
             voice -> AppliedRoute.VOICE_HANDSET
             else -> AppliedRoute.MEDIA
         }
-        val changed = next != appliedRoute.get()
-        appliedRoute.set(next)
+        val changed = next != appliedRoute
+        setApplied(next)
         return RouteUpdate(facts.scoActive, voice, next, changed)
     }
 
@@ -691,11 +527,9 @@ internal class RouteControl(
     }
 
     private fun armRouteSettle() {
-        val captured = routeSessionCounter.get()
         settleJob?.cancel()
         settleJob = scope.launch {
             delay(ROUTE_SETTLE_RECHECK_MS)
-            if (shouldDropStaleEvent(captured)) return@launch
             if (!hasSession) return@launch
             recompute("media settle recheck", forceReload = false, isRecheck = true, firstCreate = false)
         }
@@ -742,8 +576,6 @@ internal class RouteControl(
         }
     }
 
-    // Route thread only: the SCO link is confined to it. Off-thread callers
-    // read the published state instead.
     private fun isScoActive(): Boolean {
         val link = sco ?: return false
         return try {
@@ -753,7 +585,7 @@ internal class RouteControl(
         }
     }
 
-    val isMediaRouteActive: Boolean get() = appliedRoute.get() == AppliedRoute.MEDIA
+    val isMediaRouteActive: Boolean get() = _mediaRouteActive.value
 }
 
 /**

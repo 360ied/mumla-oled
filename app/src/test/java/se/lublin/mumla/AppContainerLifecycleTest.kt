@@ -43,14 +43,13 @@ import org.robolectric.shadows.ShadowPowerManager
 import se.lublin.humla.HumlaRuntime
 import se.lublin.humla.client.ClientError
 import se.lublin.humla.client.ClientState
-import se.lublin.humla.client.FakeFactory
-import se.lublin.humla.client.FakeTransport
+import se.lublin.humla.client.FakeConnector
+import se.lublin.humla.client.FakeWire
 import se.lublin.humla.client.reject
 import se.lublin.humla.client.syncSequence
 import se.lublin.humla.client.testTarget
 import se.lublin.humla.client.userState
 import se.lublin.humla.net.HumlaTCPMessageType
-import se.lublin.humla.net.Inbound
 import se.lublin.humla.route.RouteState
 import se.lublin.humla.voice.EngineNative
 import se.lublin.mumla.app.MumlaApplication
@@ -86,7 +85,7 @@ class AppContainerLifecycleTest {
                 this,
                 HumlaRuntime.Edges(
                     engineFactory = { FakeEngineNative() },
-                    transports = FakeFactory(),
+                    connector = FakeConnector(),
                 ),
                 waiterDispatcher,
             )
@@ -111,19 +110,15 @@ class AppContainerLifecycleTest {
         override fun start(host: String, port: Int): Boolean = true
         override fun stop() = Unit
         override fun reset() = Unit
-        override fun enqueuePing(timestampMicros: Long): Boolean = true
+        override fun sendPing(timestampMicros: Long): Boolean = true
         override fun captureFrame(pcm: ShortArray?, offset: Int, length: Int) = Unit
         override fun queueTunnelled(packet: ByteArray?): Boolean = true
-        override fun pushRemoveUser(session: Int): Boolean = true
+        override fun removeUser(session: Int) = Unit
         override fun render(out: ShortArray?, offset: Int, length: Int): Int = 0
         override fun openStreams(inputPreset: Int, usage: Int): LongArray? = longArrayOf(1L, 1L)
         override fun startStreams(): Boolean = true
         override fun stopStreams() = Unit
         override fun closeStreams() = Unit
-        override fun lastDroppedInbound(): Long = 0
-        override fun lastDroppedTunnel(): Long = 0
-        override fun lastDroppedJitter(): Long = 0
-        override fun lastDroppedOutbound(): Long = 0
         override fun getStats(): IntArray? = null
         override fun destroy() = Unit
     }
@@ -134,10 +129,10 @@ class AppContainerLifecycleTest {
 
     private fun idle() = Shadows.shadowOf(Looper.getMainLooper()).idle()
 
-    private fun factory(): FakeFactory = container().runtimeEdges.transports as FakeFactory
+    private fun factory(): FakeConnector = container().runtimeEdges.connector as FakeConnector
 
-    private fun newTransport(): FakeTransport = FakeTransport().also {
-        factory().transports.addLast(it)
+    private fun newTransport(): FakeWire = FakeWire().also {
+        synchronized(factory().wires) { factory().wires.addLast(it) }
     }
 
     /** Lets the paused app scope run (the connect-path waiter). */
@@ -158,11 +153,11 @@ class AppContainerLifecycleTest {
 
     private fun <T : ClientState> awaitState(kind: KClass<T>): T = runBlocking {
         withTimeout(WAIT_BUDGET_MS) {
-            var value = container().runtime.client.state.value
+            var value = container().runtime.call.state.value
             while (!kind.isInstance(value)) {
                 idle()
                 delay(10)
-                value = container().runtime.client.state.value
+                value = container().runtime.call.state.value
             }
             @Suppress("UNCHECKED_CAST")
             value as T
@@ -174,7 +169,7 @@ class AppContainerLifecycleTest {
         Robolectric.buildService(ConnectionService::class.java, intent).create().startCommand(0, 0)
 
     /** Connect through the container path and start the service it asked for. */
-    private fun connectAndStartService(transport: FakeTransport): ServiceController<ConnectionService> {
+    private fun connectAndStartService(transport: FakeWire): ServiceController<ConnectionService> {
         idle()
         container().connect(testTarget())
         awaitState(ClientState.Connecting::class)
@@ -252,7 +247,7 @@ class AppContainerLifecycleTest {
         )
 
         for (message in syncSequence()) {
-            transport.inboundChannel.trySend(message)
+            transport.deliver(message)
         }
         awaitState(ClientState.Connected::class)
         idle()
@@ -264,8 +259,8 @@ class AppContainerLifecycleTest {
 
         // A semantic event reaches the process-lifetime features without any
         // service instance being bound.
-        transport.inboundChannel.trySend(
-            Inbound.Message(HumlaTCPMessageType.UserState, userState(3, "carol", 0)),
+        transport.deliver(
+            HumlaTCPMessageType.UserState, userState(3, "carol", 0),
         )
         withTimeout(WAIT_BUDGET_MS) {
             while (container().chatLog.currentMessages().isEmpty()) {
@@ -277,7 +272,7 @@ class AppContainerLifecycleTest {
             container().chatLog.currentMessages().any { it.body?.contains("carol") == true },
         )
 
-        container().runtime.client.disconnect()
+        container().runtime.call.disconnect()
         awaitState(ClientState.Idle::class)
         idle()
         controller.destroy()
@@ -288,12 +283,12 @@ class AppContainerLifecycleTest {
         val transport = newTransport()
         val controller = connectAndStartService(transport)
         for (message in syncSequence()) {
-            transport.inboundChannel.trySend(message)
+            transport.deliver(message)
         }
         awaitState(ClientState.Connected::class)
         idle()
 
-        container().runtime.client.disconnect()
+        container().runtime.call.disconnect()
         awaitState(ClientState.Idle::class)
         idle()
         val shadow = Shadows.shadowOf(controller.get())
@@ -319,10 +314,10 @@ class AppContainerLifecycleTest {
         assertEquals(1, job.children.count())
 
         for (message in syncSequence()) {
-            transport.inboundChannel.trySend(message)
+            transport.deliver(message)
         }
         awaitState(ClientState.Connected::class)
-        container().runtime.client.disconnect()
+        container().runtime.call.disconnect()
         awaitState(ClientState.Idle::class)
         idle()
         assertTrue(shadow.isForegroundStopped())
@@ -334,7 +329,7 @@ class AppContainerLifecycleTest {
     fun failedStopsTheServiceAndRemovesTheNotification(): Unit = runBlocking {
         val transport = newTransport()
         val controller = connectAndStartService(transport)
-        transport.inboundChannel.trySend(Inbound.Message(HumlaTCPMessageType.Reject, reject()))
+        transport.deliver(HumlaTCPMessageType.Reject, reject())
         awaitState(ClientState.Failed::class)
         idle()
         val shadow = Shadows.shadowOf(controller.get())
@@ -347,7 +342,7 @@ class AppContainerLifecycleTest {
     fun aConnectThatFailsBeforeConnectingLeavesNoRunningService(): Unit = runBlocking {
         // A trust failure arrives without a session. The waiter is still
         // paused, so it observes only the Failed state: it must start nothing.
-        factory().throwOnCreate = se.lublin.humla.net.TransportException(
+        factory().throwOnConnect = se.lublin.humla.net.ConnectException(
             se.lublin.humla.client.trustError(),
         )
         idle()
@@ -382,7 +377,7 @@ class AppContainerLifecycleTest {
             testTarget(), 1, 0L, ClientError.Connection("boom", null), null,
         ), null))
         assertEquals(ServiceStart.START, serviceStartDecision(
-            ClientState.Connected(testTarget(), org.mockito.Mockito.mock(se.lublin.humla.client.Session::class.java)),
+            ClientState.Connected(testTarget()),
             null,
         ))
         assertEquals(ServiceStart.WAIT, serviceStartDecision(ClientState.Idle, null))
@@ -397,7 +392,7 @@ class AppContainerLifecycleTest {
         val transport = newTransport()
         val controller = connectAndStartService(transport)
         for (message in syncSequence()) {
-            transport.inboundChannel.trySend(message)
+            transport.deliver(message)
         }
         awaitState(ClientState.Connected::class)
         idle()
@@ -411,7 +406,7 @@ class AppContainerLifecycleTest {
         val first = newTransport()
         val firstController = connectAndStartService(first)
         for (message in syncSequence()) {
-            first.inboundChannel.trySend(message)
+            first.deliver(message)
         }
         awaitState(ClientState.Connected::class)
         withTimeout(WAIT_BUDGET_MS) {
@@ -420,7 +415,7 @@ class AppContainerLifecycleTest {
                 delay(10)
             }
         }
-        container().runtime.client.disconnect()
+        container().runtime.call.disconnect()
         awaitState(ClientState.Idle::class)
         idle()
         firstController.destroy()
@@ -432,13 +427,13 @@ class AppContainerLifecycleTest {
         assertEquals(RouteState.Idle, container().runtime.routeState.value)
 
         val runtime = container().runtime
-        val client = runtime.client
+        val client = runtime.call
         val second = newTransport()
         val secondController = connectAndStartService(second)
         assertSame("a second connect gets the same runtime", runtime, container().runtime)
-        assertSame("a second connect gets the same client", client, container().runtime.client)
+        assertSame("a second connect gets the same client", client, container().runtime.call)
         for (message in syncSequence()) {
-            second.inboundChannel.trySend(message)
+            second.deliver(message)
         }
         awaitState(ClientState.Connected::class)
         withTimeout(WAIT_BUDGET_MS) {
@@ -447,7 +442,7 @@ class AppContainerLifecycleTest {
                 delay(10)
             }
         }
-        container().runtime.client.disconnect()
+        container().runtime.call.disconnect()
         awaitState(ClientState.Idle::class)
         withTimeout(WAIT_BUDGET_MS) {
             while (container().runtime.routeState.value !is RouteState.Idle) {
@@ -496,7 +491,7 @@ class AppContainerLifecycleTest {
             }
         }
         idle()
-        assertTrue(container().runtime.client.state.value is ClientState.Connecting)
+        assertTrue(container().runtime.call.state.value is ClientState.Connecting)
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
 
         assertFalse("the window ran from the Connecting transition", lock.isHeld)

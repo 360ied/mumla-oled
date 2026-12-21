@@ -220,8 +220,6 @@ if(ANDROID)
         "${JNI_ROOT}/diagnostics/NativeCrashTestJni.cpp"
         "${AUDIO_ENGINE_DIR}/jitter/jitter.c"
         "${VOICE_IO_DIR}/VoiceIo.cpp"
-        "${VOICE_IO_DIR}/VoiceNotifier.cpp"
-        "${VOICE_IO_DIR}/VoicePolicy.cpp"
         "${VOICE_IO_DIR}/VoiceReceive.cpp"
         "${VOICE_IO_DIR}/VoiceSend.cpp"
         "${VOICE_IO_DIR}/VoiceStreamCallbacks.cpp"
@@ -377,15 +375,12 @@ else()
     target_link_libraries(test_crypt_state PRIVATE Threads::Threads)
     add_test(NAME test_crypt_state COMMAND test_crypt_state)
 
-    # Native voice I/O core (step 5a.3a render, 5a.4 send): rings plus the
-    # VoiceIo render entry and the VoiceSend capture/send halves. Links the
+    # Native voice I/O: the mixer, the receive path, and capture. Links the
     # real engines with injected fakes, so no libopus is needed;
     # production passes makeOpusOutputDecoder/makeOpusVoiceEncoder.
     add_executable(test_voice_io
         $<TARGET_OBJECTS:humlacrypto_obj>
         "${VOICE_IO_DIR}/VoiceIo.cpp"
-        "${VOICE_IO_DIR}/VoiceNotifier.cpp"
-        "${VOICE_IO_DIR}/VoicePolicy.cpp"
         "${VOICE_IO_DIR}/VoiceReceive.cpp"
         "${VOICE_IO_DIR}/VoiceSend.cpp"
         "${VOICE_IO_DIR}/VoiceStreamCallbacks.cpp"
@@ -451,8 +446,6 @@ else()
     add_library(humlaaudio SHARED
         $<TARGET_OBJECTS:humlacrypto_obj>
         "${VOICE_IO_DIR}/VoiceIo.cpp"
-        "${VOICE_IO_DIR}/VoiceNotifier.cpp"
-        "${VOICE_IO_DIR}/VoicePolicy.cpp"
         "${VOICE_IO_DIR}/VoiceReceive.cpp"
         "${VOICE_IO_DIR}/VoiceSend.cpp"
         "${VOICE_IO_DIR}/VoiceStreamCallbacks.cpp"

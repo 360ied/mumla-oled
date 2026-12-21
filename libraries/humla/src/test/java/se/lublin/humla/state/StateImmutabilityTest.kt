@@ -34,8 +34,6 @@ import se.lublin.humla.client.ClientCertificate
 import se.lublin.humla.client.SessionStats
 import se.lublin.humla.client.TrustStoreRef
 import se.lublin.humla.net.CryptKeys
-import se.lublin.humla.net.TransportStats
-import se.lublin.humla.net.VoiceStatus
 import se.lublin.humla.route.RouteState
 import se.lublin.humla.voice.TalkActivity
 import se.lublin.humla.voice.VoicePolicy
@@ -52,11 +50,6 @@ import kotlin.reflect.full.primaryConstructor
  * docs/target-architecture/enforcement.md.
  */
 class StateImmutabilityTest {
-    private val stopClasses = setOf(
-        // Object with a lifetime, not a value (reached through ClientState).
-        "se.lublin.humla.client.Session",
-    )
-
     private val leafClasses: Set<KClass<*>> = setOf(
         String::class,
         Boolean::class,
@@ -120,11 +113,6 @@ class StateImmutabilityTest {
             se.lublin.humla.route.RouteEvent.ScoFailed::class,
             se.lublin.humla.route.RouteEvent.RouteChanged::class,
         )
-        se.lublin.humla.route.RouteCommand::class -> listOf(
-            se.lublin.humla.route.RouteCommand.SessionStarted::class,
-            se.lublin.humla.route.RouteCommand.SessionEnded::class,
-            se.lublin.humla.route.RouteCommand.RetrySco::class,
-        )
         else -> cls.java.classes.mapNotNull { nested ->
             // Fallback: nested classes are the only other sealed children in state.
             runCatching { nested.kotlin }.getOrNull()
@@ -146,7 +134,6 @@ class StateImmutabilityTest {
         for (sealed in listOf(
             se.lublin.humla.route.RouteState::class,
             se.lublin.humla.route.RouteEvent::class,
-            se.lublin.humla.route.RouteCommand::class,
         )) {
             assertEquals(
                 sealed.java.permittedSubclasses.size,
@@ -173,15 +160,12 @@ class StateImmutabilityTest {
             LocalFacts::class,
             SessionStats::class,
             CryptCounts::class,
-            TransportStats::class,
             CryptKeys::class,
-            VoiceStatus::class,
             TalkActivity::class,
             VoicePolicy::class,
             VoiceSettings::class,
             RouteState::class,
             se.lublin.humla.route.RouteEvent::class,
-            se.lublin.humla.route.RouteCommand::class,
             se.lublin.humla.route.RoutePreferences::class,
             se.lublin.humla.route.AppliedRoute::class,
             se.lublin.humla.route.StreamProfile::class,
@@ -204,7 +188,6 @@ class StateImmutabilityTest {
         failures: MutableList<String>,
     ) {
         val name = classLabel(cls)
-        if (name in stopClasses) return
         if (isLeaf(cls)) return
         if (!visited.add(name)) return
 
@@ -307,7 +290,6 @@ class StateImmutabilityTest {
         }
         if (isLeaf(classifier)) return
         val cname = classLabel(classifier)
-        if (cname in stopClasses) return
         // Must be a value type: data class/object, enum, or sealed.
         val isValue = classifier.isData || classifier.objectInstance != null ||
             classifier.java.isEnum || classifier.isSealed

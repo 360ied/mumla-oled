@@ -34,17 +34,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.mockito.Mockito.mock
-import org.mockito.Mockito.`when`
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import se.lublin.humla.Constants
-import se.lublin.humla.client.ClientState
 import se.lublin.humla.client.CryptCounts
-import se.lublin.humla.client.Session
 import se.lublin.humla.client.SessionStats
-import se.lublin.humla.client.emptyConnectTarget
-import se.lublin.humla.net.Transport
 import se.lublin.humla.state.ServerInfo
 import se.lublin.humla.state.emptySessionState
 
@@ -60,21 +54,13 @@ class ServerInfoViewModelTest {
     @After fun tearDown() = Dispatchers.resetMain()
 
     private class Fixture {
-        val clientState = MutableStateFlow<ClientState>(ClientState.Idle)
         val sessionState = MutableStateFlow(emptySessionState())
-        val stats = MutableStateFlow(SessionStats.initial())
-        val transport: Transport = mock(Transport::class.java).also {
-            `when`(it.remoteHost).thenReturn("voice.example.org")
-            `when`(it.remotePort).thenReturn(64739)
-        }
-        val session: Session = mock(Session::class.java).also {
-            `when`(it.stats).thenReturn(stats)
-            `when`(it.transport).thenReturn(transport)
-        }
-        val viewModel = ServerInfoViewModel(clientState, sessionState)
+        val stats = MutableStateFlow<SessionStats?>(null)
+        var connectedStats = SessionStats.initial("voice.example.org", 64739)
+        val viewModel = ServerInfoViewModel(stats, sessionState)
 
         fun connect() {
-            clientState.value = ClientState.Connected(emptyConnectTarget(), session)
+            stats.value = connectedStats
         }
 
         fun setInfo(info: ServerInfo) {
@@ -126,7 +112,9 @@ class ServerInfoViewModelTest {
     fun connectedSessionProvidesEndpointAndStats() = runTest {
         val fixture = Fixture()
         fixture.setInfo(syncedInfo(release = "1.4.230"))
-        fixture.stats.value = SessionStats(
+        fixture.connectedStats = SessionStats(
+            host = "voice.example.org",
+            port = 64739,
             tcpLatencyMicros = 12_500,
             udpLatencyMicros = 31_000,
             usingUdp = true,
@@ -170,39 +158,10 @@ class ServerInfoViewModelTest {
         subscribe(fixture)
         assertNull(fixture.viewModel.state.value.tcpLatencyMicros)
         fixture.stats.value =
-            fixture.stats.value.copy(tcpLatencyMicros = 9_000, currentBandwidth = 42_000)
+            fixture.stats.value?.copy(tcpLatencyMicros = 9_000, currentBandwidth = 42_000)
         testScheduler.runCurrent()
         assertEquals(9_000L, fixture.viewModel.state.value.tcpLatencyMicros)
         assertEquals(42_000, fixture.viewModel.state.value.currentBandwidth)
-    }
-
-    @Test
-    fun aDirectSessionSwapFollowsTheNewSessionOnly() = runTest {
-        // Connected(A) -> Connected(B) with no Idle between: the old session's
-        // stats flow never ends, so only flatMapLatest stops following it.
-        val fixture = Fixture()
-        fixture.setInfo(syncedInfo())
-        fixture.connect()
-        subscribe(fixture)
-        val statsB = MutableStateFlow(SessionStats.initial().copy(tcpLatencyMicros = 2_000))
-        val transportB = mock(Transport::class.java).also {
-            `when`(it.remoteHost).thenReturn("second.example.org")
-            `when`(it.remotePort).thenReturn(64740)
-        }
-        val sessionB = mock(Session::class.java).also {
-            `when`(it.stats).thenReturn(statsB)
-            `when`(it.transport).thenReturn(transportB)
-        }
-        fixture.clientState.value = ClientState.Connected(emptyConnectTarget(), sessionB)
-        testScheduler.runCurrent()
-        assertEquals("second.example.org", fixture.viewModel.state.value.host)
-        assertEquals(2_000L, fixture.viewModel.state.value.tcpLatencyMicros)
-
-        // A late update from session A must not overwrite B's values.
-        fixture.stats.value = fixture.stats.value.copy(tcpLatencyMicros = 9_999)
-        testScheduler.runCurrent()
-        assertEquals(2_000L, fixture.viewModel.state.value.tcpLatencyMicros)
-        assertEquals(64740, fixture.viewModel.state.value.port)
     }
 
     @Test
@@ -212,7 +171,7 @@ class ServerInfoViewModelTest {
         fixture.connect()
         subscribe(fixture)
         assertTrue(fixture.viewModel.state.value.connected)
-        fixture.clientState.value = ClientState.Idle
+        fixture.stats.value = null
         testScheduler.runCurrent()
         val state = fixture.viewModel.state.value
         assertFalse(state.connected)

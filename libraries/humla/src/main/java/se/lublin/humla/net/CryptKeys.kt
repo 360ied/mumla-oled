@@ -37,19 +37,3 @@ data class CryptKeys(
         "CryptKeys(key=<${key.size()} bytes>, clientNonce=<${clientNonce.size()} bytes>, " +
             "serverNonce=<${serverNonce.size()} bytes>)"
 }
-
-data class TransportStats(
-    val tcpLatencyMicros: Long?,
-    val udpLatencyMicros: Long?,
-    val usingUdp: Boolean,
-    val remoteCrypt: CryptCounts,
-) {
-    companion object {
-        fun initial(usingUdp: Boolean = true): TransportStats = TransportStats(
-            tcpLatencyMicros = null,
-            udpLatencyMicros = null,
-            usingUdp = usingUdp,
-            remoteCrypt = CryptCounts.zero(),
-        )
-    }
-}
