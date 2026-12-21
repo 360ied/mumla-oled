@@ -85,6 +85,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -150,6 +151,8 @@ class AppState(nav: Nav) {
     var firstRun by mutableStateOf(false)
     var generating by mutableStateOf(false)
     var serversVersion by mutableStateOf(0)
+    /** Whether the connected screen is showing its chat page. */
+    var chatTab by mutableStateOf(false)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -219,7 +222,13 @@ fun App(
         Scaffold(
             topBar = {
                 TopAppBar(
-                    title = { Text(stringResource(nav.top.title)) },
+                    title = {
+                        Text(
+                            stringResource(nav.top.title),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
                     navigationIcon = {
                         if (nav.stack.size > 1) {
                             IconButton(onClick = { nav.pop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) }
@@ -230,10 +239,8 @@ fun App(
                     actions = {
                         when (nav.top) {
                             Screen.SERVERS -> ServersActions { app.edit = it }
-                            Screen.CHANNELS, Screen.PINNED -> {
-                                ChannelActions(listVm)
-                                ChatActions(chatVm)
-                            }
+                            Screen.CHANNELS, Screen.PINNED ->
+                                if (app.chatTab) ChatActions(chatVm) else ChannelActions(listVm)
                             else -> Unit
                         }
                         Overflow(container, nav.top, connected, channelVm, main)
@@ -253,7 +260,11 @@ fun App(
                 when (screen) {
                     Screen.SERVERS -> ServersScreen(container, app.serversVersion, onConnect) { app.edit = it }
                     Screen.CHANNELS, Screen.PINNED ->
-                        if (connected) ChannelScreen(container, channelVm, listVm, chatVm, screen == Screen.PINNED)
+                        if (connected) {
+                            ChannelScreen(container, channelVm, listVm, chatVm, screen == Screen.PINNED) {
+                                app.chatTab = it
+                            }
+                        }
                     Screen.INFO -> ServerInfoScreen(infoVm)
                     Screen.TOKENS -> (connection as? ConnectionUi.Connected)?.let {
                         TokensScreen(container, it.target.server.serverId)

@@ -68,19 +68,18 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.VolumeOff
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Headset
-import androidx.compose.material.icons.filled.HeadsetOff
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Login
-import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Hearing
-import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.outlined.DoubleArrow
+import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.MicOff
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -119,6 +118,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.text.HtmlCompat
 import androidx.exifinterface.media.ExifInterface
@@ -163,20 +163,28 @@ fun ChannelScreen(
     listVm: ChannelListViewModel,
     chatVm: ChatViewModel,
     pinned: Boolean,
+    onChatPage: (Boolean) -> Unit,
 ) {
     val state by channelVm.state.collectAsStateWithLifecycle()
     val chatTarget by channelVm.chatTargetDisplay.collectAsStateWithLifecycle()
     val pager = rememberPagerState { 2 }
     val scope = rememberCoroutineScope()
+    LaunchedEffect(pager.currentPage) { onChatPage(pager.currentPage == 1) }
 
     Column(Modifier.fillMaxSize()) {
+        val tabText = MaterialTheme.typography.labelLarge.copy(
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Normal,
+            letterSpacing = 0.sp,
+        )
         PrimaryTabRow(
             selectedTabIndex = pager.currentPage,
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            divider = {},
             indicator = {
                 TabRowDefaults.SecondaryIndicator(
-                    Modifier.tabIndicatorOffset(pager.currentPage),
+                    Modifier.tabIndicatorOffset(pager.currentPage).padding(horizontal = 60.dp),
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                 )
             },
@@ -185,7 +193,9 @@ fun ChannelScreen(
                 Tab(
                     selected = pager.currentPage == index,
                     onClick = { scope.launch { pager.animateScrollToPage(index) } },
-                    text = { Text(stringResource(title).uppercase()) },
+                    selectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    unselectedContentColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.6f),
+                    text = { Text(stringResource(title).uppercase(), style = tabText) },
                 )
             }
         }
@@ -285,13 +295,13 @@ fun ChannelActions(listVm: ChannelListViewModel) {
     if (!state.connected || self == null) return
     IconButton(onClick = { listVm.toggleSelfMute() }) {
         Icon(
-            if (self.selfMuted) Icons.Default.MicOff else Icons.Default.Mic,
+            if (self.selfMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
             stringResource(R.string.mute),
         )
     }
     IconButton(onClick = { listVm.toggleSelfDeafen() }) {
         Icon(
-            if (self.selfDeafened) Icons.Default.HeadsetOff else Icons.Default.Headset,
+            if (self.selfDeafened) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
             stringResource(R.string.deafen),
         )
     }
@@ -541,8 +551,13 @@ private fun ChannelRowView(
         IconButton(onClick = onToggle, enabled = row.hasChildren) {
             if (row.hasChildren) {
                 Icon(
-                    if (row.expanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
+                    if (row.expanded) {
+                        Icons.Outlined.KeyboardArrowDown
+                    } else {
+                        Icons.AutoMirrored.Outlined.KeyboardArrowRight
+                    },
                     null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
@@ -552,17 +567,35 @@ private fun ChannelRowView(
             Modifier.weight(1f),
             fontWeight = if (row.isSelfChannel) FontWeight.Bold else FontWeight.Normal,
             fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.bodyMedium,
         )
-        if (row.listening) Icon(Icons.Default.Hearing, null, Modifier.size(20.dp))
+        if (row.listening) {
+            Icon(
+                Icons.Outlined.Headphones,
+                null,
+                Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         if (showUserCount) {
-            Text(row.userCount.toString(), Modifier.padding(horizontal = 8.dp), fontWeight = FontWeight.Bold)
+            Text(
+                row.userCount.toString(),
+                Modifier.padding(horizontal = 10.dp),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+            )
         }
         IconButton(onClick = { vm.joinChannel(channel.id) }) {
-            Icon(Icons.Default.Login, stringResource(R.string.channel_join))
+            Icon(
+                Icons.Outlined.DoubleArrow,
+                stringResource(R.string.channel_join),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, null) }
+            IconButton(onClick = { menu = true }) {
+                Icon(Icons.Outlined.MoreVert, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (menu) ChannelMenu(channel.id, vm, onDialog) { menu = false }
         }
     }
@@ -582,18 +615,21 @@ private fun UserRowView(
         Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onClick, onLongClick = { menu = true })
-            .padding(start = ((row.depth + 1) * 25).dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = ((row.depth + 1) * 25).dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TalkStateIcon(user, row.talkState, avatars)
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(10.dp))
         Text(
             user.name ?: "",
             Modifier.weight(1f),
             fontWeight = if (row.isSelf) FontWeight.Bold else FontWeight.Normal,
+            style = MaterialTheme.typography.bodyMedium,
         )
         Box {
-            IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, null) }
+            IconButton(onClick = { menu = true }) {
+                Icon(Icons.Outlined.MoreVert, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             if (menu) UserMenu(user.session, vm, onDialog) { menu = false }
         }
     }
@@ -611,18 +647,18 @@ private fun TalkStateIcon(user: UserInfo, talkState: TalkState, avatars: AvatarC
         talkState == TalkState.SHOUTING ||
         talkState == TalkState.WHISPERING
     val (color, icon) = when {
-        user.selfDeafened -> TalkOff to Icons.Default.VolumeOff
-        user.deafened -> ServerMuted to Icons.Default.VolumeOff
-        user.selfMuted -> TalkOff to Icons.Default.MicOff
-        user.muted -> ServerMuted to Icons.Default.MicOff
-        user.suppressed -> Suppressed to Icons.Default.MicOff
-        talking -> TalkOn to Icons.Default.Mic
+        user.selfDeafened -> TalkOff to Icons.AutoMirrored.Outlined.VolumeOff
+        user.deafened -> ServerMuted to Icons.AutoMirrored.Outlined.VolumeOff
+        user.selfMuted -> TalkOff to Icons.Outlined.MicOff
+        user.muted -> ServerMuted to Icons.Outlined.MicOff
+        user.suppressed -> Suppressed to Icons.Outlined.MicOff
+        talking -> TalkOn to Icons.Outlined.Mic
         else -> null to null
     }
-    val modifier = Modifier.size(36.dp).clip(CircleShape)
+    val modifier = Modifier.size(32.dp).clip(CircleShape)
     if (color != null && icon != null) {
         Box(modifier.background(color), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(22.dp))
+            Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
         }
         return
     }
@@ -630,8 +666,8 @@ private fun TalkStateIcon(user: UserInfo, talkState: TalkState, avatars: AvatarC
     if (avatar != null) {
         Image(avatar.asImageBitmap(), null, modifier)
     } else {
-        Box(modifier.border(BorderStroke(2.dp, TalkOff), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(Icons.Default.Mic, null, tint = TalkOff, modifier = Modifier.size(22.dp))
+        Box(modifier.border(BorderStroke(1.dp, TalkOff), CircleShape), contentAlignment = Alignment.Center) {
+            Icon(Icons.Outlined.Mic, null, tint = TalkOff, modifier = Modifier.size(18.dp))
         }
     }
 }
