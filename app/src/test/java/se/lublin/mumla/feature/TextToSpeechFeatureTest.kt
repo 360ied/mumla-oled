@@ -76,6 +76,15 @@ class TextToSpeechFeatureTest {
         assertTrue(f.spoken()[0].contains("hello"))
     }
 
+    @Test fun bareLinksAreSpokenAsTheirHost() = runFeature { scope ->
+        val f = Fixture()
+        f.feature.start(scope)
+        f.session.value = goldenState()
+        f.state.value = ClientState.Connecting(emptyConnectTarget(), 0)
+        f.events.emit(textRecord("<a href=\"https://example.com/x\">https://example.com/x</a>"))
+        assertTrue(f.spoken().single().contains("(Link to example.com)"))
+    }
+
     @Test fun deafenedSelfIsSilent() = runFeature { scope ->
         val f = Fixture()
         f.feature.start(scope)

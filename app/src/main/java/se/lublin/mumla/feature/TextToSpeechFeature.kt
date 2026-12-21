@@ -18,6 +18,7 @@
 package se.lublin.mumla.feature
 
 import android.content.Context
+import java.net.URI
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -31,7 +32,6 @@ import se.lublin.humla.state.SessionEventRecord
 import se.lublin.humla.state.SessionState
 import se.lublin.mumla.PrefSnapshot
 import se.lublin.mumla.R
-import se.lublin.mumla.util.HtmlUtils
 import se.lublin.mumla.util.NotificationSanitizer
 
 /**
@@ -133,8 +133,8 @@ class TextToSpeechFeature(
         if (settings.value.shortTtsMessages) {
             for (anchor in parsed.getElementsByTag("A")) {
                 val href = anchor.attr("href")
-                if (href.isNotEmpty() && href == anchor.text()) {
-                    HtmlUtils.getHostnameFromLink(href)?.let { host ->
+                if (href.contains("://") && href == anchor.text()) {
+                    hostOf(href)?.let { host ->
                         anchor.text(context.getString(R.string.chat_message_tts_short_link, host))
                     }
                 }
@@ -152,4 +152,11 @@ class TextToSpeechFeature(
         private const val TAG = "TextToSpeech"
         const val TTS_THRESHOLD = 250
     }
+
+    private fun hostOf(link: String): String? =
+        try {
+            URI.create(link).host?.takeIf { it.isNotEmpty() }
+        } catch (e: IllegalArgumentException) {
+            null
+        }
 }

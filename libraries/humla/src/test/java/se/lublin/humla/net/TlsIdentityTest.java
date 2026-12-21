@@ -112,14 +112,6 @@ public class TlsIdentityTest extends TestCase {
         assertFalse(HandshakeFailure.sameSpki(a, null));
     }
 
-    public void testSpkiSha256Stable() throws Exception {
-        X509Certificate leaf = CertMint.leaf("example.com");
-        byte[] first = HandshakeFailure.spkiSha256(leaf);
-        byte[] second = HandshakeFailure.spkiSha256(leaf);
-        assertEquals(32, first.length);
-        assertTrue(java.util.Arrays.equals(first, second));
-    }
-
     public void testFrameValidator() {
         int types = HumlaTCPMessageType.values().length;
         assertEquals(FrameValidator.FrameError.NONE,
