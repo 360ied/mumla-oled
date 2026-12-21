@@ -41,8 +41,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -250,10 +248,10 @@ private fun ServerCard(
                         .clickable { menu = true }
                         .padding(top = 4.dp, end = 8.dp),
                 )
-                DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                    DropdownMenuItem({ Text(stringResource(R.string.edit)) }, { menu = false; onEdit() })
-                    DropdownMenuItem({ Text(stringResource(R.string.share)) }, { menu = false; onShare() })
-                    DropdownMenuItem({ Text(stringResource(R.string.delete)) }, { menu = false; onDelete() })
+                MumlaMenu(menu, onDismissRequest = { menu = false }) {
+                    MumlaMenuItem(stringResource(R.string.edit)) { menu = false; onEdit() }
+                    MumlaMenuItem(stringResource(R.string.share)) { menu = false; onShare() }
+                    MumlaMenuItem(stringResource(R.string.delete)) { menu = false; onDelete() }
                 }
             }
         }

@@ -18,24 +18,33 @@
 package se.lublin.mumla.ui
 
 import android.graphics.drawable.Drawable
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -192,6 +201,38 @@ fun UnderlinedField(
                     Text(error, Modifier.padding(horizontal = 4.dp, vertical = 2.dp), color = colors.error, fontSize = 12.sp)
                 }
             }
+        },
+    )
+}
+
+/** A popup menu in the old Material popup style: 4dp corners on a visible surface. */
+@Composable
+fun MumlaMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val chrome = LocalMumlaChrome.current
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        shape = RoundedCornerShape(4.dp),
+        containerColor = chrome.menu,
+        border = chrome.menuBorder?.let { BorderStroke(1.dp, it) },
+        content = content,
+    )
+}
+
+/** How a [MumlaMenuItem] shows its state, always at the trailing edge. */
+enum class MenuMark { NONE, CHECK, RADIO, SUBMENU }
+
+/** A popup menu row: 16sp text, its checkbox, radio, or submenu arrow at the end. */
+@Composable
+fun MumlaMenuItem(text: String, mark: MenuMark = MenuMark.NONE, checked: Boolean = false, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(text, style = MaterialTheme.typography.bodyLarge) },
+        onClick = onClick,
+        trailingIcon = when (mark) {
+            MenuMark.NONE -> null
+            MenuMark.CHECK -> ({ Checkbox(checked, null) })
+            MenuMark.RADIO -> ({ RadioButton(checked, null) })
+            MenuMark.SUBMENU -> ({ Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) })
         },
     )
 }

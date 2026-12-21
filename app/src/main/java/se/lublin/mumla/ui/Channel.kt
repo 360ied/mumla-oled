@@ -78,9 +78,6 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -737,11 +734,7 @@ private fun rememberPermissions(vm: ChannelListViewModel, channelId: Int): Int {
 
 @Composable
 private fun MenuItem(text: String, checked: Boolean? = null, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(text) },
-        onClick = onClick,
-        trailingIcon = checked?.let { { Checkbox(it, null) } },
-    )
+    MumlaMenuItem(text, if (checked == null) MenuMark.NONE else MenuMark.CHECK, checked == true, onClick)
 }
 
 @Composable
@@ -749,8 +742,8 @@ private fun ChannelMenu(channelId: Int, vm: ChannelListViewModel, onDialog: (Lis
     rememberPermissions(vm, channelId)
     val state by vm.state.collectAsStateWithLifecycle()
     val channel = state.server.channels[channelId]
-    DropdownMenu(expanded = true, onDismissRequest = close) {
-        if (channel == null) return@DropdownMenu
+    MumlaMenu(expanded = true, onDismissRequest = close) {
+        if (channel == null) return@MumlaMenu
         fun act(block: () -> Unit) = { block(); close() }
         MenuItem(stringResource(R.string.channel_join), onClick = act { vm.joinChannel(channelId) })
         val selfChannel = state.server.self?.channelId
@@ -789,8 +782,8 @@ private fun UserMenu(session: Int, vm: ChannelListViewModel, onDialog: (ListDial
     }
     rememberPermissions(vm, channelId)
     val channel = state.server.channels[channelId]
-    DropdownMenu(expanded = true, onDismissRequest = close) {
-        if (channel == null) return@DropdownMenu
+    MumlaMenu(expanded = true, onDismissRequest = close) {
+        if (channel == null) return@MumlaMenu
         fun act(block: () -> Unit) = { block(); close() }
         val self = session == state.server.selfSession
         val perms = state.server.rootPermissions

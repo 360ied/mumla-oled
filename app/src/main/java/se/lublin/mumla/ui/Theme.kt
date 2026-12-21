@@ -76,6 +76,8 @@ class MumlaChrome(
     val pttPressed: Color,
     val pttContent: Color,
     val actionMode: Color,
+    val menu: Color,
+    val menuBorder: Color?,
 )
 
 private val LightChrome = MumlaChrome(
@@ -86,6 +88,8 @@ private val LightChrome = MumlaChrome(
     pttPressed = IndigoPressed,
     pttContent = Color.White,
     actionMode = Color(0xFF212121),
+    menu = Light.surfaceContainer,
+    menuBorder = null,
 )
 
 private val DarkChrome = MumlaChrome(
@@ -96,6 +100,8 @@ private val DarkChrome = MumlaChrome(
     pttPressed = NavyPressed,
     pttContent = Color(0xFFDDDDDD),
     actionMode = Color(0xFF212121),
+    menu = Dark.surfaceContainer,
+    menuBorder = null,
 )
 
 private val OledChrome = MumlaChrome(
@@ -106,6 +112,9 @@ private val OledChrome = MumlaChrome(
     pttPressed = Color(0xFF222222),
     pttContent = Color(0xFFDDDDDD),
     actionMode = Color.Black,
+    // A shadow cannot show on black, so OLED menus get a lifted fill and an edge.
+    menu = Color(0xFF161616),
+    menuBorder = Color(0xFF333333),
 )
 
 val LocalMumlaChrome = staticCompositionLocalOf { LightChrome }

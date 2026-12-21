@@ -44,19 +44,14 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -455,49 +450,42 @@ private fun Overflow(
     val onChannel = screen == Screen.CHANNELS || screen == Screen.PINNED
     if (!connected) return
     var open by remember { mutableStateOf(false) }
+    // The old channel_menu: the input method is a submenu, shown in place.
+    var inputMethods by remember { mutableStateOf(false) }
     val channel by channelVm.state.collectAsStateWithLifecycle()
     val prefs by container.settingsRepository.state.collectAsStateWithLifecycle()
+    fun close() {
+        open = false
+        inputMethods = false
+    }
     IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, null) }
-    DropdownMenu(open, onDismissRequest = { open = false }) {
-        if (onChannel) {
-            Text(
-                stringResource(R.string.audioInputMethod),
-                Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.labelLarge,
-            )
+    MumlaMenu(open, onDismissRequest = { close() }) {
+        if (inputMethods) {
             for ((value, label) in listOf(
                 Settings.ARRAY_INPUT_METHOD_VOICE to R.string.inputMethodVoice,
                 Settings.ARRAY_INPUT_METHOD_PTT to R.string.inputMethodPtt,
                 Settings.ARRAY_INPUT_METHOD_CONTINUOUS to R.string.inputMethodContinuous,
             )) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(label)) },
-                    leadingIcon = { RadioButton(prefs.snapshot.audioInputMethod == value, null) },
-                    onClick = {
-                        container.settings.inputMethod = value
-                        open = false
-                    },
-                )
+                MumlaMenuItem(stringResource(label), MenuMark.RADIO, prefs.snapshot.audioInputMethod == value) {
+                    container.settings.inputMethod = value
+                    close()
+                }
             }
-            if (channel.bluetoothMenuVisible) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.bluetoothHeadset)) },
-                    trailingIcon = { Checkbox(channel.bluetoothHeadset, null) },
-                    onClick = {
-                        container.settings.isBluetoothHeadset = !channel.bluetoothHeadset
-                        open = false
-                    },
-                )
-            }
-            HorizontalDivider()
+            return@MumlaMenu
         }
-        DropdownMenuItem(
-            text = { Text(stringResource(R.string.disconnect)) },
-            onClick = {
-                main.disconnect()
-                open = false
-            },
-        )
+        if (onChannel) {
+            MumlaMenuItem(stringResource(R.string.audioInputMethod), MenuMark.SUBMENU) { inputMethods = true }
+            if (channel.bluetoothMenuVisible) {
+                MumlaMenuItem(stringResource(R.string.bluetoothHeadset), MenuMark.CHECK, channel.bluetoothHeadset) {
+                    container.settings.isBluetoothHeadset = !channel.bluetoothHeadset
+                    close()
+                }
+            }
+        }
+        MumlaMenuItem(stringResource(R.string.disconnect)) {
+            main.disconnect()
+            close()
+        }
     }
 }
 
