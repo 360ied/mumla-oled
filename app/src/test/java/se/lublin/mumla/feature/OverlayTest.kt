@@ -20,6 +20,7 @@ package se.lublin.mumla.feature
 import android.content.res.Configuration
 import android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.WindowManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,11 +64,10 @@ class OverlayTest {
         )
     }
 
-    private fun windowParams(): WindowManager.LayoutParams {
-        val wm = app.getSystemService(WindowManager::class.java)
-        val view = Shadow.extract<ShadowWindowManagerImpl>(wm).views.single()
-        return view.layoutParams as WindowManager.LayoutParams
-    }
+    private fun windowView() =
+        Shadow.extract<ShadowWindowManagerImpl>(app.getSystemService(WindowManager::class.java)).views.single()
+
+    private fun windowParams(): WindowManager.LayoutParams = windowView().layoutParams as WindowManager.LayoutParams
 
     @Test fun edgeMarginsPreferLiveInsetsThenResourcesThenDefaults() {
         assertEquals(116, Overlay.resolveEdgeMarginPx(100, 60, 40, 2.0f))
@@ -112,5 +112,23 @@ class OverlayTest {
         f.prefs.edit { it.copy(overlayPlacement = Settings.OVERLAY_PLACEMENT_FLOATING) }
         f.configuration.value = Configuration()
         assertEquals(Gravity.TOP or Gravity.LEFT, windowParams().gravity)
+    }
+
+    @Test fun aFloatingOverlayDragsAndSavesItsPosition() = runFeature { scope ->
+        ShadowSettings.setCanDrawOverlays(true)
+        val f = Fixture(scope)
+        f.overlay.start(scope)
+        f.prefs.edit { it.copy(overlayShown = true) }
+        f.state.value = connectedState()
+        val view = windowView()
+        val start = windowParams().x to windowParams().y
+        fun touch(action: Int, x: Float, y: Float) =
+            view.dispatchTouchEvent(MotionEvent.obtain(0L, 0L, action, x, y, 0))
+        assertTrue(touch(MotionEvent.ACTION_DOWN, 0f, 0f))
+        assertTrue(touch(MotionEvent.ACTION_MOVE, 60f, 80f))
+        assertTrue(touch(MotionEvent.ACTION_UP, 60f, 80f))
+        val moved = windowParams().x to windowParams().y
+        assertTrue(moved != start)
+        assertEquals(moved, f.prefs.current.overlayPosX to f.prefs.current.overlayPosY)
     }
 }

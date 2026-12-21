@@ -28,8 +28,10 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.appcompat.view.ContextThemeWrapper
 import kotlinx.coroutines.CoroutineScope
@@ -47,7 +49,6 @@ import se.lublin.mumla.Settings
 import se.lublin.mumla.SettingsRepository
 import se.lublin.mumla.app.MumlaApplication
 import se.lublin.mumla.channel.ChannelAdapter
-import se.lublin.mumla.service.OverlayLayout
 import kotlin.math.hypot
 
 /**
@@ -73,6 +74,9 @@ class Overlay(
         UNPINNED_FLAGS,
         PixelFormat.TRANSLUCENT,
     ).apply { windowAnimations = 0 }
+    private val list: LinearLayout by lazy {
+        LinearLayout(overlayContext(context)).apply { orientation = LinearLayout.VERTICAL }
+    }
     private val view: View by lazy { createView() }
     private var adapter: ChannelAdapter? = null
 
@@ -117,7 +121,7 @@ class Overlay(
 
     private fun show() {
         applyLayoutParameters()
-        adapter = ChannelAdapter(view.findViewById<LinearLayout>(R.id.overlay_list))
+        adapter = ChannelAdapter(list)
         try {
             windowManager.addView(view, params)
             isShown = true
@@ -156,58 +160,62 @@ class Overlay(
     }
 
     private fun createView(): View {
-        val created = View.inflate(overlayContext(context), R.layout.overlay, null)
-        created.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            if (!isShown || pinned()) return@addOnLayoutChangeListener
-            if (created.width > 0 && created.height > 0 && clamp(created.width, created.height)) {
-                updateLayout()
-            }
-        }
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         var startX = 0f
         var startY = 0f
         var startParamX = 0
         var startParamY = 0
         var dragging = false
-        (created as OverlayLayout).setOnDispatchTouchEventListener(
-            object : OverlayLayout.OnDispatchTouchEventListener {
-                override fun onDispatchTouchEvent(event: MotionEvent): Boolean {
-                    if (pinned()) return false
-                    when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            startParamX = params.x
-                            startParamY = params.y
-                            startX = event.rawX
-                            startY = event.rawY
-                            dragging = false
-                        }
-                        MotionEvent.ACTION_MOVE -> {
-                            val dx = event.rawX - startX
-                            val dy = event.rawY - startY
-                            if (!dragging && hypot(dx, dy) > touchSlop) dragging = true
-                            if (!dragging) return false
-                            params.x = (startParamX + dx).toInt()
-                            params.y = (startParamY + dy).toInt()
-                            val density = context.resources.displayMetrics.density
-                            clamp(
-                                created.width.takeIf { it > 0 } ?: (ESTIMATED_WIDTH_DP * density).toInt(),
-                                created.height.takeIf { it > 0 } ?: (ESTIMATED_HEIGHT_DP * density).toInt(),
-                            )
-                            if (isShown) updateLayout()
-                            return true
-                        }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) {
-                            dragging = false
-                            val x = params.x
-                            val y = params.y
-                            prefs.edit { it.copy(overlayPosX = x, overlayPosY = y) }
-                            return true
-                        }
-                    }
-                    return false
+        fun drag(event: MotionEvent): Boolean {
+            if (pinned()) return false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startParamX = params.x
+                    startParamY = params.y
+                    startX = event.rawX
+                    startY = event.rawY
+                    dragging = false
                 }
-            },
-        )
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - startX
+                    val dy = event.rawY - startY
+                    if (!dragging && hypot(dx, dy) > touchSlop) dragging = true
+                    if (!dragging) return false
+                    params.x = (startParamX + dx).toInt()
+                    params.y = (startParamY + dy).toInt()
+                    val density = context.resources.displayMetrics.density
+                    clamp(
+                        view.width.takeIf { it > 0 } ?: (ESTIMATED_WIDTH_DP * density).toInt(),
+                        view.height.takeIf { it > 0 } ?: (ESTIMATED_HEIGHT_DP * density).toInt(),
+                    )
+                    if (isShown) updateLayout()
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) {
+                    dragging = false
+                    val x = params.x
+                    val y = params.y
+                    prefs.edit { it.copy(overlayPosX = x, overlayPosY = y) }
+                    return true
+                }
+            }
+            return false
+        }
+        // Drags are claimed before the rows see them, and DOWN is always
+        // consumed so the overlay sees the whole gesture.
+        val created = object : FrameLayout(list.context) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                if (drag(event)) return true
+                return super.dispatchTouchEvent(event) || event.actionMasked == MotionEvent.ACTION_DOWN
+            }
+        }
+        created.addView(list, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        created.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (!isShown || pinned()) return@addOnLayoutChangeListener
+            if (created.width > 0 && created.height > 0 && clamp(created.width, created.height)) {
+                updateLayout()
+            }
+        }
         return created
     }
 
