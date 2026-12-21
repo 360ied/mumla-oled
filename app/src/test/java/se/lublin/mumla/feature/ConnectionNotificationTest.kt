@@ -31,12 +31,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import se.lublin.humla.client.ClientError
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.client.emptyConnectTarget
 import se.lublin.humla.state.SessionEvent
 import se.lublin.humla.state.SessionEventRecord
+import se.lublin.humla.state.SessionState
 import se.lublin.humla.state.emptySessionState
 import se.lublin.mumla.PrefSnapshot
 import se.lublin.mumla.R
@@ -71,6 +73,21 @@ class ConnectionNotificationTest {
 
     private val mediaKeyMute = ConnectionNotification.ACTION_MEDIA_KEY_MUTE
 
+    private fun mutedSelfIn(channelId: Int?): SessionState {
+        val base = goldenState()
+        val self = base.server.self!!
+        return base.copy(
+            server = base.server.copy(
+                users = base.server.users.putting(
+                    self.session, self.copy(channelId = channelId, selfMuted = true),
+                ),
+            ),
+        )
+    }
+
+    private fun contentText(notification: Notification): String =
+        notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+
     @Test fun variantsFollowClientState() = runFeature { scope ->
         val f = Fixture()
         f.feature.start(scope)
@@ -85,6 +102,43 @@ class ConnectionNotificationTest {
         assertEquals(
             RuntimeEnvironment.getApplication().getString(R.string.cancel_reconnect),
             f.current().actions.single().title,
+        )
+    }
+
+    @Test fun connectedTextShowsMutedStatusWithChannelOrWithout() = runFeature { scope ->
+        val f = Fixture()
+        f.feature.start(scope)
+        f.session.value = mutedSelfIn(0)
+        f.state.value = connectedState()
+        assertEquals("Muted • Root", contentText(f.current()))
+
+        f.session.value = mutedSelfIn(null)
+        assertEquals("Muted", contentText(f.current()))
+    }
+
+    @Test fun notificationActionsTargetTheReceiver() = runFeature { scope ->
+        val f = Fixture()
+        f.feature.start(scope)
+        f.state.value = connectedState()
+        assertEquals(
+            listOf(
+                NotificationActionReceiver.ACTION_MUTE,
+                NotificationActionReceiver.ACTION_DEAFEN,
+                NotificationActionReceiver.ACTION_TOGGLE_OVERLAY,
+                NotificationActionReceiver.ACTION_DISCONNECT,
+            ),
+            f.current().actions.map {
+                Shadows.shadowOf(it.actionIntent).savedIntent.action
+            },
+        )
+
+        f.state.value = ClientState.Reconnecting(
+            emptyConnectTarget(), 2, 0L,
+            ClientError.Connection("boom", null), null,
+        )
+        assertEquals(
+            NotificationActionReceiver.ACTION_CANCEL_RECONNECT,
+            Shadows.shadowOf(f.current().actions.single().actionIntent).savedIntent.action,
         )
     }
 
@@ -153,12 +207,23 @@ class ConnectionNotificationTest {
         assertTrue(actions.isEmpty())
     }
 
-    @Test fun pttBoundKeyIsConsumedWithoutToggle() {
-        val snapshot = testSnapshot().copy(talkKey = KeyEvent.KEYCODE_MEDIA_PAUSE)
+    @Test fun pttBoundKeysAreConsumedWithoutToggle() {
+        for (key in listOf(
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_HEADSETHOOK,
+        )) {
+            val snapshot = testSnapshot().copy(talkKey = key)
+            assertTrue(callback(snapshot).onMediaButtonEvent(mediaButton(KeyEvent.ACTION_DOWN, key)))
+        }
+        assertTrue(actions.isEmpty())
+    }
+
+    @Test fun pttBoundToAnotherKeyLeavesMediaToggleAlone() {
+        val snapshot = testSnapshot().copy(talkKey = KeyEvent.KEYCODE_VOLUME_UP)
         assertTrue(
             callback(snapshot).onMediaButtonEvent(mediaButton(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PAUSE)),
         )
-        assertTrue(actions.isEmpty())
+        assertEquals(listOf(mediaKeyMute), actions)
     }
 
     @Test fun unrelatedOrMissingKeysFallThrough() {
@@ -185,9 +250,15 @@ class ConnectionNotificationTest {
 
     @Test fun customActionsPassThroughAndUnknownOnesAreIgnored() {
         val cb = callback()
-        cb.onCustomAction(NotificationActionReceiver.ACTION_MUTE, null)
+        val expected = listOf(
+            NotificationActionReceiver.ACTION_MUTE,
+            NotificationActionReceiver.ACTION_DEAFEN,
+            NotificationActionReceiver.ACTION_TOGGLE_OVERLAY,
+            NotificationActionReceiver.ACTION_DISCONNECT,
+        )
+        for (action in expected) cb.onCustomAction(action, null)
         cb.onCustomAction("se.lublin.mumla.action.BOGUS", null)
-        assertEquals(listOf(NotificationActionReceiver.ACTION_MUTE), actions)
+        assertEquals(expected, actions)
     }
 
     @Test fun actionConstantsAreDistinct() {
