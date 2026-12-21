@@ -19,12 +19,15 @@ package se.lublin.mumla.ui
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
 import se.lublin.mumla.Settings
 
 private val Indigo = Color(0xFF3949AB)
@@ -118,6 +121,10 @@ fun MumlaTheme(theme: String, content: @Composable () -> Unit) {
         else -> Oled to OledChrome
     }
     CompositionLocalProvider(LocalMumlaChrome provides chrome) {
-        MaterialTheme(colorScheme = scheme, content = content)
+        MaterialTheme(colorScheme = scheme) {
+            // Plain text defaults to a TextView's 14sp with no letter spacing,
+            // not Material's 16sp bodyLarge; components still set their own.
+            ProvideTextStyle(TextStyle(fontSize = 14.sp), content)
+        }
     }
 }

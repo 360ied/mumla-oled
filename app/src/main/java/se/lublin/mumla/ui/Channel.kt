@@ -116,7 +116,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -205,7 +204,7 @@ fun ChannelScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Icon(
-                    painterResource(R.drawable.ic_action_delete_dark),
+                    drawablePainter(R.drawable.ic_action_delete_dark),
                     stringResource(android.R.string.cancel),
                     Modifier
                         .align(Alignment.CenterEnd)
@@ -339,14 +338,14 @@ fun ChannelActions(listVm: ChannelListViewModel) {
     if (!state.connected || self == null) return
     IconButton(onClick = { listVm.toggleSelfMute() }) {
         Icon(
-            painterResource(if (self.selfMuted) R.drawable.ic_action_microphone_muted else R.drawable.ic_action_microphone),
+            drawablePainter(if (self.selfMuted) R.drawable.ic_action_microphone_muted else R.drawable.ic_action_microphone),
             stringResource(R.string.mute),
             Modifier.requiredSize(32.dp),
         )
     }
     IconButton(onClick = { listVm.toggleSelfDeafen() }) {
         Icon(
-            painterResource(if (self.selfDeafened) R.drawable.ic_action_audio_muted else R.drawable.ic_action_audio),
+            drawablePainter(if (self.selfDeafened) R.drawable.ic_action_audio_muted else R.drawable.ic_action_audio),
             stringResource(R.string.deafen),
             Modifier.requiredSize(32.dp),
         )
@@ -604,9 +603,10 @@ private fun ChannelRowView(
         ) {
             if (row.hasChildren) {
                 Icon(
-                    painterResource(if (row.expanded) R.drawable.ic_action_expanded else R.drawable.ic_action_collapsed),
+                    drawablePainter(if (row.expanded) R.drawable.ic_action_expanded else R.drawable.ic_action_collapsed),
                     null,
-                    Modifier.padding(12.dp),
+                    // The old 48dp cell with 12dp padding fitted it to 24dp.
+                    Modifier.padding(12.dp).size(24.dp),
                     tint = secondary,
                 )
             }
@@ -625,7 +625,7 @@ private fun ChannelRowView(
         )
         if (row.listening) {
             Icon(
-                painterResource(R.drawable.ic_action_headphones),
+                drawablePainter(R.drawable.ic_action_headphones),
                 null,
                 Modifier.width(24.dp).fillMaxHeight().padding(2.dp),
                 tint = secondary,
@@ -640,7 +640,7 @@ private fun ChannelRowView(
             )
         }
         Icon(
-            painterResource(R.drawable.ic_action_move),
+            drawablePainter(R.drawable.ic_action_move),
             stringResource(R.string.channel_join),
             Modifier.width(32.dp).fillMaxHeight().borderlessClick { vm.joinChannel(channel.id) },
             tint = secondary,
@@ -654,7 +654,7 @@ private fun ChannelRowView(
 private fun MoreButton(open: Boolean, onOpen: () -> Unit, menu: @Composable () -> Unit) {
     Box(Modifier.width(32.dp).fillMaxHeight().borderlessClick(onOpen), contentAlignment = Alignment.Center) {
         Icon(
-            painterResource(R.drawable.ic_more_vert_black_24dp),
+            drawablePainter(R.drawable.ic_more_vert_black_24dp),
             null,
             Modifier.padding(start = 8.dp),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1039,7 +1039,7 @@ private fun ChatPane(vm: ChatViewModel) {
             VerticalDivider(color = divider)
             val canSend = text.isNotEmpty()
             Icon(
-                painterResource(R.drawable.ic_action_send),
+                drawablePainter(R.drawable.ic_action_send),
                 null,
                 Modifier
                     .width(48.dp)
@@ -1085,7 +1085,7 @@ private fun ChatPane(vm: ChatViewModel) {
 @Composable
 fun ChatActions(vm: ChatViewModel) {
     IconButton(onClick = { vm.clear() }) {
-        Icon(painterResource(R.drawable.ic_action_trash), stringResource(R.string.clearChat))
+        Icon(drawablePainter(R.drawable.ic_action_trash), stringResource(R.string.clearChat))
     }
 }
 

@@ -63,7 +63,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -98,10 +97,10 @@ private val pingDispatcher = Dispatchers.IO.limitedParallelism(50)
 @Composable
 fun ServersActions(onEdit: (EditRequest) -> Unit) {
     IconButton(onClick = { onEdit(EditRequest(null, EditAction.ADD, false)) }) {
-        Icon(painterResource(R.drawable.ic_action_add_dark), stringResource(R.string.add), Modifier.requiredSize(32.dp), tint = Color.Unspecified)
+        Icon(drawablePainter(R.drawable.ic_action_add_dark), stringResource(R.string.add), Modifier.requiredSize(32.dp), tint = Color.Unspecified)
     }
     IconButton(onClick = { onEdit(EditRequest(null, EditAction.CONNECT, true)) }) {
-        Icon(painterResource(R.drawable.ic_action_quick_connect), stringResource(R.string.quickConnect), Modifier.requiredSize(32.dp), tint = Color.Unspecified)
+        Icon(drawablePainter(R.drawable.ic_action_quick_connect), stringResource(R.string.quickConnect), Modifier.requiredSize(32.dp), tint = Color.Unspecified)
     }
 }
 
@@ -245,7 +244,7 @@ private fun ServerCard(
             }
             Box(Modifier.align(Alignment.TopEnd)) {
                 Image(
-                    painterResource(R.drawable.ic_menu_moreoverflow_card_dark_normal),
+                    drawablePainter(R.drawable.ic_menu_moreoverflow_card_dark_normal),
                     null,
                     Modifier
                         .clickable { menu = true }
@@ -264,7 +263,7 @@ private fun ServerCard(
 @Composable
 private fun ServerCardLine(icon: Int, text: String, modifier: Modifier = Modifier) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Icon(painterResource(icon), null, Modifier.padding(end = 5.dp), tint = MaterialTheme.colorScheme.onSurface)
+        Icon(drawablePainter(icon), null, Modifier.padding(end = 5.dp), tint = MaterialTheme.colorScheme.onSurface)
         Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

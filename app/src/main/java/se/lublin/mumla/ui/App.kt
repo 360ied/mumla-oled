@@ -80,7 +80,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -354,7 +353,7 @@ private fun Drawer(connection: ConnectionUi, onSelect: (Screen) -> Unit) {
     ) {
         Row(Modifier.fillMaxWidth().padding(2.dp), verticalAlignment = Alignment.CenterVertically) {
             Image(
-                painterResource(R.drawable.ic_launcher_foreground),
+                drawablePainter(R.drawable.ic_launcher_foreground),
                 stringResource(R.string.app_name),
                 Modifier.size(64.dp),
             )
@@ -384,7 +383,7 @@ private fun Drawer(connection: ConnectionUi, onSelect: (Screen) -> Unit) {
                     .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(painterResource(icon), null, Modifier.size(32.dp).padding(4.dp), tint = color)
+                Icon(drawablePainter(icon), null, Modifier.size(32.dp).padding(4.dp), tint = color)
                 Text(
                     stringResource(label),
                     Modifier.padding(start = 8.dp),

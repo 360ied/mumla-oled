@@ -113,8 +113,10 @@ fun CheckRow(text: String, checked: Boolean, onChange: (Boolean) -> Unit) {
 }
 
 /**
- * A painter for any platform drawable. [androidx.compose.ui.res.painterResource]
- * only loads vectors and bitmaps; the talk-state rings are layer-lists.
+ * A painter for any resource drawable, at the drawable's density-scaled
+ * size. [androidx.compose.ui.res.painterResource] cannot load layer-lists
+ * (the talk-state rings) and draws the old PNG icons at their raw bucket
+ * pixel size, which on a ~3.75x screen is about half their dp size.
  */
 @Composable
 fun drawablePainter(id: Int): Painter {
