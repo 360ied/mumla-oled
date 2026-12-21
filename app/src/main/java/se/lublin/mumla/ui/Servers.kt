@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -94,10 +95,10 @@ private val pingDispatcher = Dispatchers.IO.limitedParallelism(50)
 @Composable
 fun ServersActions(onEdit: (EditRequest) -> Unit) {
     IconButton(onClick = { onEdit(EditRequest(null, EditAction.ADD, false)) }) {
-        Icon(painterResource(R.drawable.ic_action_add_dark), stringResource(R.string.add), tint = Color.Unspecified)
+        Icon(painterResource(R.drawable.ic_action_add_dark), stringResource(R.string.add), Modifier.requiredSize(32.dp), tint = Color.Unspecified)
     }
     IconButton(onClick = { onEdit(EditRequest(null, EditAction.CONNECT, true)) }) {
-        Icon(painterResource(R.drawable.ic_action_quick_connect), stringResource(R.string.quickConnect), tint = Color.Unspecified)
+        Icon(painterResource(R.drawable.ic_action_quick_connect), stringResource(R.string.quickConnect), Modifier.requiredSize(32.dp), tint = Color.Unspecified)
     }
 }
 

@@ -61,6 +61,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -345,12 +346,14 @@ fun ChannelActions(listVm: ChannelListViewModel) {
         Icon(
             painterResource(if (self.selfMuted) R.drawable.ic_action_microphone_muted else R.drawable.ic_action_microphone),
             stringResource(R.string.mute),
+            Modifier.requiredSize(32.dp),
         )
     }
     IconButton(onClick = { listVm.toggleSelfDeafen() }) {
         Icon(
             painterResource(if (self.selfDeafened) R.drawable.ic_action_audio_muted else R.drawable.ic_action_audio),
             stringResource(R.string.deafen),
+            Modifier.requiredSize(32.dp),
         )
     }
 }
