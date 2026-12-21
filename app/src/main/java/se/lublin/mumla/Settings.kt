@@ -385,27 +385,6 @@ class Settings(val repository: SettingsRepository) {
             }
         }
 
-    val newsShownVersions: Set<String>
-        get() = snapshot().newsShownVersions
-
-    fun addNewsShownVersions(versions: List<String?>) {
-        // Making a copy; the stored set must not be modified in place.
-        val shownVersions = HashSet(snapshot().newsShownVersions)
-        val clean = versions.filter { !it.isNullOrEmpty() }
-        if (shownVersions.addAll(clean)) {
-            val updated: Set<String> = shownVersions
-            repository.updateTyped { prefs ->
-                prefs.newsShownVersions = updated
-            }
-        }
-    }
-
-    fun resetNewsShownVersion() {
-        repository.updateTyped { prefs ->
-            prefs.newsShownVersions = HashSet()
-        }
-    }
-
     /** Listener for settings changes; delivers the legacy PREF_* key strings. */
 
     // Pure placement helpers shared by the single-snapshot getters above:
@@ -582,7 +561,6 @@ class Settings(val repository: SettingsRepository) {
         const val OVERLAY_PLACEMENT_BOTTOM_RIGHT = "bottomRight"
         const val DEFAULT_OVERLAY_PLACEMENT = OVERLAY_PLACEMENT_FLOATING
 
-        const val PREF_NEWS_SHOWN_VERSIONS = "newsShownVersions"
 
         /**
          * Returns whether the given key event matches the configured push-to-talk key.

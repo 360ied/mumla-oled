@@ -33,7 +33,6 @@ import androidx.core.content.IntentCompat
 import androidx.media.app.NotificationCompat.MediaStyle
 import se.lublin.mumla.R
 import se.lublin.mumla.Settings
-import se.lublin.mumla.app.DrawerAdapter
 import se.lublin.mumla.app.MumlaActivity
 
 /**
@@ -366,7 +365,7 @@ class MumlaConnectionNotification {
         builder.setShowWhen(false)
 
         val channelListIntent = Intent(service, MumlaActivity::class.java)
-        channelListIntent.putExtra(MumlaActivity.EXTRA_DRAWER_FRAGMENT, DrawerAdapter.ITEM_SERVER)
+        channelListIntent.putExtra(MumlaActivity.EXTRA_SHOW_CHANNELS, true)
         // FLAG_CANCEL_CURRENT ensures that the extra always gets sent.
         val pendingIntent = PendingIntent.getActivity(
             service, REQUEST_CODE_ACTIVITY,

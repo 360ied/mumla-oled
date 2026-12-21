@@ -29,7 +29,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import se.lublin.mumla.R
-import se.lublin.mumla.app.DrawerAdapter
 import se.lublin.mumla.app.MumlaActivity
 import se.lublin.mumla.util.NotificationSanitizer
 
@@ -85,7 +84,7 @@ class MumlaMessageNotification(context: Context) {
         }
 
         val channelListIntent = Intent(mContext, MumlaActivity::class.java)
-        channelListIntent.putExtra(MumlaActivity.EXTRA_DRAWER_FRAGMENT, DrawerAdapter.ITEM_SERVER)
+        channelListIntent.putExtra(MumlaActivity.EXTRA_SHOW_CHANNELS, true)
         // FLAG_CANCEL_CURRENT ensures that the extra always gets sent.
         val pendingIntent = PendingIntent.getActivity(
             mContext, 0,

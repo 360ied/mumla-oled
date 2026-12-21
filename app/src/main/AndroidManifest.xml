@@ -61,10 +61,6 @@
         android:localeConfig="@xml/local_config"
         tools:targetApi="33">
 
-        <activity
-            android:name=".preference.SettingsActivity"
-            android:exported="false" />
-
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.crashreports"
@@ -105,26 +101,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".preference.CertificateSelectActivity"
-            android:theme="@style/Theme.Mumla"
-            android:exported="false" />
-        <activity
-            android:name=".preference.CertificateImportActivity"
-            android:theme="@style/Theme.Mumla"
-            android:exported="false" />
-        <activity
-            android:name=".preference.CertificateExportActivity"
-            android:theme="@style/Theme.Mumla"
-            android:exported="false" />
-        <activity
-            android:name=".preference.CertificateGenerateActivity"
-            android:theme="@style/Theme.Mumla"
-            android:exported="false" />
-        <activity
-            android:name=".preference.ServerCertificateClearActivity"
-            android:theme="@style/Theme.Mumla"
-            android:exported="false" />
     </application>
 
 </manifest>

@@ -33,63 +33,63 @@ public class CertificateImportTest extends TestCase {
 
     public void testIsPasswordFailureWithUnrecoverableKeyException() {
         Exception e = new UnrecoverableKeyException("failed to decrypt safe contents entry");
-        assertTrue(CertificateImportActivity.isPasswordFailure(e));
+        assertTrue(CertificatesKt.isPasswordFailure(e));
     }
 
     public void testIsPasswordFailureWithBadPaddingException() {
         Exception e = new BadPaddingException("Given final block not properly padded");
-        assertTrue(CertificateImportActivity.isPasswordFailure(e));
+        assertTrue(CertificatesKt.isPasswordFailure(e));
     }
 
     public void testIsPasswordFailureWithAEADBadTagException() {
         Exception e = new AEADBadTagException("Tag mismatch");
-        assertTrue(CertificateImportActivity.isPasswordFailure(e));
+        assertTrue(CertificatesKt.isPasswordFailure(e));
     }
 
     public void testIsPasswordFailureWithWrappedBadPadding() {
         BadPaddingException bpe = new BadPaddingException("Given final block not properly padded");
         IOException ioe = new IOException("keystore password was incorrect", bpe);
-        assertTrue(CertificateImportActivity.isPasswordFailure(ioe));
+        assertTrue(CertificatesKt.isPasswordFailure(ioe));
     }
 
     public void testIsPasswordFailureWithStandardMessages() {
         // Standard Sun/Oracle PKCS12 message
-        assertTrue(CertificateImportActivity.isPasswordFailure(new IOException("keystore password was incorrect")));
+        assertTrue(CertificatesKt.isPasswordFailure(new IOException("keystore password was incorrect")));
 
         // Conscrypt / OpenSSL internal error
-        assertTrue(CertificateImportActivity.isPasswordFailure(new IOException("error:1e000065:Cipher functions:OPENSSL_internal:BAD_DECRYPT")));
+        assertTrue(CertificatesKt.isPasswordFailure(new IOException("error:1e000065:Cipher functions:OPENSSL_internal:BAD_DECRYPT")));
 
         // BouncyCastle message
-        assertTrue(CertificateImportActivity.isPasswordFailure(new IOException("PKCS12 key store mac invalid - wrong password or corrupted file")));
+        assertTrue(CertificatesKt.isPasswordFailure(new IOException("PKCS12 key store mac invalid - wrong password or corrupted file")));
 
         // Generic MAC failure
-        assertTrue(CertificateImportActivity.isPasswordFailure(new IOException("MAC verification failed")));
+        assertTrue(CertificatesKt.isPasswordFailure(new IOException("MAC verification failed")));
 
         // Key recovery failure
-        assertTrue(CertificateImportActivity.isPasswordFailure(new KeyStoreException("Get Key failed")));
+        assertTrue(CertificatesKt.isPasswordFailure(new KeyStoreException("Get Key failed")));
     }
 
     public void testIsPasswordFailureNegativeCases() {
         // Truncated / empty file
-        assertFalse(CertificateImportActivity.isPasswordFailure(new EOFException()));
+        assertFalse(CertificatesKt.isPasswordFailure(new EOFException()));
 
         // Corrupted ASN.1 DER tag
-        assertFalse(CertificateImportActivity.isPasswordFailure(new IOException("Tag number over 30 at 18 is not supported")));
+        assertFalse(CertificatesKt.isPasswordFailure(new IOException("Tag number over 30 at 18 is not supported")));
 
         // Incompatible file / random stream
-        assertFalse(CertificateImportActivity.isPasswordFailure(new IOException("toDerInputStream rejects tag type 0")));
+        assertFalse(CertificatesKt.isPasswordFailure(new IOException("toDerInputStream rejects tag type 0")));
 
         // Generic I/O error
-        assertFalse(CertificateImportActivity.isPasswordFailure(new IOException("Read failed")));
+        assertFalse(CertificatesKt.isPasswordFailure(new IOException("Read failed")));
 
         // Word boundary: "machine" should not match "\bmac\b"
-        assertFalse(CertificateImportActivity.isPasswordFailure(new IOException("Error reading file from machine storage")));
+        assertFalse(CertificatesKt.isPasswordFailure(new IOException("Error reading file from machine storage")));
 
         // Corrupted certificate payload must fail fast without prompting for password
-        assertFalse(CertificateImportActivity.isPasswordFailure(new CertificateException("Could not parse certificate")));
-        assertFalse(CertificateImportActivity.isPasswordFailure(new CertificateEncodingException("Invalid encoding")));
+        assertFalse(CertificatesKt.isPasswordFailure(new CertificateException("Could not parse certificate")));
+        assertFalse(CertificatesKt.isPasswordFailure(new CertificateEncodingException("Invalid encoding")));
 
         // Unsupported cipher algorithm must fail fast without prompting for password
-        assertFalse(CertificateImportActivity.isPasswordFailure(new NoSuchAlgorithmException("Unsupported algorithm")));
+        assertFalse(CertificatesKt.isPasswordFailure(new NoSuchAlgorithmException("Unsupported algorithm")));
     }
 }

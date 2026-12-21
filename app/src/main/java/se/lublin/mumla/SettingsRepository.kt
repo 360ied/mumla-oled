@@ -25,7 +25,6 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.core.stringSetPreferencesKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -96,7 +95,6 @@ data class PrefSnapshot(
     val overlayPlacement: String,
     val overlayPosX: Int?,
     val overlayPosY: Int?,
-    val newsShownVersions: Set<String>,
 ) {
 }
 
@@ -146,7 +144,6 @@ class MutablePrefs {
     var overlayPlacement: String? = null
     var overlayPosX: Int? = null
     var overlayPosY: Int? = null
-    var newsShownVersions: Set<String>? = null
 }
 
 /** The raw value and its typed view are always published together. */
@@ -261,7 +258,6 @@ class SettingsRepository(
         val OVERLAY_PLACEMENT = stringPreferencesKey("overlay_placement")
         val OVERLAY_POS_X = intPreferencesKey("overlay_hud_pos_x")
         val OVERLAY_POS_Y = intPreferencesKey("overlay_hud_pos_y")
-        val NEWS_SHOWN_VERSIONS = stringSetPreferencesKey("newsShownVersions")
     }
 
     companion object {
@@ -311,7 +307,6 @@ class SettingsRepository(
             overlayPlacement = this[Keys.OVERLAY_PLACEMENT] ?: Settings.DEFAULT_OVERLAY_PLACEMENT,
             overlayPosX = this[Keys.OVERLAY_POS_X],
             overlayPosY = this[Keys.OVERLAY_POS_Y],
-            newsShownVersions = this[Keys.NEWS_SHOWN_VERSIONS] ?: emptySet(),
         )
 
         private fun MutablePrefs.writeback(prefs: androidx.datastore.preferences.core.MutablePreferences) {
@@ -357,7 +352,6 @@ class SettingsRepository(
             overlayPlacement?.let { prefs[Keys.OVERLAY_PLACEMENT] = it }
             overlayPosX?.let { prefs[Keys.OVERLAY_POS_X] = it }
             overlayPosY?.let { prefs[Keys.OVERLAY_POS_Y] = it }
-            newsShownVersions?.let { prefs[Keys.NEWS_SHOWN_VERSIONS] = it }
         }
     }
 }

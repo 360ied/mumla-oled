@@ -26,15 +26,6 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
-// Paparazzi opt-in (-PwithPaparazzi): applying the plugin unconditionally
-// pollutes the unit-test classpath (layoutlib android.* shadows the mockable
-// android.jar, breaking stub-dependent tests like ChannelFragmentDensityTest).
-// Default off so check.sh stays green; slice-6 goldens run with the flag plus
-// a --tests filter for Paparazzi tests only.
-if (project.hasProperty("withPaparazzi")) {
-    apply plugin: "app.cash.paparazzi"
-}
-
 repositories {
     mavenCentral()
     google()
@@ -195,19 +186,13 @@ dependencies {
     implementation libs.compose.material3
     implementation libs.compose.material.icons
     implementation libs.activity.compose
+    implementation libs.lifecycle.viewmodel.compose
+    implementation libs.lifecycle.runtime.compose
     debugImplementation libs.compose.ui.tooling
     implementation libs.appcompat
-    implementation libs.cardview
     implementation libs.documentfile
-    implementation libs.fragment
-    implementation libs.fragment.ktx
-    // Step 7: screens collect their ViewModel state with repeatOnLifecycle.
-    implementation libs.lifecycle.runtime.ktx
     implementation libs.lifecycle.viewmodel.ktx
-    implementation libs.recyclerview
     implementation libs.exifinterface
-    implementation libs.material
-    implementation libs.preference
     implementation libs.media
     implementation libs.jsoup
     // Migration Slice 2 data layer: Room + DataStore + coroutines. The Room

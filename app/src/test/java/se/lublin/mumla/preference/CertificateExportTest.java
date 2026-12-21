@@ -22,25 +22,25 @@ import junit.framework.TestCase;
 public class CertificateExportTest extends TestCase {
 
     public void testTraversalStrippedToBasename() {
-        assertEquals("x.p12", CertificateExportActivity.sanitizeExportFilename("../../x"));
+        assertEquals("x.p12", CertificatesKt.sanitizeExportFilename("../../x"));
     }
 
     public void testWindowsReservedNamePrefixed() {
-        assertEquals("_CON.p12", CertificateExportActivity.sanitizeExportFilename("CON"));
+        assertEquals("_CON.p12", CertificatesKt.sanitizeExportFilename("CON"));
     }
 
     public void testWindowsReservedNameCaseInsensitive() {
-        assertEquals("_con.p12", CertificateExportActivity.sanitizeExportFilename("con"));
+        assertEquals("_con.p12", CertificatesKt.sanitizeExportFilename("con"));
     }
 
     public void testEmptyFallsBackToUuid() {
-        String result = CertificateExportActivity.sanitizeExportFilename("");
+        String result = CertificatesKt.sanitizeExportFilename("");
         assertTrue(result.endsWith(".p12"));
         assertTrue(result.matches("[0-9a-fA-F\\-]{36}\\.p12"));
     }
 
     public void testBlankFallsBackToUuid() {
-        String result = CertificateExportActivity.sanitizeExportFilename("   ");
+        String result = CertificatesKt.sanitizeExportFilename("   ");
         assertTrue(result.endsWith(".p12"));
         assertTrue(result.matches("[0-9a-fA-F\\-]{36}\\.p12"));
     }
@@ -56,71 +56,71 @@ public class CertificateExportTest extends TestCase {
         }
         expected.append(".p12");
         assertEquals(expected.toString(),
-                CertificateExportActivity.sanitizeExportFilename(longName.toString()));
+                CertificatesKt.sanitizeExportFilename(longName.toString()));
     }
 
     public void testOtherExtensionReplaced() {
-        assertEquals("foo.p12", CertificateExportActivity.sanitizeExportFilename("foo.cert"));
+        assertEquals("foo.p12", CertificatesKt.sanitizeExportFilename("foo.cert"));
     }
 
     public void testP12SuffixKept() {
-        assertEquals("mycert.p12", CertificateExportActivity.sanitizeExportFilename("mycert.p12"));
+        assertEquals("mycert.p12", CertificatesKt.sanitizeExportFilename("mycert.p12"));
     }
 
     public void testNestedPathUsesBasename() {
-        assertEquals("cert.p12", CertificateExportActivity.sanitizeExportFilename("a/b/cert"));
+        assertEquals("cert.p12", CertificatesKt.sanitizeExportFilename("a/b/cert"));
     }
 
     private static final String UUID_P12 = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\.p12";
 
     public void testNullFallsBackToUuid() {
-        assertTrue(CertificateExportActivity.sanitizeExportFilename(null).matches(UUID_P12));
+        assertTrue(CertificatesKt.sanitizeExportFilename(null).matches(UUID_P12));
     }
 
     public void testUuidFallbackHasCanonicalLayout() {
-        assertTrue(CertificateExportActivity.sanitizeExportFilename("").matches(UUID_P12));
+        assertTrue(CertificatesKt.sanitizeExportFilename("").matches(UUID_P12));
     }
 
     public void testBackslashPathUsesBasename() {
-        assertEquals("cert.p12", CertificateExportActivity.sanitizeExportFilename("..\\..\\cert"));
+        assertEquals("cert.p12", CertificatesKt.sanitizeExportFilename("..\\..\\cert"));
     }
 
     public void testDotDotAloneFallsBackToUuid() {
-        assertTrue(CertificateExportActivity.sanitizeExportFilename("..").matches(UUID_P12));
+        assertTrue(CertificatesKt.sanitizeExportFilename("..").matches(UUID_P12));
     }
 
     public void testLeadingDotsStripped() {
-        assertEquals("hidden.p12", CertificateExportActivity.sanitizeExportFilename("...hidden"));
+        assertEquals("hidden.p12", CertificatesKt.sanitizeExportFilename("...hidden"));
     }
 
     public void testReservedCharactersReplaced() {
         assertEquals("a_b_c_d_e_f_g_h.p12",
-                CertificateExportActivity.sanitizeExportFilename("a:b*c?d\"e<f>g|h"));
+                CertificatesKt.sanitizeExportFilename("a:b*c?d\"e<f>g|h"));
     }
 
     public void testControlCharactersReplaced() {
-        assertEquals("a_b.p12", CertificateExportActivity.sanitizeExportFilename("a\0b"));
+        assertEquals("a_b.p12", CertificatesKt.sanitizeExportFilename("a\0b"));
     }
 
     public void testReservedNameWithExtensionPrefixed() {
-        assertEquals("_CON.p12", CertificateExportActivity.sanitizeExportFilename("CON.txt"));
+        assertEquals("_CON.p12", CertificatesKt.sanitizeExportFilename("CON.txt"));
     }
 
     public void testReservedNameWithMultipleDotsPrefixed() {
-        assertEquals("_CON.a.p12", CertificateExportActivity.sanitizeExportFilename("CON.a.b"));
+        assertEquals("_CON.a.p12", CertificatesKt.sanitizeExportFilename("CON.a.b"));
     }
 
     public void testReservedNamePrefixWordNotPrefixed() {
-        assertEquals("CONSOLE.p12", CertificateExportActivity.sanitizeExportFilename("CONSOLE"));
+        assertEquals("CONSOLE.p12", CertificatesKt.sanitizeExportFilename("CONSOLE"));
     }
 
     public void testUpperCaseP12SuffixNotDuplicated() {
-        assertEquals("mycert.p12", CertificateExportActivity.sanitizeExportFilename("mycert.P12"));
+        assertEquals("mycert.p12", CertificatesKt.sanitizeExportFilename("mycert.P12"));
     }
 
     public void testTrailingDotsAndSpacesStripped() {
-        assertEquals("foo.p12", CertificateExportActivity.sanitizeExportFilename("foo ."));
-        assertEquals("foo.p12", CertificateExportActivity.sanitizeExportFilename("foo..."));
+        assertEquals("foo.p12", CertificatesKt.sanitizeExportFilename("foo ."));
+        assertEquals("foo.p12", CertificatesKt.sanitizeExportFilename("foo..."));
     }
 
     public void testBaseOfExactly64CharsKept() {
@@ -128,7 +128,7 @@ public class CertificateExportTest extends TestCase {
         for (int i = 0; i < 64; i++) {
             name.append('a');
         }
-        assertEquals(name + ".p12", CertificateExportActivity.sanitizeExportFilename(name.toString()));
+        assertEquals(name + ".p12", CertificatesKt.sanitizeExportFilename(name.toString()));
     }
 
     public void testTruncationDoesNotSplitSurrogatePair() {
@@ -137,7 +137,7 @@ public class CertificateExportTest extends TestCase {
             name.append('a');
         }
         name.append("\uD83D\uDE00"); // emoji straddling the 64-unit limit
-        String result = CertificateExportActivity.sanitizeExportFilename(name.toString());
+        String result = CertificatesKt.sanitizeExportFilename(name.toString());
         String stem = result.substring(0, result.length() - 4);
         assertEquals(63, stem.length());
         assertFalse(Character.isHighSurrogate(stem.charAt(stem.length() - 1)));
@@ -150,6 +150,6 @@ public class CertificateExportTest extends TestCase {
         }
         // Stem "aaa...a.bbb" (after dropping ".cert") is cut at 64 units, i.e. right after the dot.
         assertEquals(base + ".p12",
-                CertificateExportActivity.sanitizeExportFilename(base + ".bbb.cert"));
+                CertificatesKt.sanitizeExportFilename(base + ".bbb.cert"));
     }
 }
