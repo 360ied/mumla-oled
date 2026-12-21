@@ -45,7 +45,7 @@ private const val TAG = "ViewModels"
 fun AppContainer.mainViewModel(appContext: Context) = MainViewModel(
     clientState = runtime.call.state,
     events = runtime.events,
-    denyFormatter = denyFormatter,
+    denyFormatter = chatFormatter::denyReason,
     actions = mainActions(appContext),
 )
 

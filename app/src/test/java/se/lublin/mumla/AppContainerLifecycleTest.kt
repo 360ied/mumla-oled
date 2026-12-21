@@ -267,7 +267,7 @@ class AppContainerLifecycleTest {
             }
         }
         assertTrue(
-            container().chatLog.currentMessages().any { it.body?.contains("carol") == true },
+            container().chatLog.currentMessages().any { "carol" in it.body },
         )
 
         container().runtime.call.disconnect()

@@ -54,7 +54,6 @@ import se.lublin.humla.model.Server
 import se.lublin.humla.net.Connection
 import se.lublin.humla.net.Connector
 import se.lublin.humla.route.RoutePreferences
-import se.lublin.humla.state.SessionEvent
 import se.lublin.humla.voice.EngineNative
 import se.lublin.humla.voice.NativeVoiceEngine
 import se.lublin.humla.voice.VoiceSettings
@@ -88,7 +87,7 @@ import se.lublin.mumla.service.NotificationActionReceiver
  * SharedPreferences migration, so theme and locale are final before the
  * first activity draws. After that, no settings read or write blocks.
  */
-open class AppContainer(
+class AppContainer(
     private val context: Context,
     private val engineFactory: (NativeVoiceEngine.Listener) -> EngineNative = { NativeVoiceEngine(it) },
     val connector: Connector = Connection.connector,
@@ -107,28 +106,30 @@ open class AppContainer(
         Log.e(TAG, "Unhandled app-scope failure", error)
     }
 
-    open val appScope: CoroutineScope =
+    val appScope: CoroutineScope =
         CoroutineScope(SupervisorJob() + appScopeDispatcher + exceptionHandler)
 
-    open val settingsStore: DataStore<Preferences> = createSettingsStore(context)
+    val settingsStore: DataStore<Preferences> = createSettingsStore(context)
 
     private val startupPreferences: Preferences = runBlocking { settingsStore.data.first() }
 
-    open val settingsRepository = SettingsRepository(settingsStore, appScope, startupPreferences)
+    val settingsRepository = SettingsRepository(settingsStore, appScope, startupPreferences)
 
-    open val database: MumlaRoomDatabase = MumlaRoomDatabase.create(context)
+    val database: MumlaRoomDatabase = MumlaRoomDatabase.create(context)
 
-    open val localFactsStore: LocalFactsStore = AppLocalFactsStore(database, settingsRepository)
+    val localFactsStore: LocalFactsStore = AppLocalFactsStore(database, settingsRepository)
 
     /** Chat-line and deny-reason strings, built over the app's resources. */
-    open val chatFormatter = ChatEventFormatter(context)
-    open val denyFormatter: (SessionEvent.PermissionDenied) -> String =
-        { chatFormatter.denyReason(it) }
+    val chatFormatter = ChatEventFormatter(context)
+
+    /** One current-value snapshot flow, shared by every feature. */
+    val settingsSnapshot: StateFlow<PrefSnapshot> = settingsRepository.state
+        .map { it.snapshot }
+        .stateIn(appScope, SharingStarted.Eagerly, settingsRepository.current)
 
     // A snapshot the mapper rejects keeps the previous value and logs, so a
     // corrupt preference cannot strand the running voice configuration.
-    open val voiceSettings: StateFlow<VoiceSettings> = settingsRepository.state
-        .map { it.snapshot }
+    val voiceSettings: StateFlow<VoiceSettings> = settingsSnapshot
         .runningFold(initialVoiceSettings) { previous, snapshot ->
             try {
                 snapshot.toVoiceSettings()
@@ -139,12 +140,11 @@ open class AppContainer(
         }
         .stateIn(appScope, SharingStarted.Eagerly, initialVoiceSettings)
 
-    open val routePreferences: StateFlow<RoutePreferences> = settingsRepository.state
-        .map { it.snapshot }
-        .runningFold(initialRoutePreferences) { _, snapshot -> snapshot.toRoutePreferences() }
-        .stateIn(appScope, SharingStarted.Eagerly, initialRoutePreferences)
+    val routePreferences: StateFlow<RoutePreferences> = settingsSnapshot
+        .map { it.toRoutePreferences() }
+        .stateIn(appScope, SharingStarted.Eagerly, settingsRepository.current.toRoutePreferences())
 
-    open val runtime = HumlaRuntime(
+    val runtime = HumlaRuntime(
         context = context,
         scope = appScope,
         voiceSettings = voiceSettings,
@@ -154,15 +154,10 @@ open class AppContainer(
         connector = connector,
     )
 
-    /** One current-value snapshot flow, shared by every feature. */
-    open val settingsSnapshot: StateFlow<PrefSnapshot> = settingsRepository.state
-        .map { it.snapshot }
-        .stateIn(appScope, SharingStarted.Eagerly, settingsRepository.state.value.snapshot)
-
     private val _configuration = MutableStateFlow(Configuration(context.resources.configuration))
-    open val configuration: StateFlow<Configuration> = _configuration.asStateFlow()
+    val configuration: StateFlow<Configuration> = _configuration.asStateFlow()
 
-    open fun updateConfiguration(next: Configuration) {
+    fun updateConfiguration(next: Configuration) {
         _configuration.value = Configuration(next)
     }
 
@@ -192,7 +187,7 @@ open class AppContainer(
     }
 
     /** Connection-notification buttons and media keys. */
-    open fun onNotificationAction(action: String) {
+    fun onNotificationAction(action: String) {
         when (action) {
             NotificationActionReceiver.ACTION_MUTE -> toggleSelfMute()
             NotificationActionReceiver.ACTION_DEAFEN -> toggleDeafen()
@@ -209,25 +204,25 @@ open class AppContainer(
     }
 
     // Features: built once, started on the main thread, never closed.
-    open val chatLog = ChatLogFeature(
+    val chatLog = ChatLogFeature(
         context, runtime.call.state, runtime.events, runtime.voiceEvents, chatFormatter,
     )
 
-    open val overlay = Overlay(
+    val overlay = Overlay(
         context, runtime.call.state, runtime.sessionState, runtime.talkActivity, configuration,
         settingsSnapshot, settingsRepository,
     )
 
-    open val connectionNotification = ConnectionNotification(
+    val connectionNotification = ConnectionNotification(
         context, runtime.call.state, runtime.sessionState, runtime.events, settingsSnapshot,
         overlayShown = { overlay.isShown },
         onAction = ::onNotificationAction,
     )
 
-    open val messageNotifications =
+    val messageNotifications =
         MessageNotifications(context, runtime.events, runtime.call.state, settingsSnapshot)
 
-    open val tts = TextToSpeechFeature(
+    val tts = TextToSpeechFeature(
         context, runtime.events, runtime.call.state, runtime.sessionState, settingsSnapshot,
         log = chatLog::log,
     )
@@ -255,6 +250,15 @@ open class AppContainer(
         AvatarRequestsFeature(runtime.sessionState, call::requestTexture).start(main)
     }
 
+    /** Builds the target off the main thread, then runs [connect]. */
+    fun connect(server: Server) {
+        appScope.launch {
+            val target = ConnectTargets.build(context, database, settingsRepository.current, server)
+                ?: return@launch
+            connect(target)
+        }
+    }
+
     /**
      * The UI's connect path. It starts the client, then a waiter starts
      * [ConnectionService] at the first non-terminal client state while the
@@ -264,16 +268,7 @@ open class AppContainer(
      * before the call, so a stale failure starts nothing, and a later connect
      * cancels an earlier waiter.
      */
-    /** Builds the target off the main thread, then runs [connect]. */
-    open fun connect(server: Server) {
-        appScope.launch {
-            val target = ConnectTargets.build(context, database, settingsRepository.current, server)
-                ?: return@launch
-            connect(target)
-        }
-    }
-
-    open fun connect(target: ConnectTarget) {
+    fun connect(target: ConnectTarget) {
         val client = runtime.call
         serviceWaiter?.cancel()
         val priorFailed = client.state.value as? ClientState.Failed
@@ -300,14 +295,11 @@ open class AppContainer(
 
     private val initialVoiceSettings: VoiceSettings
         get() = try {
-            settingsRepository.state.value.snapshot.toVoiceSettings()
+            settingsRepository.current.toVoiceSettings()
         } catch (e: IllegalArgumentException) {
             Log.w(TAG, "Rejecting invalid startup voice settings", e)
             VoiceSettingsMapper.initialFromDefaults()
         }
-
-    private val initialRoutePreferences: RoutePreferences
-        get() = settingsRepository.state.value.snapshot.toRoutePreferences()
 
     private fun PrefSnapshot.toVoiceSettings(): VoiceSettings {
         val transmitMode = when (audioInputMethod) {
