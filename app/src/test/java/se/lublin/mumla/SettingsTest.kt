@@ -23,6 +23,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +60,107 @@ class SettingsTest {
         )
         assertTrue(repository.current.overlayShown)
         assertEquals(KeyEvent.KEYCODE_VOLUME_UP, repository.current.talkKey)
+    }
+
+    @Test fun everyLegacyKeyReadsAndWritesItsLiteralName() {
+        val expected = PrefSnapshot(
+            audioInputMethod = Settings.ARRAY_INPUT_METHOD_CONTINUOUS,
+            vadThreshold = 50,
+            talkKey = KeyEvent.KEYCODE_VOLUME_UP,
+            hotCorner = Settings.ARRAY_HOT_CORNER_BOTTOM_RIGHT,
+            hidePtt = true,
+            togglePtt = true,
+            inputQuality = "16000",
+            inputBitrate = 32000,
+            inputVolume = 80,
+            chatNotify = false,
+            allowTalkBroadcast = false,
+            notificationStyle = Settings.NOTIFICATION_STYLE_MEDIA,
+            mediaKeyMute = false,
+            mediaKeyMuteTts = false,
+            useTts = false,
+            ttsEngine = "com.example.tts",
+            shortTtsMessages = false,
+            theme = Settings.DEFAULT_THEME_SYSTEM,
+            language = "de",
+            pttButtonHeight = 72,
+            certificateId = 1234L,
+            defaultUsername = "alice",
+            forceTcp = true,
+            muted = true,
+            deafened = true,
+            firstRun = false,
+            audioPerPacket = "4",
+            halfDuplex = true,
+            handsetMode = true,
+            bluetoothHeadset = true,
+            pttSound = true,
+            adaptiveLeveler = false,
+            stayAwake = false,
+            showUserCount = true,
+            startUpInPinnedMode = true,
+            overlayShown = true,
+            overlayPlacement = Settings.OVERLAY_PLACEMENT_TOP_LEFT,
+            overlayPosX = 11,
+            overlayPosY = 22,
+        )
+        val seeded = repository(
+            stringPreferencesKey("audioInputMethod") to expected.audioInputMethod,
+            intPreferencesKey("vadThreshold") to expected.vadThreshold,
+            intPreferencesKey("talkKey") to expected.talkKey,
+            stringPreferencesKey("hotCorner") to expected.hotCorner,
+            booleanPreferencesKey("hidePtt") to expected.hidePtt,
+            booleanPreferencesKey("togglePtt") to expected.togglePtt,
+            stringPreferencesKey("input_quality") to expected.inputQuality,
+            intPreferencesKey("input_bitrate") to expected.inputBitrate,
+            intPreferencesKey("inputVolume") to expected.inputVolume,
+            booleanPreferencesKey("chatNotify") to expected.chatNotify,
+            booleanPreferencesKey("allowTalkBroadcast") to expected.allowTalkBroadcast,
+            stringPreferencesKey("notification_style") to expected.notificationStyle,
+            booleanPreferencesKey("mediaKeyMute") to expected.mediaKeyMute,
+            booleanPreferencesKey("mediaKeyMuteTts") to expected.mediaKeyMuteTts,
+            booleanPreferencesKey("useTts") to expected.useTts,
+            stringPreferencesKey("ttsEngine") to "com.example.tts",
+            booleanPreferencesKey("shortTtsMessages") to expected.shortTtsMessages,
+            stringPreferencesKey("theme") to expected.theme,
+            stringPreferencesKey("language") to expected.language,
+            intPreferencesKey("pttButtonHeight") to expected.pttButtonHeight,
+            longPreferencesKey("certificateId") to expected.certificateId,
+            stringPreferencesKey("defaultUsername") to expected.defaultUsername,
+            booleanPreferencesKey("forceTcp") to expected.forceTcp,
+            booleanPreferencesKey("muted") to expected.muted,
+            booleanPreferencesKey("deafened") to expected.deafened,
+            booleanPreferencesKey("firstRun") to expected.firstRun,
+            stringPreferencesKey("audio_per_packet") to expected.audioPerPacket,
+            booleanPreferencesKey("half_duplex") to expected.halfDuplex,
+            booleanPreferencesKey("handset_mode") to expected.handsetMode,
+            booleanPreferencesKey("bluetooth_headset") to expected.bluetoothHeadset,
+            booleanPreferencesKey("ptt_sound") to expected.pttSound,
+            booleanPreferencesKey("adaptive_leveler") to expected.adaptiveLeveler,
+            booleanPreferencesKey("stay_awake") to expected.stayAwake,
+            booleanPreferencesKey("show_user_count") to expected.showUserCount,
+            booleanPreferencesKey("startUpInPinnedMode") to expected.startUpInPinnedMode,
+            booleanPreferencesKey("overlay_shown") to expected.overlayShown,
+            stringPreferencesKey("overlay_placement") to expected.overlayPlacement,
+            intPreferencesKey("overlay_hud_pos_x") to 11,
+            intPreferencesKey("overlay_hud_pos_y") to 22,
+        )
+        assertEquals(expected, seeded.current)
+
+        val legacyKeys = setOf(
+            "audioInputMethod", "vadThreshold", "talkKey", "hotCorner", "hidePtt",
+            "togglePtt", "input_quality", "input_bitrate", "inputVolume", "chatNotify",
+            "allowTalkBroadcast", "notification_style", "mediaKeyMute", "mediaKeyMuteTts",
+            "useTts", "ttsEngine", "shortTtsMessages", "theme", "language", "pttButtonHeight",
+            "certificateId", "defaultUsername", "forceTcp", "muted", "deafened", "firstRun",
+            "audio_per_packet", "half_duplex", "handset_mode", "bluetooth_headset",
+            "ptt_sound", "adaptive_leveler", "stay_awake", "show_user_count",
+            "startUpInPinnedMode", "overlay_shown", "overlay_placement",
+            "overlay_hud_pos_x", "overlay_hud_pos_y",
+        )
+        val written = repository()
+        written.edit { expected }
+        assertEquals(legacyKeys, stored(written).asMap().keys.map { it.name }.toSet())
     }
 
     @Test fun anEmptyTtsEngineReadsAsTheSystemDefault() {
