@@ -89,7 +89,7 @@ class ChannelViewModel(
     private val sessionState: StateFlow<SessionState>,
     talkActivity: StateFlow<TalkActivity>,
     settings: Flow<PrefSnapshot>,
-    private val emitTalkKey: (TalkKeyEvent) -> Unit,
+    private val onTalkKey: (TalkKeyEvent) -> Unit,
     private val setVoiceTargetId: (Int) -> Unit,
     private val unregisterVoiceTarget: (Int) -> Unit,
 ) : ViewModel() {
@@ -154,11 +154,11 @@ class ChannelViewModel(
         _chatTarget.value = target
     }
 
-    fun talkDown() = emitTalkKey(TalkKeyEvent.Down)
+    fun talkDown() = onTalkKey(TalkKeyEvent.Down)
 
-    fun talkUp() = emitTalkKey(TalkKeyEvent.Up)
+    fun talkUp() = onTalkKey(TalkKeyEvent.Up)
 
-    fun talkCancel() = emitTalkKey(TalkKeyEvent.Cancel)
+    fun talkCancel() = onTalkKey(TalkKeyEvent.Cancel)
 
     /**
      * The target panel's cancel button: unregisters a whisper target and

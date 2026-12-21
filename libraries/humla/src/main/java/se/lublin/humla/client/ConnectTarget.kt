@@ -19,7 +19,6 @@ package se.lublin.humla.client
 
 import com.google.protobuf.ByteString
 import kotlinx.collections.immutable.PersistentList
-import kotlinx.collections.immutable.persistentListOf
 
 /**
  * Everything a connection needs, frozen when [Call.connect] is called.
@@ -77,24 +76,3 @@ data class TrustStoreRef(
     override fun toString(): String =
         "TrustStoreRef(path=$path, password=<redacted>, format=$format)"
 }
-
-/** Empty-token convenience for tests and bridges. */
-fun emptyConnectTarget(
-    host: String = "127.0.0.1",
-    port: Int = 64738,
-    username: String? = "test",
-): ConnectTarget = ConnectTarget(
-    server = ServerEndpoint(
-        serverId = -1L,
-        name = null,
-        host = host,
-        port = port,
-        username = username,
-        password = null,
-    ),
-    certificate = null,
-    trustStore = null,
-    forceTcp = false,
-    clientName = "MumlaOLED-test",
-    accessTokens = persistentListOf(),
-)

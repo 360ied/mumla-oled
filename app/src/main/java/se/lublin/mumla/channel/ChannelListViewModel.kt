@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import se.lublin.humla.client.ClientState
+import se.lublin.humla.client.SessionIntents
 import se.lublin.humla.state.ChannelInfo
 import se.lublin.humla.state.SessionState
 import se.lublin.humla.state.ServerState
@@ -61,32 +62,8 @@ data class ChannelListUiState(
 }
 
 /**
- * The session and client intents a list row or menu can invoke. The factory
- * implements it over the live session; tests record the calls.
- */
-interface ChannelListActions {
-    fun joinChannel(channelId: Int)
-    fun moveUserToChannel(session: Int, channelId: Int)
-    fun kickBanUser(session: Int, reason: String?, ban: Boolean)
-    fun setMuteDeafState(session: Int, mute: Boolean, deaf: Boolean)
-    fun setPrioritySpeaker(session: Int, priority: Boolean)
-    fun setSelfMuteDeaf(mute: Boolean, deaf: Boolean)
-    fun setLocalMute(session: Int, muted: Boolean)
-    fun setLocalIgnore(session: Int, ignored: Boolean)
-    fun setUserComment(session: Int, comment: String)
-    fun registerUser(session: Int)
-    fun linkChannels(channelId: Int, otherChannelId: Int)
-    fun unlinkChannels(channelId: Int, otherChannelId: Int)
-    fun unlinkAllChannels(channelId: Int)
-    fun setListening(channelId: Int, listening: Boolean)
-    fun requestPermissions(channelId: Int)
-    /** Replace any live whisper target with [target] and talk to it. */
-    fun shout(target: WhisperTarget)
-}
-
-/**
- * The channel list: one state flow for the adapter, plus the panel and menu
- * actions. A row or menu is always addressed by id; values are looked up in
+ * The channel list: one state flow for the adapter, plus the menu actions
+ * that need the state. A row or menu is always addressed by id; values are looked up in
  * the latest state when they are rendered or acted on.
  */
 class ChannelListViewModel(
@@ -96,7 +73,8 @@ class ChannelListViewModel(
     settings: Flow<PrefSnapshot>,
     private val loadPinnedChannels: suspend (Long) -> List<Int>,
     private val savePinnedChannel: suspend (Long, Int, Boolean) -> Unit,
-    private val actions: ChannelListActions,
+    /** Plain intents the rows and menus call directly. */
+    val intents: SessionIntents,
 ) : ViewModel() {
 
     private val pinnedChannels = MutableStateFlow<List<Int>>(emptyList())
@@ -186,12 +164,6 @@ class ChannelListViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
-    fun isChannelPinned(channelId: Int): Boolean = pinnedChannels.value.contains(channelId)
-
-    // Actions.
-
-    fun joinChannel(channelId: Int) = actions.joinChannel(channelId)
-
     fun setChannelPinned(channelId: Int, pinned: Boolean) {
         val serverId = currentServerId() ?: return
         val previous = pinnedSaveTail
@@ -206,47 +178,14 @@ class ChannelListViewModel(
     fun toggleSelfMute() {
         val self = sessionState.value.server.self ?: return
         val muted = !self.selfMuted
-        actions.setSelfMuteDeaf(muted, self.selfDeafened && muted)
+        intents.setSelfMuteDeaf(muted, self.selfDeafened && muted)
     }
 
     fun toggleSelfDeafen() {
         val self = sessionState.value.server.self ?: return
         val deafened = !self.selfDeafened
-        actions.setSelfMuteDeaf(deafened, deafened)
+        intents.setSelfMuteDeaf(deafened, deafened)
     }
-
-    fun setMuteDeafState(session: Int, mute: Boolean, deaf: Boolean) =
-        actions.setMuteDeafState(session, mute, deaf)
-
-    fun setPrioritySpeaker(session: Int, priority: Boolean) =
-        actions.setPrioritySpeaker(session, priority)
-
-    fun setLocalMute(session: Int, muted: Boolean) = actions.setLocalMute(session, muted)
-
-    fun setLocalIgnore(session: Int, ignored: Boolean) = actions.setLocalIgnore(session, ignored)
-
-    fun setUserComment(session: Int, comment: String) = actions.setUserComment(session, comment)
-
-    fun registerUser(session: Int) = actions.registerUser(session)
-
-    fun moveUserToChannel(session: Int, channelId: Int) =
-        actions.moveUserToChannel(session, channelId)
-
-    fun kickBanUser(session: Int, reason: String?, ban: Boolean) =
-        actions.kickBanUser(session, reason, ban)
-
-    fun linkChannels(channelId: Int, otherChannelId: Int) =
-        actions.linkChannels(channelId, otherChannelId)
-
-    fun unlinkChannels(channelId: Int, otherChannelId: Int) =
-        actions.unlinkChannels(channelId, otherChannelId)
-
-    fun unlinkAllChannels(channelId: Int) = actions.unlinkAllChannels(channelId)
-
-    fun setListening(channelId: Int, listening: Boolean) =
-        actions.setListening(channelId, listening)
-
-    fun requestPermissions(channelId: Int) = actions.requestPermissions(channelId)
 
     /**
      * Sets up a channel shout target. False means every whisper slot is
@@ -260,7 +199,7 @@ class ChannelListViewModel(
         ) {
             return false
         }
-        actions.shout(target)
+        intents.shout(target)
         return true
     }
 

@@ -65,10 +65,25 @@ internal class RouteControl(
         @VisibleForTesting
         internal const val ROUTE_RECOMPUTE_DEBOUNCE_MS = 300L
 
-        @JvmStatic
-        fun computeVoiceRoute(scoActive: Boolean, mediaDevicesPresent: Boolean): Boolean {
-            return scoActive || !mediaDevicesPresent
-        }
+        /** Bluetooth media profiles whose arrival may precede an SCO-capable device. */
+        private val BLUETOOTH_MEDIA = setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLE_HEADSET,
+            AudioDeviceInfo.TYPE_BLE_SPEAKER,
+        )
+
+        // HFP counts as a media sink: Bluetooth activates HFP without waiting
+        // for A2DP while the mode is not NORMAL, so holding IN_COMM until
+        // A2DP appears lets the system raise SCO first, and the headset may
+        // then hold A2DP off.
+        private val MEDIA_SINKS = BLUETOOTH_MEDIA + setOf(
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+            AudioDeviceInfo.TYPE_HEARING_AID,
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            AudioDeviceInfo.TYPE_USB_HEADSET,
+            AudioDeviceInfo.TYPE_USB_DEVICE,
+        )
     }
 
     private val _state: MutableStateFlow<RouteState> = MutableStateFlow(RouteState.Idle)
@@ -80,7 +95,7 @@ internal class RouteControl(
     private var hasSession = false
     private var scoRequested = false
     // No cached "SCO route active" flag: the decision samples the link (see
-    // readFacts), because a callback-fed copy goes stale on every stop this
+    // updateRoute), because a callback-fed copy goes stale on every stop this
     // controller performs itself (ScoLink.stop() reports nothing back).
     private var appliedRoute = AppliedRoute.VOICE_HANDSET
     private val _mediaRouteActive = MutableStateFlow(false)
@@ -99,16 +114,18 @@ internal class RouteControl(
         override fun onScoFailed(reason: String?) = post { handleScoFailed(reason) }
     }
 
+    init {
+        sco?.listener = scoListener
+    }
+
     // Posted, never inline: a link callback can fire inside our own start().
     private fun post(block: () -> Unit) {
         scope.launch { block() }
     }
 
-    override fun sessionStarted() = onSessionStarted()
-
-    override fun sessionEnded() = onSessionEnded()
-
-    fun retrySco() = post { onRetrySco() }
+    fun retrySco() = post {
+        if (scoRequested && hasSession && sco?.isIdle() == true) sco.start()
+    }
 
     private fun setApplied(route: AppliedRoute) {
         appliedRoute = route
@@ -162,15 +179,14 @@ internal class RouteControl(
         }
     }
 
-    private fun onSessionStarted() {
+    override fun sessionStarted() {
         hasSession = false
         settleAttempts = 0
         // Spec Idle->Settling: publish the pending target first so observers
         // see the settle; recompute below resolves to Ready/Fallback.
-        val facts = readFacts()
         val target = when {
             scoRequested -> AppliedRoute.VOICE_SCO
-            !facts.mediaPresent -> AppliedRoute.VOICE_HANDSET
+            !queryMediaDevicesPresent() -> AppliedRoute.VOICE_HANDSET
             else -> AppliedRoute.MEDIA
         }
         _state.value = RouteState.Settling(target)
@@ -183,7 +199,7 @@ internal class RouteControl(
         recompute("sync", forceReload = false, isRecheck = false, firstCreate = true)
     }
 
-    private fun onSessionEnded() {
+    override fun sessionEnded() {
         hasSession = false
         cancelRouteDebounce()
         cancelRouteSettle()
@@ -193,22 +209,6 @@ internal class RouteControl(
         setApplied(if (liveMedia) AppliedRoute.MEDIA else AppliedRoute.VOICE_HANDSET)
         releaseVoiceMode()
         _state.value = RouteState.Idle
-    }
-
-    private fun onRetrySco() {
-        val link = sco ?: return
-        if (!scoRequested || !hasSession) return
-        try {
-            if (!link.isIdle()) return
-        } catch (e: Exception) {
-            Log.w(TAG, "SCO retry idle check failed", e)
-            return
-        }
-        try {
-            link.start()
-        } catch (e: Exception) {
-            Log.w(TAG, "SCO retry start failed", e)
-        }
     }
 
     // Only the SCO request decides the route; the earpiece preference is
@@ -243,32 +243,16 @@ internal class RouteControl(
 
     private fun updateScoRoute() {
         val link = sco ?: return
-        if (scoRequested && hasSession) {
-            try {
-                link.start()
-            } catch (e: Exception) {
-                Log.w(TAG, "SCO start failed", e)
-            }
-        } else {
-            stopScoLink(link)
-        }
+        if (scoRequested && hasSession) link.start() else stopScoLink(link)
     }
 
     // Skips the platform round-trip when already idle: stop() is safe but
     // needlessly releases and bumps the callback generation.
     private fun stopScoLink(link: ScoLink) {
-        try {
-            if (!link.isIdle()) link.stop()
-        } catch (e: Exception) {
-            Log.w(TAG, "SCO stop failed", e)
-        }
+        if (!link.isIdle()) link.stop()
     }
 
     private fun onScoLinkChanged(active: Boolean) {
-        if (sco == null) {
-            Log.d(TAG, "SCO link event with null link; ignoring.")
-            return
-        }
         // Trigger only: the decision below re-reads the link, so this event
         // carries no route of its own. A duplicate (or one that raced a stop
         // we performed) therefore cannot publish a stale route, and
@@ -330,78 +314,50 @@ internal class RouteControl(
             }
             Log.i(TAG, "$reason; route now $next.")
         } else if (hasSession && _state.value is RouteState.Idle) {
-            val profile = if (voice) StreamProfile.VOICE else StreamProfile.MEDIA
             _state.value = RouteState.Settling(update.route)
             Log.i(TAG, "$reason; route settling $update.")
         }
-        val voiceByAbsence = update.route == AppliedRoute.VOICE_HANDSET
-        val liveCall = hasSession
-        val attempts = settleAttempts
         // At most ROUTE_SETTLE_MAX_RECHECKS settle rechecks: the initial pass
         // opens the budget, each recheck consumes one; exhaustion cancels
         // and resets (the final recheck already published Ready/Fallback, so
         // SCO-pending sessions land in Fallback per the emit gate above).
-        if (voiceByAbsence && liveCall) {
-            if (!isRecheck) {
-                settleAttempts = 0
-                armRouteSettle()
-            } else if (attempts < ROUTE_SETTLE_MAX_RECHECKS) {
-                settleAttempts = attempts + 1
-                if (settleAttempts < ROUTE_SETTLE_MAX_RECHECKS) {
-                    armRouteSettle()
-                } else {
-                    cancelRouteSettle()
-                    settleAttempts = 0
-                }
-            } else {
-                cancelRouteSettle()
-                settleAttempts = 0
-            }
+        settleAttempts = if (isRecheck) settleAttempts + 1 else 0
+        if (hasSession && update.route == AppliedRoute.VOICE_HANDSET && settleAttempts < ROUTE_SETTLE_MAX_RECHECKS) {
+            armRouteSettle()
         } else {
             cancelRouteSettle()
             settleAttempts = 0
         }
     }
 
-    /**
-     * The decision's two inputs, sampled live. Neither may be cached across
-     * calls: this controller stops the SCO link itself (preference off,
-     * session end) and [ScoLink.stop] reports nothing back by contract, so a
-     * copy fed by connect/drop callbacks goes stale on exactly the paths
-     * that leave SCO. [ScoLink.isActive] is the link state machine's own
-     * read, and its callbacks fire after the state flip, so event-driven and
-     * live reads agree wherever both exist.
-     */
-    private data class RouteFacts(
-        val scoActive: Boolean,
-        val mediaPresent: Boolean,
-    )
-
-    private data class RouteUpdate(
+    private class RouteUpdate(
         val scoActive: Boolean,
         val voice: Boolean,
         val route: AppliedRoute,
         val changed: Boolean,
     )
 
-    private fun readFacts(): RouteFacts {
-        val mediaPresent = queryMediaDevicesPresent()
-        // Same fail-closed read the rest of the library sees; one copy so the
-        // samples cannot drift apart.
-        return RouteFacts(isScoActive(), mediaPresent)
-    }
-
+    /**
+     * Decides from the link and the outputs, both sampled live. Neither may
+     * be cached across calls: this controller stops the SCO link itself
+     * (preference off, session end) and [ScoLink.stop] reports nothing back
+     * by contract, so a copy fed by connect/drop callbacks goes stale on
+     * exactly the paths that leave SCO. [ScoLink.isActive] is the link state
+     * machine's own read, and its callbacks fire after the state flip, so
+     * event-driven and live reads agree wherever both exist.
+     */
     private fun updateRoute(): RouteUpdate {
-        val facts = readFacts()
-        val voice = computeVoiceRoute(facts.scoActive, facts.mediaPresent)
+        val mediaPresent = queryMediaDevicesPresent()
+        val scoActive = sco?.isActive() == true
+        val voice = scoActive || !mediaPresent
         val next = when {
-            facts.scoActive -> AppliedRoute.VOICE_SCO
+            scoActive -> AppliedRoute.VOICE_SCO
             voice -> AppliedRoute.VOICE_HANDSET
             else -> AppliedRoute.MEDIA
         }
         val changed = next != appliedRoute
         setApplied(next)
-        return RouteUpdate(facts.scoActive, voice, next, changed)
+        return RouteUpdate(scoActive, voice, next, changed)
     }
 
     private fun applyVoiceMode(voice: Boolean) {
@@ -489,39 +445,16 @@ internal class RouteControl(
         }
     }
 
+    // Arrivals only (the caller skips removals): re-decide never starts.
+    // An SCO device in the batch starts bring-up; a Bluetooth media device
+    // alone asks the link, since SCO may surface a moment later or only in
+    // the availability query.
     private fun maybeStartRequestedSco(added: Array<AudioDeviceInfo>?) {
-        // Arrivals only (the caller skips removals): re-decide never starts.
         val link = sco ?: return
-        if (!scoRequested || !hasSession) return
-        try {
-            if (!link.isIdle()) return
-        } catch (e: Exception) {
-            Log.w(TAG, "SCO availability idle check failed", e)
-            return
-        }
-        if (added == null) return
-        var scoInAdded = false
-        var anyBtInAdded = false
-        for (device in added) {
-            if (device == null) continue
-            when (device.type) {
-                AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> scoInAdded = true
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-                AudioDeviceInfo.TYPE_BLE_HEADSET,
-                AudioDeviceInfo.TYPE_BLE_SPEAKER -> anyBtInAdded = true
-                else -> {}
-            }
-        }
-        var scoAvailable = false
-        if (scoInAdded || !anyBtInAdded) {
-            scoAvailable = false
-        } else try {
-            scoAvailable = link.isScoDeviceAvailable()
-        } catch (e: Exception) {
-            Log.w(TAG, "SCO availability probe failed", e)
-            scoAvailable = false
-        }
-        if (!scoInAdded && !(anyBtInAdded && scoAvailable)) return
+        if (!scoRequested || !hasSession || !link.isIdle() || added == null) return
+        val types = added.filterNotNull().map { it.type }
+        val scoInAdded = AudioDeviceInfo.TYPE_BLUETOOTH_SCO in types
+        if (!scoInAdded && !(types.any { it in BLUETOOTH_MEDIA } && link.isScoDeviceAvailable())) return
         Log.i(TAG, "Bluetooth headset attached with SCO requested; starting bring-up")
         updateScoRoute()
     }
@@ -548,39 +481,9 @@ internal class RouteControl(
     private fun queryMediaDevicesPresent(): Boolean {
         if (!platform.hasManager) return false
         return try {
-            val outputs = platform.getOutputDevices() ?: return false
-            var found = false
-            for (device in outputs) {
-                if (device == null) continue
-                when (device.type) {
-                    // HFP counts as a media sink: Bluetooth activates HFP
-                    // without waiting for A2DP while the mode is not NORMAL,
-                    // so holding IN_COMM until A2DP appears lets the system
-                    // raise SCO first, and the headset may then hold A2DP off.
-                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-                    AudioDeviceInfo.TYPE_BLE_HEADSET,
-                    AudioDeviceInfo.TYPE_BLE_SPEAKER,
-                    AudioDeviceInfo.TYPE_HEARING_AID,
-                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                    AudioDeviceInfo.TYPE_USB_HEADSET,
-                    AudioDeviceInfo.TYPE_USB_DEVICE -> found = true
-                    else -> {}
-                }
-            }
-            found
+            platform.getOutputDevices()?.any { it.type in MEDIA_SINKS } == true
         } catch (e: Exception) {
             Log.w(TAG, "Media-sink query failed", e)
-            false
-        }
-    }
-
-    private fun isScoActive(): Boolean {
-        val link = sco ?: return false
-        return try {
-            link.isActive()
-        } catch (_: Exception) {
             false
         }
     }

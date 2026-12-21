@@ -46,29 +46,11 @@ object VoiceSettingsMapper {
         else -> throw IllegalArgumentException("Unknown transmit mode: $transmitMode")
     }
 
-    /** Reverse of [inputModeFor], used by settings round-trip tests. */
-    fun transmitModeFor(inputMode: InputMode): Int = when (inputMode) {
-        InputMode.PUSH_TO_TALK -> Constants.TRANSMIT_PUSH_TO_TALK
-        InputMode.CONTINUOUS -> Constants.TRANSMIT_CONTINUOUS
-        InputMode.VOICE_ACTIVITY -> Constants.TRANSMIT_VOICE_ACTIVITY
-    }
-
     fun vadFor(threshold: Float): Pair<Float, Float> {
         require(threshold.isFinite()) { "detectionThreshold must be finite" }
         val max = threshold.coerceIn(0.0f, 1.0f)
         val min = max * 0.7f
         return max to min
-    }
-
-    /**
-     * Raw half-duplex preference (Settings.isHalfDuplex). Gating to the
-     * push-to-talk mode happens at pipeline build (the raw flag survives
-     * transmit-mode round-trips), so the
-     * preference survives transmit-mode round-trips; the spec effective
-     * value is `halfDuplex && inputMode == PUSH_TO_TALK`.
-     */
-    fun halfDuplexFor(transmitMode: Int, halfDuplex: Boolean): Boolean {
-        return halfDuplex && transmitMode == Constants.TRANSMIT_PUSH_TO_TALK
     }
 
     fun initialFromDefaults(

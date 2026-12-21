@@ -81,19 +81,7 @@ data class VoicePolicy(
      * voice.md sender filter).
      */
     val knownSessions: PersistentSet<Int>,
-) {
-    companion object {
-        fun mutedFallback(settings: VoiceSettings): VoicePolicy = VoicePolicy(
-            transmitAllowed = false,
-            pttPressed = false,
-            voiceTarget = 0,
-            bitrate = settings.targetBitrate,
-            framesPerPacket = settings.targetFramesPerPacket,
-            locallyMuted = persistentSetOf(),
-            knownSessions = persistentSetOf(),
-        )
-    }
-}
+)
 
 fun voicePolicy(s: SessionState, v: VoiceSettings): VoicePolicy {
     val self = s.server.self

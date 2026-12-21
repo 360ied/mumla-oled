@@ -23,12 +23,10 @@ import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.cert.X509Certificate
 import se.lublin.humla.model.Server
-import se.lublin.humla.state.WhisperTarget
 import se.lublin.mumla.AppContainer
 import se.lublin.mumla.TalkKeyEvent
 import se.lublin.mumla.app.MainViewModel
 import se.lublin.mumla.channel.AccessTokenViewModel
-import se.lublin.mumla.channel.ChannelListActions
 import se.lublin.mumla.channel.ChannelListViewModel
 import se.lublin.mumla.channel.ChannelViewModel
 import se.lublin.mumla.channel.ChatTargetDisplay
@@ -47,7 +45,7 @@ private const val TAG = "ViewModels"
 fun AppContainer.mainViewModel(appContext: Context) = MainViewModel(
     clientState = runtime.call.state,
     events = runtime.events,
-    denyFormatter = denyFormatter,
+    denyFormatter = chatFormatter::denyReason,
     actions = mainActions(appContext),
 )
 
@@ -60,8 +58,8 @@ fun AppContainer.channelViewModel() = ChannelViewModel(
     clientState = runtime.call.state,
     sessionState = runtime.sessionState,
     talkActivity = runtime.talkActivity,
-    settings = settingsRepository.snapshot,
-    emitTalkKey = ::emitTalkKey,
+    settings = settingsSnapshot,
+    onTalkKey = ::onTalkKey,
     setVoiceTargetId = { id -> runtime.call.setVoiceTarget(id) },
     unregisterVoiceTarget = { id -> runtime.call.unregisterWhisperTarget(id) },
 )
@@ -81,7 +79,7 @@ fun AppContainer.channelListViewModel() = ChannelListViewModel(
     clientState = runtime.call.state,
     sessionState = runtime.sessionState,
     talkActivity = runtime.talkActivity,
-    settings = settingsRepository.snapshot,
+    settings = settingsSnapshot,
     loadPinnedChannels = { serverId -> database.getPinnedChannels(serverId) },
     savePinnedChannel = { serverId, channelId, pinned ->
         if (pinned) {
@@ -90,7 +88,7 @@ fun AppContainer.channelListViewModel() = ChannelListViewModel(
             database.removePinnedChannel(serverId, channelId)
         }
     },
-    actions = sessionActions(),
+    intents = runtime.call,
 )
 
 fun AppContainer.accessTokenViewModel(serverId: Long) = AccessTokenViewModel(
@@ -141,11 +139,11 @@ fun AppContainer.mainActions(appContext: Context): MainViewModel.MainActions {
         }
 
         override fun setSuppressNotifications(suppress: Boolean) {
-            container.connectionNotification.setSuppressNotifications(suppress)
+            container.connectionNotification.suppressNotifications = suppress
         }
 
-        override fun emitTalkKey(event: TalkKeyEvent) {
-            container.emitTalkKey(event)
+        override fun onTalkKey(event: TalkKeyEvent) {
+            container.onTalkKey(event)
         }
 
         override suspend fun saveServerPassword(server: Server) {
@@ -196,74 +194,3 @@ fun AppContainer.mainActions(appContext: Context): MainViewModel.MainActions {
         }
     }
 }
-
-/** Session intents for the channel list's rows and menus. */
-fun AppContainer.sessionActions(): ChannelListActions {
-    val call = runtime.call
-    return object : ChannelListActions {
-        override fun joinChannel(channelId: Int) {
-            call.joinChannel(channelId)
-        }
-
-        override fun moveUserToChannel(session: Int, channelId: Int) {
-            call.moveUserToChannel(session, channelId)
-        }
-
-        override fun kickBanUser(session: Int, reason: String?, ban: Boolean) {
-            call.kickBanUser(session, reason, ban)
-        }
-
-        override fun setMuteDeafState(session: Int, mute: Boolean, deaf: Boolean) {
-            call.setMuteDeafState(session, mute, deaf)
-        }
-
-        override fun setPrioritySpeaker(session: Int, priority: Boolean) {
-            call.setPrioritySpeaker(session, priority)
-        }
-
-        override fun setSelfMuteDeaf(mute: Boolean, deaf: Boolean) {
-            call.setSelfMuteDeaf(mute, deaf)
-        }
-
-        override fun setLocalMute(session: Int, muted: Boolean) {
-            call.setLocalMute(session, muted)
-        }
-
-        override fun setLocalIgnore(session: Int, ignored: Boolean) {
-            call.setLocalIgnore(session, ignored)
-        }
-
-        override fun setUserComment(session: Int, comment: String) {
-            call.setComment(session, comment)
-        }
-
-        override fun registerUser(session: Int) {
-            call.registerUser(session)
-        }
-
-        override fun linkChannels(channelId: Int, otherChannelId: Int) {
-            call.linkChannels(channelId, otherChannelId)
-        }
-
-        override fun unlinkChannels(channelId: Int, otherChannelId: Int) {
-            call.unlinkChannels(channelId, otherChannelId)
-        }
-
-        override fun unlinkAllChannels(channelId: Int) {
-            call.unlinkAllChannels(channelId)
-        }
-
-        override fun setListening(channelId: Int, listening: Boolean) {
-            call.setListening(channelId, listening)
-        }
-
-        override fun requestPermissions(channelId: Int) {
-            call.requestPermissions(channelId)
-        }
-
-        override fun shout(target: WhisperTarget) {
-            call.shout(target)
-        }
-    }
-}
-

@@ -40,7 +40,7 @@ import org.robolectric.Shadows
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowPowerManager
-import se.lublin.humla.HumlaRuntime
+import se.lublin.humla.Constants
 import se.lublin.humla.client.ClientError
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.client.FakeConnector
@@ -55,6 +55,7 @@ import se.lublin.humla.voice.EngineNative
 import se.lublin.mumla.app.MumlaApplication
 import se.lublin.mumla.db.MumlaRoomDatabase
 import se.lublin.mumla.service.ConnectionService
+import se.lublin.mumla.service.NotificationActionReceiver
 
 /**
  * Executable check of the step-7 service rule: the container and its runtime
@@ -83,11 +84,9 @@ class AppContainerLifecycleTest {
         override fun createContainer(): AppContainer =
             AppContainer(
                 this,
-                HumlaRuntime.Edges(
-                    engineFactory = { FakeEngineNative() },
-                    connector = FakeConnector(),
-                ),
-                waiterDispatcher,
+                engineFactory = { FakeEngineNative() },
+                connector = FakeConnector(),
+                appScopeDispatcher = waiterDispatcher,
             )
     }
 
@@ -129,7 +128,7 @@ class AppContainerLifecycleTest {
 
     private fun idle() = Shadows.shadowOf(Looper.getMainLooper()).idle()
 
-    private fun factory(): FakeConnector = container().runtimeEdges.connector as FakeConnector
+    private fun factory(): FakeConnector = container().connector as FakeConnector
 
     private fun newTransport(): FakeWire = FakeWire().also {
         synchronized(factory().wires) { factory().wires.addLast(it) }
@@ -212,7 +211,7 @@ class AppContainerLifecycleTest {
     @Test fun rejectedVoiceSettingsKeepThePreviousValueAndTheFlowAlive(): Unit = runBlocking {
         val container = container()
         val before = container.voiceSettings.value
-        container.settingsRepository.updateTyped { it.inputBitrate = 0 }
+        container.settingsRepository.edit { it.copy(inputBitrate = 0) }
         withTimeout(WAIT_BUDGET_MS) {
             while (container.settingsRepository.state.value.snapshot.inputBitrate != 0) {
                 runWaiter()
@@ -226,7 +225,7 @@ class AppContainerLifecycleTest {
         assertEquals(before, container.voiceSettings.value)
         // A rejected snapshot must not kill the flow: a later valid write
         // still reaches voiceSettings without another container rebuild.
-        container.settingsRepository.updateTyped { it.inputBitrate = 48000 }
+        container.settingsRepository.edit { it.copy(inputBitrate = 48000) }
         withTimeout(WAIT_BUDGET_MS) {
             while (container.voiceSettings.value.targetBitrate != 48000) {
                 runWaiter()
@@ -234,6 +233,26 @@ class AppContainerLifecycleTest {
             }
         }
         assertEquals(48000, container.voiceSettings.value.targetBitrate)
+    }
+
+    @Test
+    fun voiceSettingsScalePreferencesAndFallBackOnCorruptFrames(): Unit = runBlocking {
+        val container = container()
+        container.settingsRepository.edit {
+            it.copy(vadThreshold = 50, inputVolume = 80, audioPerPacket = "fast")
+        }
+        withTimeout(WAIT_BUDGET_MS) {
+            while (container.voiceSettings.value.vadMax != 0.50f) {
+                runWaiter()
+                delay(10)
+            }
+        }
+        assertEquals(0.50f, container.voiceSettings.value.vadMax, 0.0001f)
+        assertEquals(0.80f, container.voiceSettings.value.amplitudeBoost, 0.0001f)
+        assertEquals(
+            Constants.DEFAULT_FRAMES_PER_PACKET,
+            container.voiceSettings.value.targetFramesPerPacket,
+        )
     }
 
     @Test
@@ -263,13 +282,13 @@ class AppContainerLifecycleTest {
             HumlaTCPMessageType.UserState, userState(3, "carol", 0),
         )
         withTimeout(WAIT_BUDGET_MS) {
-            while (container().chatLog.currentMessages().isEmpty()) {
+            while (container().chatLog.messages.value.isEmpty()) {
                 idle()
                 delay(10)
             }
         }
         assertTrue(
-            container().chatLog.currentMessages().any { it.body?.contains("carol") == true },
+            container().chatLog.messages.value.any { "carol" in it.body },
         )
 
         container().runtime.call.disconnect()
@@ -482,7 +501,7 @@ class AppContainerLifecycleTest {
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
         val before = container().connectionNotification.notification.value
         val showUserCount = container().settingsRepository.state.value.snapshot.showUserCount
-        container().settingsRepository.updateTyped { it.showUserCount = !showUserCount }
+        container().settingsRepository.edit { it.copy(showUserCount = !showUserCount) }
         withTimeout(WAIT_BUDGET_MS) {
             while (container().connectionNotification.notification.value === before) {
                 runWaiter()
@@ -495,6 +514,15 @@ class AppContainerLifecycleTest {
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(6))
 
         assertFalse("the window ran from the Connecting transition", lock.isHeld)
+        controller.destroy()
+    }
+
+    @Test
+    fun theDisconnectActionEndsTheAttempt(): Unit = runBlocking {
+        val controller = connectAndStartService(newTransport())
+        container().onNotificationAction(NotificationActionReceiver.ACTION_DISCONNECT)
+        awaitState(ClientState.Idle::class)
+        idle()
         controller.destroy()
     }
 }

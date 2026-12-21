@@ -473,7 +473,7 @@ private fun Overflow(
                 Settings.ARRAY_INPUT_METHOD_CONTINUOUS to R.string.inputMethodContinuous,
             )) {
                 MumlaMenuItem(stringResource(label), MenuMark.RADIO, prefs.snapshot.audioInputMethod == value) {
-                    container.settings.inputMethod = value
+                    container.settingsRepository.edit { it.copy(audioInputMethod = value) }
                     close()
                 }
             }
@@ -483,7 +483,7 @@ private fun Overflow(
             MumlaMenuItem(stringResource(R.string.audioInputMethod), MenuMark.SUBMENU) { inputMethods = true }
             if (channel.bluetoothMenuVisible) {
                 MumlaMenuItem(stringResource(R.string.bluetoothHeadset), MenuMark.CHECK, channel.bluetoothHeadset) {
-                    container.settings.isBluetoothHeadset = !channel.bluetoothHeadset
+                    container.settingsRepository.edit { it.copy(bluetoothHeadset = !channel.bluetoothHeadset) }
                     close()
                 }
             }

@@ -37,8 +37,7 @@ import se.lublin.humla.model.Server
 import se.lublin.mumla.BuildConfig
 import se.lublin.mumla.R
 import se.lublin.mumla.Settings
-import se.lublin.mumla.TestDataStores
-import se.lublin.mumla.TestSettings
+import se.lublin.mumla.PrefSnapshot
 import se.lublin.mumla.db.MumlaRoomDatabase
 import se.lublin.mumla.util.MumlaTrustStore
 
@@ -53,7 +52,7 @@ class ConnectTargetsTest {
 
     private lateinit var context: Context
     private lateinit var database: MumlaRoomDatabase
-    private lateinit var settings: Settings
+    private var settings = PrefSnapshot()
 
     @Before
     fun setUp() {
@@ -61,7 +60,6 @@ class ConnectTargetsTest {
         database = Room.inMemoryDatabaseBuilder(context, MumlaRoomDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        settings = TestSettings.create(TestDataStores.create())
     }
 
     @After
@@ -123,7 +121,7 @@ class ConnectTargetsTest {
         val server = Server(-1L, "Ad hoc", "adhoc.example.org", 64738, "alice", null)
         database.addServer(server)
         val certificate = database.addCertificate("client", byteArrayOf(1, 2, 3), "secret")
-        settings.defaultCertificateId = certificate.id
+        settings = settings.copy(certificateId = certificate.id)
 
         val target = build(server)!!
 
@@ -132,7 +130,7 @@ class ConnectTargetsTest {
         assertEquals("secret", target.certificate?.password)
         assertTrue(target.certificate.toString().contains("redacted"))
 
-        settings.disableCertificate()
+        settings = settings.copy(certificateId = Settings.NO_CERTIFICATE)
         assertNull(build(server)?.certificate)
     }
 
@@ -140,7 +138,7 @@ class ConnectTargetsTest {
     fun forceTcpAndClientNameComeFromTheSettings(): Unit = runBlocking {
         val server = Server(-1L, "Ad hoc", "adhoc.example.org", 64738, "alice", null)
         database.addServer(server)
-        settings.repository.updateTyped { it.forceTcp = true }
+        settings = settings.copy(forceTcp = true)
 
         val target = build(server)!!
 

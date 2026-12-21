@@ -101,7 +101,8 @@ class BluetoothScoManagerTest {
         // The call thread's shapes, on the test's looper.
         val handler = Handler(Looper.getMainLooper())
         val scope = CoroutineScope(SupervisorJob() + handler.asCoroutineDispatcher("call"))
-        manager = BluetoothScoManager(app, listener, scope, Executor { r -> handler.post(r) }, TIMEOUT_MS, 2)
+        manager = BluetoothScoManager(app, scope, Executor { r -> handler.post(r) }, TIMEOUT_MS, 2)
+        manager.listener = listener
     }
 
     @After

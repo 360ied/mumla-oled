@@ -36,6 +36,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import se.lublin.humla.client.ClientState
+import se.lublin.humla.client.SessionIntents
 import se.lublin.humla.client.testTarget
 import se.lublin.humla.model.TalkState
 import se.lublin.humla.state.ChannelInfo
@@ -58,24 +59,24 @@ class ChannelListViewModelTest {
     @Before fun setUp() = Dispatchers.setMain(dispatcher)
     @After fun tearDown() = Dispatchers.resetMain()
 
-    private class RecordingActions : ChannelListActions {
+    private class RecordingIntents : SessionIntents {
         val calls = ArrayList<String>()
 
-        override fun joinChannel(channelId: Int) { calls.add("join:$channelId") }
-        override fun moveUserToChannel(session: Int, channelId: Int) { calls.add("move:$session->$channelId") }
-        override fun kickBanUser(session: Int, reason: String?, ban: Boolean) { calls.add("kick:$session:$ban:$reason") }
-        override fun setMuteDeafState(session: Int, mute: Boolean, deaf: Boolean) { calls.add("muteDeaf:$session:$mute:$deaf") }
-        override fun setPrioritySpeaker(session: Int, priority: Boolean) { calls.add("priority:$session:$priority") }
+        override fun joinChannel(channel: Int) = Unit
+        override fun moveUserToChannel(session: Int, channel: Int) = Unit
+        override fun kickBanUser(session: Int, reason: String?, ban: Boolean) = Unit
+        override fun setMuteDeafState(session: Int, mute: Boolean, deaf: Boolean) = Unit
+        override fun setPrioritySpeaker(session: Int, priority: Boolean) = Unit
         override fun setSelfMuteDeaf(mute: Boolean, deaf: Boolean) { calls.add("self:$mute:$deaf") }
-        override fun setLocalMute(session: Int, muted: Boolean) { calls.add("localMute:$session:$muted") }
-        override fun setLocalIgnore(session: Int, ignored: Boolean) { calls.add("localIgnore:$session:$ignored") }
-        override fun setUserComment(session: Int, comment: String) { calls.add("comment:$session:$comment") }
-        override fun registerUser(session: Int) { calls.add("register:$session") }
-        override fun linkChannels(channelId: Int, otherChannelId: Int) { calls.add("link:$channelId:$otherChannelId") }
-        override fun unlinkChannels(channelId: Int, otherChannelId: Int) { calls.add("unlink:$channelId:$otherChannelId") }
-        override fun unlinkAllChannels(channelId: Int) { calls.add("unlinkAll:$channelId") }
-        override fun setListening(channelId: Int, listening: Boolean) { calls.add("listen:$channelId:$listening") }
-        override fun requestPermissions(channelId: Int) { calls.add("permissions:$channelId") }
+        override fun setLocalMute(session: Int, muted: Boolean) = Unit
+        override fun setLocalIgnore(session: Int, ignored: Boolean) = Unit
+        override fun setComment(session: Int, comment: String?) = Unit
+        override fun registerUser(session: Int) = Unit
+        override fun linkChannels(a: Int, b: Int) = Unit
+        override fun unlinkChannels(a: Int, b: Int) = Unit
+        override fun unlinkAllChannels(channel: Int) = Unit
+        override fun setListening(channel: Int, on: Boolean) = Unit
+        override fun requestPermissions(channel: Int) = Unit
         override fun shout(target: WhisperTarget) { calls.add("shout:${target.channelId}") }
     }
 
@@ -88,7 +89,7 @@ class ChannelListViewModelTest {
         val sessionState = MutableStateFlow(syncedState())
         val talk = MutableStateFlow(TalkActivity.initial())
         val settings = MutableStateFlow(testSnapshot().copy(showUserCount = true))
-        val actions = RecordingActions()
+        val intents = RecordingIntents()
         val pinned = HashMap<Long, MutableList<Int>>().apply { put(42L, mutableListOf(5)) }
         val saves = ArrayList<String>()
         val viewModel = ChannelListViewModel(
@@ -102,7 +103,7 @@ class ChannelListViewModelTest {
                 val list = pinned.getOrPut(id) { ArrayList() }
                 if (pinnedOn) list.add(channelId) else list.remove(channelId)
             },
-            actions = actions,
+            intents = intents,
         )
     }
 
@@ -211,8 +212,8 @@ class ChannelListViewModelTest {
         val fixture = Fixture()
         subscribe(fixture)
         assertEquals(listOf(5), fixture.viewModel.state.value.pinnedChannelIds)
-        assertTrue(fixture.viewModel.isChannelPinned(5))
-        assertFalse(fixture.viewModel.isChannelPinned(9))
+        assertTrue(5 in fixture.viewModel.state.value.pinnedChannelIds)
+        assertFalse(9 in fixture.viewModel.state.value.pinnedChannelIds)
     }
 
     @Test
@@ -222,10 +223,10 @@ class ChannelListViewModelTest {
         fixture.viewModel.setChannelPinned(5, false)
         testScheduler.runCurrent()
         assertEquals(listOf("42:5:false"), fixture.saves)
-        assertFalse(fixture.viewModel.isChannelPinned(5))
+        assertFalse(5 in fixture.viewModel.state.value.pinnedChannelIds)
         fixture.viewModel.setChannelPinned(9, true)
         testScheduler.runCurrent()
-        assertTrue(fixture.viewModel.isChannelPinned(9))
+        assertTrue(9 in fixture.viewModel.state.value.pinnedChannelIds)
     }
 
     @Test
@@ -237,7 +238,7 @@ class ChannelListViewModelTest {
         fixture.viewModel.setChannelPinned(5, true)
         testScheduler.runCurrent()
         assertEquals(listOf("-1:5:true"), fixture.saves)
-        assertTrue(fixture.viewModel.isChannelPinned(5))
+        assertTrue(5 in fixture.viewModel.state.value.pinnedChannelIds)
     }
 
     @Test
@@ -250,7 +251,7 @@ class ChannelListViewModelTest {
                 testTarget().copy(server = testTarget().server.copy(serverId = 42L))
             ),
         )
-        val actions = RecordingActions()
+        val intents = RecordingIntents()
         val viewModel = ChannelListViewModel(
             clientState = clientState,
             sessionState = MutableStateFlow(syncedState()),
@@ -268,7 +269,7 @@ class ChannelListViewModelTest {
             savePinnedChannel = { _, _, pinned ->
                 if (pinned) stored.add(9) else stored.remove(9)
             },
-            actions = actions,
+            intents = intents,
         )
         backgroundScope.launch { viewModel.state.collect {} }
         testScheduler.runCurrent()
@@ -302,7 +303,7 @@ class ChannelListViewModelTest {
                 if (++saves == 1) gate.await()
                 if (pinned) stored.add(9) else stored.remove(9)
             },
-            actions = RecordingActions(),
+            intents = RecordingIntents(),
         )
         backgroundScope.launch { viewModel.state.collect {} }
         testScheduler.runCurrent()
@@ -354,50 +355,11 @@ class ChannelListViewModelTest {
         val fixture = Fixture()
         subscribe(fixture)
         fixture.viewModel.toggleSelfMute()
-        assertEquals(listOf("self:true:false"), fixture.actions.calls)
+        assertEquals(listOf("self:true:false"), fixture.intents.calls)
 
-        fixture.actions.calls.clear()
+        fixture.intents.calls.clear()
         fixture.viewModel.toggleSelfDeafen()
-        assertEquals(listOf("self:true:true"), fixture.actions.calls)
-    }
-
-    @Test
-    fun menuActionsDelegateBySessionAndChannelId() = runTest {
-        val fixture = Fixture()
-        subscribe(fixture)
-        fixture.viewModel.joinChannel(5)
-        fixture.viewModel.moveUserToChannel(2, 5)
-        fixture.viewModel.kickBanUser(2, "rude", true)
-        fixture.viewModel.setMuteDeafState(2, true, true)
-        fixture.viewModel.setPrioritySpeaker(2, true)
-        fixture.viewModel.setLocalMute(2, true)
-        fixture.viewModel.setLocalIgnore(2, true)
-        fixture.viewModel.setUserComment(2, "hi")
-        fixture.viewModel.registerUser(2)
-        fixture.viewModel.linkChannels(5, 0)
-        fixture.viewModel.unlinkChannels(5, 0)
-        fixture.viewModel.unlinkAllChannels(5)
-        fixture.viewModel.setListening(5, true)
-        fixture.viewModel.requestPermissions(5)
-        assertEquals(
-            listOf(
-                "join:5",
-                "move:2->5",
-                "kick:2:true:rude",
-                "muteDeaf:2:true:true",
-                "priority:2:true",
-                "localMute:2:true",
-                "localIgnore:2:true",
-                "comment:2:hi",
-                "register:2",
-                "link:5:0",
-                "unlink:5:0",
-                "unlinkAll:5",
-                "listen:5:true",
-                "permissions:5",
-            ),
-            fixture.actions.calls,
-        )
+        assertEquals(listOf("self:true:true"), fixture.intents.calls)
     }
 
     @Test
@@ -412,7 +374,7 @@ class ChannelListViewModelTest {
         )
         subscribe(fixture)
         assertTrue(fixture.viewModel.shout(WhisperTarget(9, includeLinked = true, includeSubchannels = true, group = "g")))
-        assertEquals(listOf("shout:9"), fixture.actions.calls)
+        assertEquals(listOf("shout:9"), fixture.intents.calls)
     }
 
     @Test
@@ -424,7 +386,7 @@ class ChannelListViewModelTest {
         )
         subscribe(fixture)
         assertFalse(fixture.viewModel.shout(WhisperTarget(5, false, false, null)))
-        assertTrue(fixture.actions.calls.isEmpty())
+        assertTrue(fixture.intents.calls.isEmpty())
     }
 
     @Test

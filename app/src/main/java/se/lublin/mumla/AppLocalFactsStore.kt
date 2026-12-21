@@ -41,7 +41,7 @@ interface LocalFactsDao {
  */
 class AppLocalFactsStore(
     private val dao: LocalFactsDao,
-    private val settings: Settings,
+    private val settings: SettingsRepository,
 ) : LocalFactsStore {
 
     override suspend fun load(serverId: Long): LocalFacts {
@@ -50,8 +50,8 @@ class AppLocalFactsStore(
         return LocalFacts(
             mutedUserIds = muted.toPersistentSet(),
             ignoredUserIds = ignored.toPersistentSet(),
-            selfMuted = settings.isMuted,
-            selfDeafened = settings.isDeafened,
+            selfMuted = settings.current.muted,
+            selfDeafened = settings.current.deafened,
         )
     }
 
@@ -66,6 +66,6 @@ class AppLocalFactsStore(
     }
 
     override suspend fun setSelfMuteDeaf(muted: Boolean, deafened: Boolean) {
-        settings.setMutedAndDeafened(muted, deafened)
+        settings.edit { it.copy(muted = muted || deafened, deafened = deafened) }
     }
 }

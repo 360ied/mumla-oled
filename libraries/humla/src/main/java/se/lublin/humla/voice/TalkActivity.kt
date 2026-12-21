@@ -36,6 +36,14 @@ data class TalkActivity(
     val selfTalking: Boolean,
     val users: PersistentMap<Int, TalkState>,
 ) {
+    /**
+     * The talk state a row renders for [session]: the local session's level
+     * is [selfTalking], every other session's is in [users] (absent means
+     * passive).
+     */
+    fun stateOf(session: Int, selfSession: Int?): TalkState =
+        if (selfTalking && session == selfSession) TalkState.TALKING else users[session] ?: TalkState.PASSIVE
+
     companion object {
         fun initial(): TalkActivity = TalkActivity(
             selfTalking = false,

@@ -42,8 +42,8 @@ enum class TalkState : Parcelable {
         @JvmField
         val CREATOR: Parcelable.Creator<TalkState> = object : Parcelable.Creator<TalkState> {
             override fun createFromParcel(source: Parcel): TalkState {
-                // Clamp corrupted parcels to PASSIVE (mirrors HumlaException's
-                // guarded entries[readInt()] fallback instead of throwing).
+                // Clamp corrupted parcels to PASSIVE instead of throwing;
+                // ClientError carries disconnect reasons without a parcel enum.
                 return entries.getOrNull(source.readInt()) ?: PASSIVE
             }
 

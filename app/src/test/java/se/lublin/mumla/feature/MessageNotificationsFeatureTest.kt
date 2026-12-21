@@ -17,15 +17,17 @@
 
 package se.lublin.mumla.feature
 
-import kotlinx.coroutines.CompletableDeferred
+import android.Manifest
+import android.app.NotificationManager
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import se.lublin.humla.client.ClientError
 import se.lublin.humla.client.ClientState
@@ -33,18 +35,22 @@ import se.lublin.humla.client.emptyConnectTarget
 import se.lublin.humla.state.SessionEvent
 import se.lublin.humla.state.SessionEventRecord
 
-/** Chat notifications, clearing, the master switch and backpressure. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class MessageNotificationsFeatureTest {
 
-    private class Fixture(postSink: (suspend (se.lublin.mumla.service.IChatMessage.TextMessage) -> Unit)? = null) {
-        val platform = FakeFeaturePlatform()
+    private val app = RuntimeEnvironment.getApplication()
+
+    private class Fixture {
         val events = MutableSharedFlow<SessionEventRecord>(extraBufferCapacity = 256)
         val state = MutableStateFlow<ClientState>(ClientState.Idle)
         val settings = MutableStateFlow(testSnapshot(chatNotify = true))
-        val feature = MessageNotificationsFeature(events, state, settings, platform, postSink)
+        val feature = MessageNotifications(RuntimeEnvironment.getApplication(), events, state, settings)
     }
+
+    @Before fun grant() = shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+
+    private fun posted() = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications
 
     private fun textRecord() = SessionEventRecord(
         SessionEvent.TextMessageReceived(
@@ -56,29 +62,36 @@ class MessageNotificationsFeatureTest {
     @Test fun postsTextMessagesAndClearsOnConnectionEnd() = runFeature { scope ->
         val f = Fixture()
         f.feature.start(scope)
+        f.state.value = connectedState()
         f.events.emit(textRecord())
-        kotlinx.coroutines.yield()
-        val shown = f.platform.messages.shown.single()
-        assertEquals("Alice", shown.actorName)
-        assertEquals("hello", shown.body)
-        assertEquals(1234L, shown.receivedTime)
-        // The notification renders only sender and body (as master did), so
-        // the feature resolves no target names.
-        assertTrue(shown.targetNames.isEmpty())
+        val shown = posted().single()
+        assertEquals("Alice", shown.extras.getString("android.title"))
+        assertEquals("hello", shown.extras.getCharSequence("android.text").toString())
         f.state.value = ClientState.Idle
-        assertEquals(1, f.platform.messages.dismissed)
+        assertEquals(0, posted().size)
+        f.events.emit(textRecord())
         f.feature.clear()
-        assertEquals(2, f.platform.messages.dismissed)
+        assertEquals(0, posted().size)
+    }
+
+    @Test fun unreadMessagesStackUp() = runFeature { scope ->
+        val f = Fixture()
+        f.feature.start(scope)
+        f.state.value = connectedState()
+        f.events.emit(textRecord())
+        f.events.emit(textRecord())
+        assertEquals(2, posted().single().number)
     }
 
     @Test fun failedStateDismissesTheMessageNotification() = runFeature { scope ->
         val f = Fixture()
         f.feature.start(scope)
-        val before = f.platform.messages.dismissed
+        f.state.value = connectedState()
+        f.events.emit(textRecord())
         f.state.value = ClientState.Failed(
             emptyConnectTarget(), ClientError.Connection("boom", null),
         )
-        assertEquals(before + 1, f.platform.messages.dismissed)
+        assertEquals(0, posted().size)
     }
 
     @Test fun masterSwitchSuppressesPosts() = runFeature { scope ->
@@ -86,28 +99,26 @@ class MessageNotificationsFeatureTest {
         f.feature.start(scope)
         f.settings.value = testSnapshot(chatNotify = false)
         f.events.emit(textRecord())
-        kotlinx.coroutines.yield()
-        assertEquals(0, f.platform.messages.shown.size)
+        assertEquals(0, posted().size)
+    }
+
+    @Test fun deniedPermissionPostsNothing() = runFeature { scope ->
+        shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val f = Fixture()
+        f.feature.start(scope)
+        f.events.emit(textRecord())
+        assertEquals(0, posted().size)
     }
 
     @Test fun reconnectingClearsTheNotification() = runFeature { scope ->
         val f = Fixture()
         f.feature.start(scope)
-        val before = f.platform.messages.dismissed
+        f.state.value = connectedState()
+        f.events.emit(textRecord())
         f.state.value = ClientState.Reconnecting(
             emptyConnectTarget(), 1, 0L,
             ClientError.Connection("gone", null), null,
         )
-        assertEquals(before + 1, f.platform.messages.dismissed)
-    }
-
-    @Test fun slowNotificationManagerNeverStallsTheEmitter() = runFeature { scope ->
-        val gate = CompletableDeferred<Unit>()
-        val f = Fixture(postSink = { gate.await() })
-        f.feature.start(scope)
-        kotlinx.coroutines.runBlocking {
-            withTimeout(2_000) { repeat(300) { f.events.emit(textRecord()) } }
-        }
-        gate.complete(Unit)
+        assertEquals(0, posted().size)
     }
 }

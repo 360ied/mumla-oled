@@ -62,43 +62,83 @@ import java.time.Clock
  * platform callbacks (audio devices, SCO) are delivered there too. Only
  * the native audio path and the socket reader run elsewhere.
  */
-class HumlaRuntime private constructor(
-    val call: Call,
-    val routeState: StateFlow<RouteState>,
-    val routeEvents: SharedFlow<RouteEvent>,
-    val voiceEvents: SharedFlow<VoiceEvent>,
-    val talkActivity: StateFlow<TalkActivity>,
-    private val routeControl: RouteControl,
-    private val callThread: HandlerThread,
-    private val connectivityManager: ConnectivityManager?,
-    private val networkCallback: ConnectivityManager.NetworkCallback?,
+class HumlaRuntime(
+    context: Context,
+    scope: CoroutineScope,
+    voiceSettings: StateFlow<VoiceSettings>,
+    routePreferences: StateFlow<RoutePreferences>,
+    localFacts: LocalFactsStore,
+    clock: Clock = Clock.systemUTC(),
+    engineFactory: (NativeVoiceEngine.Listener) -> EngineNative = { NativeVoiceEngine(it) },
+    connector: Connector = Connection.connector,
 ) {
-    data class Inputs(
-        val voiceSettings: StateFlow<VoiceSettings>,
-        val routePreferences: StateFlow<RoutePreferences>,
-        val localFacts: LocalFactsStore,
-        val clock: Clock = Clock.systemUTC(),
+    private val appContext = context.applicationContext.also { initMiniDns(it) }
+
+    private val callThread = HandlerThread("call").apply { start() }
+    private val handler = Handler(callThread.looper)
+    private val callDispatcher = handler.asCoroutineDispatcher("call")
+    private val callScope = CoroutineScope(
+        scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]) + callDispatcher,
     )
 
-    data class Edges(
-        val engineFactory: (NativeVoiceEngine.Listener) -> EngineNative = { NativeVoiceEngine(it) },
-        val connector: Connector = Connection.connector,
-    ) {
-        companion object {
-            fun production(): Edges = Edges()
-        }
-    }
+    private val routeControl: RouteControl = RouteControl(
+        AndroidAudioPlatform(appContext.getSystemService(AudioManager::class.java)),
+        createSco(),
+        routePreferences,
+        callScope,
+        handler,
+    ).also { it.start() }
+
+    private val talkPublisher = TalkActivityPublisher()
+
+    private val voice: VoiceEngine = VoiceEngine(
+        tunnelSink = { packet -> call.sendTunnelled(packet) },
+        talkPublisher = talkPublisher,
+        scope = callScope,
+        engineFactory = engineFactory,
+        context = appContext,
+        routeStates = routeControl.state,
+        prefs = routePreferences,
+    )
+
+    private val networkAvailable = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
+    private val connectivityManager = appContext.getSystemService(ConnectivityManager::class.java)
+    private val networkCallback: ConnectivityManager.NetworkCallback? = registerNetworkCallback()
+
+    val call: Call = Call(
+        parentScope = scope,
+        dispatcher = callDispatcher,
+        connector = connector,
+        voice = voice,
+        route = routeControl,
+        networkAvailable = networkAvailable,
+        localFactsStore = localFacts,
+        clock = clock,
+    )
 
     val sessionState get() = call.sessionState
     val events: SharedFlow<SessionEventRecord> get() = call.events
+    val routeState: StateFlow<RouteState> get() = routeControl.state
+    val routeEvents: SharedFlow<RouteEvent> get() = routeControl.events
+    val voiceEvents: SharedFlow<VoiceEvent> get() = voice.events
+    val talkActivity: StateFlow<TalkActivity> get() = talkPublisher.talkActivity
+    val isMediaRouteActive: Boolean get() = routeControl.isMediaRouteActive
 
     fun retrySco() = routeControl.retrySco()
-
-    val isMediaRouteActive: Boolean get() = routeControl.isMediaRouteActive
 
     /** True until close() unregisters the process network callback. */
     var networkCallbackRegistered: Boolean = networkCallback != null
         private set
+
+    init {
+        // Voice follows the session and the settings, on the call thread.
+        callScope.launch {
+            combine(call.sessionState, voiceSettings, ::voicePolicy)
+                .distinctUntilChanged()
+                .collect { voice.setPolicy(it) }
+        }
+        callScope.launch { voiceSettings.collect { voice.setSettings(it) } }
+    }
 
     /**
      * Releases the network callback and the call thread. Production never
@@ -109,20 +149,39 @@ class HumlaRuntime private constructor(
         if (!networkCallbackRegistered) return
         networkCallbackRegistered = false
         callThread.quitSafely()
-        val cm = connectivityManager ?: return
-        val callback = networkCallback ?: return
         try {
-            cm.unregisterNetworkCallback(callback)
+            connectivityManager?.unregisterNetworkCallback(networkCallback ?: return)
         } catch (e: Exception) {
             Log.w(TAG, "Error unregistering network callback: ${e.message}")
         }
     }
 
-    companion object {
-        private const val TAG = "HumlaRuntime"
+    private fun createSco(): BluetoothScoManager? = try {
+        BluetoothScoManager(appContext, callScope, { r -> handler.post(r) })
+    } catch (e: Exception) {
+        Log.w(TAG, "SCO: no AudioManager", e)
+        null
+    }
+
+    private fun registerNetworkCallback(): ConnectivityManager.NetworkCallback? {
+        val cm = connectivityManager ?: return null
+        return try {
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    networkAvailable.tryEmit(Unit)
+                }
+            }.also { cm.registerDefaultNetworkCallback(it) }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error registering network callback: ${e.message}")
+            null
+        }
+    }
+
+    private companion object {
+        const val TAG = "HumlaRuntime"
 
         /** MiniDNS link properties and the 800 ms resolver timeout, before any lookup. */
-        private fun initMiniDns(appContext: Context) {
+        fun initMiniDns(appContext: Context) {
             try {
                 AndroidUsingLinkProperties.setup(appContext)
             } catch (e: Exception) {
@@ -133,105 +192,6 @@ class HumlaRuntime private constructor(
             } catch (e: Exception) {
                 Log.w(TAG, "Could not configure MiniDNS resolver timeout: $e")
             }
-        }
-
-        fun create(
-            context: Context,
-            scope: CoroutineScope,
-            inputs: Inputs,
-            edges: Edges = Edges.production(),
-        ): HumlaRuntime {
-            val appContext = context.applicationContext
-            initMiniDns(appContext)
-
-            val callThread = HandlerThread("call").apply { start() }
-            val handler = Handler(callThread.looper)
-            val callDispatcher = handler.asCoroutineDispatcher("call")
-            val callScope = CoroutineScope(
-                scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]) + callDispatcher,
-            )
-
-            val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager?
-            lateinit var route: RouteControl
-            val sco = try {
-                BluetoothScoManager(
-                    appContext,
-                    object : se.lublin.humla.audio.ScoLink.Listener {
-                        override fun onScoConnected() = route.scoListener.onScoConnected()
-                        override fun onScoDisconnected() = route.scoListener.onScoDisconnected()
-                        override fun onScoFailed(reason: String?) = route.scoListener.onScoFailed(reason)
-                    },
-                    callScope,
-                    { r -> handler.post(r) },
-                )
-            } catch (e: Exception) {
-                Log.w(TAG, "SCO: no AudioManager", e)
-                null
-            }
-            route = RouteControl(
-                AndroidAudioPlatform(audioManager), sco, inputs.routePreferences, callScope, handler,
-            )
-            route.start()
-
-            val talkPublisher = TalkActivityPublisher()
-            lateinit var call: Call
-            val voice = VoiceEngine(
-                tunnelSink = { packet -> call.sendTunnelled(packet) },
-                talkPublisher = talkPublisher,
-                scope = callScope,
-                engineFactory = edges.engineFactory,
-                context = appContext,
-                routeStates = route.state,
-                prefs = inputs.routePreferences,
-            )
-
-            val networkAvailable = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
-            var networkCallback: ConnectivityManager.NetworkCallback? = null
-            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager?
-            try {
-                if (cm != null) {
-                    val callback = object : ConnectivityManager.NetworkCallback() {
-                        override fun onAvailable(network: Network) {
-                            networkAvailable.tryEmit(Unit)
-                        }
-                    }
-                    cm.registerDefaultNetworkCallback(callback)
-                    networkCallback = callback
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Error registering network callback: ${e.message}")
-            }
-
-            call = Call(
-                parentScope = scope,
-                dispatcher = callDispatcher,
-                connector = edges.connector,
-                voice = voice,
-                route = route,
-                networkAvailable = networkAvailable,
-                localFactsStore = inputs.localFacts,
-                clock = inputs.clock,
-            )
-
-            // Voice follows the session and the settings, on the call thread.
-            callScope.launch {
-                combine(call.sessionState, inputs.voiceSettings, ::voicePolicy)
-                    .distinctUntilChanged()
-                    .collect { voice.setPolicy(it) }
-            }
-            callScope.launch { inputs.voiceSettings.collect { voice.setSettings(it) } }
-
-            return HumlaRuntime(
-                call = call,
-                routeState = route.state,
-                routeEvents = route.events,
-                voiceEvents = voice.events,
-                talkActivity = talkPublisher.talkActivity,
-                routeControl = route,
-                callThread = callThread,
-                connectivityManager = cm.takeIf { networkCallback != null },
-                networkCallback = networkCallback,
-            )
         }
     }
 }

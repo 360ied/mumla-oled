@@ -35,8 +35,6 @@ object Constants {
     val PROTOCOL_VERSION: Int = (PROTOCOL_MAJOR shl 16) or (PROTOCOL_MINOR shl 8) or PROTOCOL_PATCH
     @JvmField
     val PROTOCOL_VERSION_V2: Long = toVersionV2(PROTOCOL_MAJOR, PROTOCOL_MINOR, PROTOCOL_PATCH)
-    @JvmField
-    val PROTOCOL_STRING: String = "$PROTOCOL_MAJOR.$PROTOCOL_MINOR.$PROTOCOL_PATCH"
     const val DEFAULT_PORT = 64738
 
     /** Duration in milliseconds of an individual Opus audio frame in Mumble. */
@@ -92,14 +90,6 @@ object Constants {
         val major = ((versionV2 shr 48) and 0xFFFF).toInt()
         val minor = ((versionV2 shr 32) and 0xFFFF).toInt()
         val patch = ((versionV2 shr 16) and 0xFFFF).toInt()
-        return "$major.$minor.$patch"
-    }
-
-    @JvmStatic
-    fun formatLegacyVersion(legacyVersion: Int): String {
-        val major = (legacyVersion shr 16) and 0xFFFF
-        val minor = (legacyVersion shr 8) and 0xFF
-        val patch = legacyVersion and 0xFF
         return "$major.$minor.$patch"
     }
 

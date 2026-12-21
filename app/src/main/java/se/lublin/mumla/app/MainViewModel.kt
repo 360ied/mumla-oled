@@ -139,7 +139,7 @@ class MainViewModel(
         fun disconnect()
         fun cancelReconnect()
         fun setSuppressNotifications(suppress: Boolean)
-        fun emitTalkKey(event: TalkKeyEvent)
+        fun onTalkKey(event: TalkKeyEvent)
         suspend fun saveServerPassword(server: Server)
         fun pinnedCertificate(host: String): X509Certificate?
         fun pinCertificate(host: String, certificate: X509Certificate): Boolean
@@ -309,11 +309,11 @@ class MainViewModel(
 
     fun clearChatNotifications() = actions.clearChatNotifications()
 
-    fun talkKeyDown() = actions.emitTalkKey(TalkKeyEvent.Down)
+    fun talkKeyDown() = actions.onTalkKey(TalkKeyEvent.Down)
 
-    fun talkKeyUp() = actions.emitTalkKey(TalkKeyEvent.Up)
+    fun talkKeyUp() = actions.onTalkKey(TalkKeyEvent.Up)
 
-    fun talkKeyCancel() = actions.emitTalkKey(TalkKeyEvent.Cancel)
+    fun talkKeyCancel() = actions.onTalkKey(TalkKeyEvent.Cancel)
 
     // Crash reports.
 

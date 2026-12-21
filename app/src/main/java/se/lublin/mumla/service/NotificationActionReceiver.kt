@@ -24,7 +24,7 @@ import se.lublin.mumla.container
 
 /**
  * Explicit, non-exported target for connection-notification actions. It
- * reaches the process-lifetime feature through the container, so the actions
+ * reaches the container, so the actions
  * work with or without a bound service instance.
  */
 class NotificationActionReceiver : BroadcastReceiver() {
@@ -35,8 +35,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        // The notification's explicit actions; the feature and its view build
-        // and consume them, so they live here with the receiver.
+        // The notification's explicit actions, handled by the container.
         const val ACTION_DISCONNECT = "se.lublin.mumla.action.DISCONNECT"
         const val ACTION_MUTE = "se.lublin.mumla.action.MUTE"
         const val ACTION_DEAFEN = "se.lublin.mumla.action.DEAFEN"

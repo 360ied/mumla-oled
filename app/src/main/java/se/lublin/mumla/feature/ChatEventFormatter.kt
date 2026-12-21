@@ -27,9 +27,6 @@ import se.lublin.humla.state.SessionState
 import se.lublin.humla.util.MessageFormatter
 import se.lublin.mumla.R
 
-/** One chat-log line; warnings and errors render in the warning color. */
-data class ChatLine(val text: String, val warning: Boolean = false)
-
 /**
  * Turns semantic events into the text the old ModelHandler produced. This is
  * a pure port of the step-2 adapter: the recorded goldens in :app pin every
@@ -37,115 +34,77 @@ data class ChatLine(val text: String, val warning: Boolean = false)
  */
 class ChatEventFormatter(private val context: Context) {
 
-    fun lines(record: SessionEventRecord): List<ChatLine> = lines(record.event, record.state)
-
-    fun lines(event: SessionEvent, state: SessionState): List<ChatLine> {
-        val out = ArrayList<ChatLine>(1)
-        when (event) {
-            is SessionEvent.UserJoinedServer -> out.add(
-                ChatLine(
-                    context.getString(
-                        R.string.chat_notify_connected,
-                        MessageFormatter.highlightString(event.name),
-                    ),
-                ),
+    /** The info line an event logs, or null when it logs none. */
+    fun line(record: SessionEventRecord): String? {
+        val event = record.event
+        val state = record.state
+        return when (event) {
+            is SessionEvent.UserJoinedServer -> context.getString(
+                R.string.chat_notify_connected,
+                MessageFormatter.highlightString(event.name),
             )
-            is SessionEvent.UserLeft -> out.add(userLeft(event))
-            is SessionEvent.UserMoved -> userMoved(event, state)?.let { out.add(it) }
-            is SessionEvent.RecordingChanged -> recording(event, state)?.let { out.add(it) }
-            is SessionEvent.SelfMuteStateChanged -> out.add(
-                ChatLine(
-                    when {
-                        event.muted && event.deafened -> context.getString(R.string.chat_notify_muted_deafened)
-                        event.muted -> context.getString(R.string.chat_notify_muted)
-                        else -> context.getString(R.string.chat_notify_unmuted)
-                    },
-                ),
+            is SessionEvent.UserLeft -> userLeft(event)
+            is SessionEvent.UserMoved -> userMoved(event, state)
+            is SessionEvent.RecordingChanged -> recording(event, state)
+            is SessionEvent.SelfMuteStateChanged -> when {
+                event.muted && event.deafened -> context.getString(R.string.chat_notify_muted_deafened)
+                event.muted -> context.getString(R.string.chat_notify_muted)
+                else -> context.getString(R.string.chat_notify_unmuted)
+            }
+            is SessionEvent.UserSelfMuteChanged -> context.getString(
+                when {
+                    event.muted && event.deafened -> R.string.chat_notify_now_muted_deafened
+                    event.muted -> R.string.chat_notify_now_muted
+                    else -> R.string.chat_notify_now_unmuted
+                },
+                MessageFormatter.highlightString(event.name),
             )
-            is SessionEvent.UserSelfMuteChanged -> out.add(
-                ChatLine(
-                    when {
-                        event.muted && event.deafened -> context.getString(
-                            R.string.chat_notify_now_muted_deafened,
-                            MessageFormatter.highlightString(event.name),
-                        )
-                        event.muted -> context.getString(
-                            R.string.chat_notify_now_muted,
-                            MessageFormatter.highlightString(event.name),
-                        )
-                        else -> context.getString(
-                            R.string.chat_notify_now_unmuted,
-                            MessageFormatter.highlightString(event.name),
-                        )
-                    },
-                ),
-            )
-            is SessionEvent.WelcomeText -> out.add(ChatLine(event.text))
-            is SessionEvent.ConnectionWarning -> out.add(ChatLine(event.message, warning = true))
-            is SessionEvent.TextMessageReceived -> Unit
-            is SessionEvent.TextMessageSent -> Unit
-            is SessionEvent.PermissionDenied -> Unit
-        }
-        return out
-    }
-
-    private fun userLeft(event: SessionEvent.UserLeft): ChatLine {
-        val userName = event.name ?: "unknown"
-        return if (event.actor != null) {
-            val actorName = event.actorName ?: "unknown"
-            ChatLine(
-                context.getString(
-                    if (event.ban) R.string.chat_notify_kick_ban else R.string.chat_notify_kick,
-                    MessageFormatter.highlightString(actorName),
-                    event.reason,
-                    MessageFormatter.highlightString(userName),
-                ),
-                warning = true,
-            )
-        } else {
-            ChatLine(
-                context.getString(
-                    R.string.chat_notify_disconnected,
-                    MessageFormatter.highlightString(userName),
-                ),
-            )
+            is SessionEvent.WelcomeText -> event.text
+            is SessionEvent.ConnectionWarning -> event.message
+            is SessionEvent.TextMessageReceived -> null
+            is SessionEvent.TextMessageSent -> null
+            is SessionEvent.PermissionDenied -> null
         }
     }
 
-    private fun userMoved(event: SessionEvent.UserMoved, state: SessionState): ChatLine? {
+    private fun userLeft(event: SessionEvent.UserLeft): String {
+        val userName = MessageFormatter.highlightString(event.name ?: "unknown")
+        if (event.actor == null) return context.getString(R.string.chat_notify_disconnected, userName)
+        return context.getString(
+            if (event.ban) R.string.chat_notify_kick_ban else R.string.chat_notify_kick,
+            MessageFormatter.highlightString(event.actorName ?: "unknown"),
+            event.reason,
+            userName,
+        )
+    }
+
+    private fun userMoved(event: SessionEvent.UserMoved, state: SessionState): String? {
         val selfSession = state.server.selfSession ?: return null
         if (event.session == selfSession) return null
         val from = event.from ?: return null
         val selfChannel = state.server.self?.channelId ?: return null
-        val users = state.server.users
-        val moverName = users[event.session]?.name
-        val toName = state.server.channels[event.to]?.name
+        val mover = MessageFormatter.highlightString(state.server.users[event.session]?.name)
+        val byThemselves = event.actor != null && event.actor == event.session
         if (selfChannel != event.to && selfChannel == from) {
-            val mover = MessageFormatter.highlightString(moverName)
-            val channel = MessageFormatter.highlightString(toName)
-            return if (event.actor != null && event.actor == event.session) {
-                ChatLine(context.getString(R.string.chat_notify_user_left_channel, mover, channel))
+            val channel = MessageFormatter.highlightString(state.server.channels[event.to]?.name)
+            return if (byThemselves) {
+                context.getString(R.string.chat_notify_user_left_channel, mover, channel)
             } else {
-                ChatLine(
-                    context.getString(
-                        R.string.chat_notify_user_left_channel_by, mover, channel,
-                        actorString(event.actor, state),
-                    ),
+                context.getString(
+                    R.string.chat_notify_user_left_channel_by, mover, channel,
+                    actorString(event.actor, state),
                 )
             }
-        } else if (selfChannel == event.to) {
-            val mover = MessageFormatter.highlightString(moverName)
-            return if (event.actor != null && event.actor == event.session) {
-                ChatLine(context.getString(R.string.chat_notify_user_joined_channel, mover))
+        }
+        if (selfChannel == event.to) {
+            return if (byThemselves) {
+                context.getString(R.string.chat_notify_user_joined_channel, mover)
             } else {
-                val oldName = state.server.channels[from]?.name
-                ChatLine(
-                    context.getString(
-                        R.string.chat_notify_user_joined_channel_by,
-                        mover,
-                        MessageFormatter.highlightString(oldName),
-                        actorString(event.actor, state),
-                    ),
+                context.getString(
+                    R.string.chat_notify_user_joined_channel_by,
+                    mover,
+                    MessageFormatter.highlightString(state.server.channels[from]?.name),
+                    actorString(event.actor, state),
                 )
             }
         }
@@ -158,28 +117,23 @@ class ChatEventFormatter(private val context: Context) {
         return MessageFormatter.highlightString(name)
     }
 
-    private fun recording(event: SessionEvent.RecordingChanged, state: SessionState): ChatLine? {
-        val selfSession = state.server.selfSession
-        if (event.session == selfSession) {
-            return ChatLine(
-                context.getString(
-                    if (event.recording) R.string.chat_notify_self_recording_started
-                    else R.string.chat_notify_self_recording_stopped,
-                ),
+    private fun recording(event: SessionEvent.RecordingChanged, state: SessionState): String? {
+        if (event.session == state.server.selfSession) {
+            return context.getString(
+                if (event.recording) R.string.chat_notify_self_recording_started
+                else R.string.chat_notify_self_recording_stopped,
             )
         }
         val selfChannel = state.server.self?.channelId ?: return null
         val userChannel = state.server.users[event.session]?.channelId ?: return null
         if (!state.server.tree.allLinks(selfChannel).contains(userChannel)) return null
-        val name = MessageFormatter.highlightString(state.server.users[event.session]?.name)
-        return ChatLine(
-            context.getString(
-                if (event.recording) R.string.chat_notify_user_recording_started
-                else R.string.chat_notify_user_recording_stopped,
-                name,
-            ),
+        return context.getString(
+            if (event.recording) R.string.chat_notify_user_recording_started
+            else R.string.chat_notify_user_recording_stopped,
+            MessageFormatter.highlightString(state.server.users[event.session]?.name),
         )
     }
+
 
     /** Formats the permission-denied dialog that MainViewModel shows. */
     fun denyReason(event: SessionEvent.PermissionDenied): String {
@@ -207,20 +161,14 @@ class ChatEventFormatter(private val context: Context) {
     }
 
     /** EncoderLimited and PipelineError have no StateEventLogger counterpart. */
-    fun voiceLine(event: VoiceEvent): ChatLine? = when (event) {
-        is VoiceEvent.EncoderLimited -> ChatLine(
-            context.getString(
-                R.string.audio_max_bandwidth,
-                event.maxBandwidth / 1000,
-                event.bitrate / 1000,
-                event.framesPerPacket * Constants.FRAME_DURATION_MS,
-            ),
-            warning = true,
+    fun voiceLine(event: VoiceEvent): String? = when (event) {
+        is VoiceEvent.EncoderLimited -> context.getString(
+            R.string.audio_max_bandwidth,
+            event.maxBandwidth / 1000,
+            event.bitrate / 1000,
+            event.framesPerPacket * Constants.FRAME_DURATION_MS,
         )
-        is VoiceEvent.PipelineError -> ChatLine(
-            context.getString(R.string.voice_pipeline_error, event.message),
-            warning = true,
-        )
+        is VoiceEvent.PipelineError -> context.getString(R.string.voice_pipeline_error, event.message)
         else -> null
     }
 }

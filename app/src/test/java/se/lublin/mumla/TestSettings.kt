@@ -41,19 +41,4 @@ object TestSettings {
             initial,
         )
     }
-
-    @JvmStatic
-    fun create(store: DataStore<Preferences>): Settings = Settings(repository(store))
-
-    @JvmStatic
-    fun <T> put(settings: Settings, key: Preferences.Key<T>, value: T) =
-        settings.repository.update { it[key] = value }
-
-    @JvmStatic
-    fun <T> remove(settings: Settings, key: Preferences.Key<T>) =
-        settings.repository.update { it.remove(key) }
-
-    @JvmStatic
-    fun <T> get(settings: Settings, key: Preferences.Key<T>, defaultValue: T): T =
-        settings.repository.state.value.preferences[key] ?: defaultValue
 }

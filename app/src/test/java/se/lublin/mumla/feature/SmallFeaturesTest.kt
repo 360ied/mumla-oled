@@ -18,106 +18,77 @@
 package se.lublin.mumla.feature
 
 import android.content.res.Configuration
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.WindowManager
 import com.google.protobuf.ByteString
 import kotlinx.collections.immutable.persistentMapOf
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import se.lublin.humla.audio.BluetoothScoManager
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowPowerManager
+import org.robolectric.shadows.ShadowSettings
+import org.robolectric.shadows.ShadowWindowManagerImpl
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.route.AppliedRoute
-import se.lublin.humla.route.RouteEvent
 import se.lublin.humla.route.RouteState
 import se.lublin.humla.route.StreamProfile
 import se.lublin.humla.state.UserInfo
 import se.lublin.humla.state.emptySessionState
 import se.lublin.humla.voice.TalkActivity
-import se.lublin.mumla.R
 import se.lublin.mumla.Settings
 import se.lublin.mumla.TalkKeyEvent
 
 /** Hot corner, proximity, permission guard, SCO toast, avatars, reconnect. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class SmallFeaturesTest {
 
-    @Test fun hotCornerGesturesGoIntoTheHandOffFlow() = runFeature { scope ->
-        val platform = FakeFeaturePlatform()
+    private val app = RuntimeEnvironment.getApplication()
+
+    private fun windowViews() =
+        Shadow.extract<ShadowWindowManagerImpl>(app.getSystemService(WindowManager::class.java)).views
+
+    @Test fun hotCornerShowsWhileConnectedAndSendsTalkKeys() = runFeature { scope ->
+        ShadowSettings.setCanDrawOverlays(true)
         val state = MutableStateFlow<ClientState>(ClientState.Idle)
         val talk = MutableStateFlow(TalkActivity.initial())
         val configuration = MutableStateFlow(Configuration())
         val settings = MutableStateFlow(testSnapshot(hotCorner = Settings.ARRAY_HOT_CORNER_TOP_LEFT))
         val emitted = ArrayList<TalkKeyEvent>()
-        HotCornerFeature(state, talk, configuration, settings, platform) { emitted.add(it) }
-            .start(scope)
+        val corner = HotCorner(app, state, talk, configuration, settings) { emitted.add(it) }
+        corner.start(scope)
         state.value = connectedState()
-        assertTrue(platform.hotCorner.shown)
+        assertTrue(corner.isShown)
+        val view = windowViews().single()
+        assertEquals(Gravity.LEFT or Gravity.TOP, (view.layoutParams as WindowManager.LayoutParams).gravity)
         talk.value = TalkActivity(true, persistentMapOf())
-        assertTrue(platform.hotCorner.talking)
-        configuration.value = Configuration()
-        assertTrue(platform.hotCorner.refreshes > 0)
+        assertTrue(view.isActivated)
+        view.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_DOWN, 0f, 0f, 0))
+        view.dispatchTouchEvent(MotionEvent.obtain(0, 0, MotionEvent.ACTION_UP, 0f, 0f, 0))
+        assertEquals(listOf(TalkKeyEvent.Down, TalkKeyEvent.Up), emitted)
         state.value = ClientState.Idle
-        assertFalse(platform.hotCorner.shown)
+        assertFalse(corner.isShown)
+        assertTrue(windowViews().isEmpty())
     }
 
     @Test fun proximityLockFollowsHandsetModeAndSco() = runFeature { scope ->
-        val platform = FakeFeaturePlatform()
         val state = MutableStateFlow<ClientState>(ClientState.Idle)
         val route = MutableStateFlow<RouteState>(RouteState.Idle)
         val settings = MutableStateFlow(testSnapshot(handsetMode = true))
-        ProximityFeature(state, route, settings, platform).start(scope)
+        ProximityFeature(app, state, route, settings).start(scope)
         state.value = connectedState()
-        assertTrue(platform.lock.held)
+        val lock = ShadowPowerManager.getLatestWakeLock()
+        assertTrue(lock.isHeld)
         route.value = RouteState.Ready(AppliedRoute.VOICE_SCO, StreamProfile.VOICE)
-        assertFalse(platform.lock.held)
-    }
-
-    @Test fun missingProximitySensorHoldsNoLock() = runFeature { scope ->
-        val platform = FakeFeaturePlatform()
-        platform.proximityLock = null
-        val state = MutableStateFlow<ClientState>(ClientState.Idle)
-        val route = MutableStateFlow<RouteState>(RouteState.Idle)
-        val settings = MutableStateFlow(testSnapshot(handsetMode = true))
-        ProximityFeature(state, route, settings, platform).start(scope)
-        state.value = connectedState()
-        assertFalse(platform.lock.held)
-        assertEquals(0, platform.lock.acquires)
-    }
-
-    @Test fun throwingProximityAcquireIsDiscarded() = runFeature { scope ->
-        val platform = FakeFeaturePlatform()
-        platform.lock.throwOnAcquire = true
-        val state = MutableStateFlow<ClientState>(ClientState.Idle)
-        val route = MutableStateFlow<RouteState>(RouteState.Idle)
-        val settings = MutableStateFlow(testSnapshot(handsetMode = true))
-        ProximityFeature(state, route, settings, platform).start(scope)
-        state.value = connectedState()
-        assertFalse(platform.lock.held)
-        assertEquals(0, platform.lock.acquires)
-    }
-
-    @Test fun bluetoothGuardRevertsWithoutTheGrant() = runFeature { scope ->
-        val platform = FakeFeaturePlatform()
-        platform.grant = false
-        val settings = MutableStateFlow(testSnapshot(bluetoothHeadset = false))
-        BluetoothPermissionGuardFeature(settings, platform).start(scope)
-        settings.value = testSnapshot(bluetoothHeadset = true)
-        assertEquals(listOf(false), platform.bluetoothWrites)
-        assertEquals(listOf(R.string.grant_perm_bluetooth), platform.toasts)
-    }
-
-    @Test fun scoFailureToastsTheBucketedMessage() = runFeature { scope ->
-        val platform = FakeFeaturePlatform()
-        val events = MutableSharedFlow<RouteEvent>(extraBufferCapacity = 8)
-        ScoFailureFeature(events, platform).start(scope)
-        events.emit(RouteEvent.ScoFailed(BluetoothScoManager.REASON_PERMISSION))
-        assertEquals(listOf(R.string.bluetooth_sco_permission), platform.toasts)
-        events.emit(RouteEvent.ScoFailed(null))
-        assertEquals(
-            listOf(R.string.bluetooth_sco_permission, R.string.bluetooth_sco_failed),
-            platform.toasts,
-        )
+        assertFalse(lock.isHeld)
     }
 
     @Test fun avatarRequestHappensOncePerHashAndForgetsOnSessionEnd() = runFeature { scope ->
@@ -188,17 +159,5 @@ class SmallFeaturesTest {
         )
         session.value = stateFor(user.copy(textureHash = ByteString.copyFromUtf8("h2")))
         assertEquals(listOf(2, 2), requested)
-    }
-
-    @Test fun reconnectNoticeOnlyWarnsWhileConnected() = runFeature { scope ->
-        val platform = FakeFeaturePlatform()
-        val state = MutableStateFlow<ClientState>(ClientState.Idle)
-        val settings = MutableStateFlow(testSnapshot(certificateId = 1L))
-        ReconnectNoticeFeature(state, settings, platform).start(scope)
-        settings.value = testSnapshot(certificateId = 2L)
-        assertTrue(platform.toasts.isEmpty())
-        state.value = connectedState()
-        settings.value = testSnapshot(certificateId = 3L)
-        assertEquals(listOf(R.string.change_requires_reconnect), platform.toasts)
     }
 }

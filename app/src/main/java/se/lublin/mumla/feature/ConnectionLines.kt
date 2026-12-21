@@ -35,7 +35,7 @@ object ConnectionLines {
     fun reconnected(context: Context): String = context.getString(R.string.reconnected)
 }
 
-/** Mirrors the service's HumlaException messages; Trust stays a dialog. */
+/** Display text for the service's ClientError causes; Trust stays a dialog. */
 fun ClientError.displayMessage(): String? = when (this) {
     is ClientError.Connection -> message ?: "Connection error"
     is ClientError.Rejected -> "Rejected: $reason"

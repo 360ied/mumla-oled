@@ -18,8 +18,6 @@
 package se.lublin.humla.net
 
 import java.security.MessageDigest
-import java.security.NoSuchAlgorithmException
-import java.security.cert.CertificateEncodingException
 import java.security.cert.X509Certificate
 
 /**
@@ -42,46 +40,14 @@ enum class HandshakeFailure {
     NONE;
 
     companion object {
-        /**
-         * SHA-256 of the leaf's SubjectPublicKeyInfo. Null leaves throw; use
-         * {@link #sameSpki} for the null-tolerant comparison.
-         */
-        @JvmStatic
-        @Throws(CertificateEncodingException::class)
-        fun spkiSha256(leaf: X509Certificate?): ByteArray {
-            try {
-                val digest = MessageDigest.getInstance("SHA-256")
-                // Explicit NPE (not requireNotNull/IAE): the original
-                // dereferenced the null leaf, and Java callers may catch NPE.
-                val l = leaf ?: throw NullPointerException("leaf")
-                return digest.digest(l.publicKey.encoded)
-            } catch (e: NoSuchAlgorithmException) {
-                throw CertificateEncodingException("SHA-256 unavailable", e)
-            }
-        }
-
         /** Null-tolerant SPKI comparison; null either side returns false. */
         @JvmStatic
         fun sameSpki(a: X509Certificate?, b: X509Certificate?): Boolean {
-            if (a == null || b == null) {
-                return false
-            }
-            try {
-                val digest = MessageDigest.getInstance("SHA-256")
-                val first = digest.digest(a.publicKey.encoded)
-                val second = digest.digest(b.publicKey.encoded)
-                if (first.size != second.size) {
-                    return false
-                }
-                var diff = 0
-                for (i in first.indices) {
-                    diff = diff or (first[i].toInt() xor second[i].toInt())
-                }
-                return diff == 0
-            } catch (e: NoSuchAlgorithmException) {
-                return false
+            if (a == null || b == null) return false
+            return try {
+                MessageDigest.isEqual(a.publicKey.encoded, b.publicKey.encoded)
             } catch (e: RuntimeException) {
-                return false
+                false
             }
         }
     }

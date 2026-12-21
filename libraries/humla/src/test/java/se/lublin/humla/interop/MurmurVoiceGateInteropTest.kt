@@ -38,7 +38,6 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.experimental.categories.Category
 import se.lublin.humla.client.ClientState
-import se.lublin.humla.util.HumlaException
 import se.lublin.humla.voice.InputMode
 import se.lublin.humla.voice.voicePolicy
 import kotlinx.coroutines.flow.combine

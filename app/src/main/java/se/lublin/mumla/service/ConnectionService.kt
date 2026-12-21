@@ -35,10 +35,11 @@ import kotlinx.coroutines.launch
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.client.ReconnectPolicy
 import se.lublin.mumla.container
+import se.lublin.mumla.feature.ConnectionNotification
 
 /**
  * The foreground service that lives exactly while a connection does. It owns
- * no logic: it posts the connection notification feature's current
+ * no logic: it posts the connection notification's current
  * notification, holds the keep-alive shields with today's windows, and stops
  * itself when the client state reaches Idle or Failed.
  *
@@ -199,15 +200,14 @@ class ConnectionService : Service() {
 
     private fun postForeground(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            startForeground(ConnectionNotification.NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
         } else {
-            startForeground(NOTIFICATION_ID, notification)
+            startForeground(ConnectionNotification.NOTIFICATION_ID, notification)
         }
     }
 
     companion object {
         private val TAG = "ConnectionService"
-        private const val NOTIFICATION_ID = 1
         private const val WAKELOCK_GRACE_MS = 15000L
     }
 }

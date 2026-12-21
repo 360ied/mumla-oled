@@ -27,7 +27,6 @@ import org.junit.Test
 import se.lublin.humla.model.TalkState
 import se.lublin.humla.protobuf.Mumble
 import se.lublin.humla.state.SessionState
-import se.lublin.humla.state.talkStateOf
 import se.lublin.humla.state.applyChannelState
 import se.lublin.humla.state.applyUserState
 import se.lublin.humla.state.emptySessionState
@@ -62,26 +61,26 @@ class TalkActivityPublisherTest {
 
         assertEquals(
             TalkState.PASSIVE,
-            flow.value.talkStateOf(2, publisher.talkActivity.value),
+            publisher.talkActivity.value.stateOf(2, flow.value.server.selfSession),
         )
         publisher.setUsers(mapOf(2 to TalkState.TALKING))
         publisher.setSelfTalking(false)
         assertEquals(
             TalkState.TALKING,
-            flow.value.talkStateOf(2, publisher.talkActivity.value),
+            publisher.talkActivity.value.stateOf(2, flow.value.server.selfSession),
         )
         publisher.setUsers(mapOf(2 to TalkState.SHOUTING))
         publisher.setSelfTalking(false)
         assertEquals(
             TalkState.SHOUTING,
-            flow.value.talkStateOf(2, publisher.talkActivity.value),
+            publisher.talkActivity.value.stateOf(2, flow.value.server.selfSession),
         )
         // A fresh table without the user reads passive, no event needed.
         publisher.setUsers(emptyMap())
         publisher.setSelfTalking(false)
         assertEquals(
             TalkState.PASSIVE,
-            flow.value.talkStateOf(2, publisher.talkActivity.value),
+            publisher.talkActivity.value.stateOf(2, flow.value.server.selfSession),
         )
     }
 
@@ -114,7 +113,7 @@ class TalkActivityPublisherTest {
         publisher.setSelfTalking(true)
         assertEquals(
             TalkState.TALKING,
-            flow.value.talkStateOf(2, publisher.talkActivity.value),
+            publisher.talkActivity.value.stateOf(2, flow.value.server.selfSession),
         )
         // Stop reports an empty table: no stale entry lights the indicator
         // (or a different user, since Murmur reuses IDs).
@@ -123,7 +122,7 @@ class TalkActivityPublisherTest {
         assertTrue(publisher.talkActivity.value.users.isEmpty())
         assertEquals(
             TalkState.PASSIVE,
-            flow.value.talkStateOf(2, publisher.talkActivity.value),
+            publisher.talkActivity.value.stateOf(2, flow.value.server.selfSession),
         )
     }
 

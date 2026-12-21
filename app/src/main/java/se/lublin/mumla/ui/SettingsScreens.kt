@@ -272,22 +272,22 @@ private fun Context.toast(res: Int, vararg args: Any) =
 private fun GeneralPage(container: AppContainer, s: PrefSnapshot) {
     val repo = container.settingsRepository
     val context = LocalContext.current
-    SwitchPref(R.string.chatNotifications, R.string.chatNotificationsSum, s.chatNotify) { v -> repo.updateTyped { it.chatNotify = v } }
+    SwitchPref(R.string.chatNotifications, R.string.chatNotificationsSum, s.chatNotify) { v -> repo.edit { it.copy(chatNotify = v) } }
     SwitchPref(R.string.pref_talk_broadcast_title, R.string.pref_talk_broadcast_summary, s.allowTalkBroadcast) { v ->
-        repo.updateTyped { it.allowTalkBroadcast = v }
+        repo.edit { it.copy(allowTalkBroadcast = v) }
     }
     ListPref(R.string.pref_notification_style, R.array.notificationStyleNames, R.array.notificationStyleValues, s.notificationStyle) { v ->
-        repo.updateTyped { it.notificationStyle = v }
+        repo.edit { it.copy(notificationStyle = v) }
     }
     val media = s.notificationStyle == Settings.NOTIFICATION_STYLE_MEDIA
     SwitchPref(R.string.pref_media_key_mute, R.string.pref_media_key_mute_sum, s.mediaKeyMute, media) { v ->
-        repo.updateTyped { it.mediaKeyMute = v }
+        repo.edit { it.copy(mediaKeyMute = v) }
     }
     SwitchPref(R.string.pref_media_key_mute_tts, R.string.pref_media_key_mute_tts_sum, s.mediaKeyMuteTts, media && s.mediaKeyMute) { v ->
-        repo.updateTyped { it.mediaKeyMuteTts = v }
+        repo.edit { it.copy(mediaKeyMuteTts = v) }
     }
-    SwitchPref(R.string.stay_awake, R.string.stay_awake_sum, s.stayAwake) { v -> repo.updateTyped { it.stayAwake = v } }
-    SwitchPref(R.string.useTts, R.string.useTtsSum, s.useTts) { v -> repo.updateTyped { it.useTts = v } }
+    SwitchPref(R.string.stay_awake, R.string.stay_awake_sum, s.stayAwake) { v -> repo.edit { it.copy(stayAwake = v) } }
+    SwitchPref(R.string.useTts, R.string.useTtsSum, s.useTts) { v -> repo.edit { it.copy(useTts = v) } }
     val engines = remember { ttsEngines(context) }
     if (engines.size <= 1) {
         Pref(stringResource(R.string.ttsEngine), stringResource(R.string.ttsEngineNoneAvailable), enabled = false) {}
@@ -302,13 +302,13 @@ private fun GeneralPage(container: AppContainer, s: PrefSnapshot) {
         val current = s.ttsEngine?.takeIf { it in values } ?: Settings.TTS_ENGINE_SYSTEM_DEFAULT
         val label = labels[values.indexOf(current)]
         ListPref(stringResource(R.string.ttsEngine), labels, values, current, stringResource(R.string.ttsEngineSum, label)) {
-            container.settings.ttsEngine = it
+            container.settingsRepository.edit { prefs -> prefs.copy(ttsEngine = it) }
         }
     }
-    SwitchPref(R.string.shortTtsMessages, R.string.shortTtsMessagesSum, s.shortTtsMessages) { v -> repo.updateTyped { it.shortTtsMessages = v } }
-    SwitchPref(R.string.forceTcp, R.string.forceTcpSum, s.forceTcp) { v -> repo.updateTyped { it.forceTcp = v } }
+    SwitchPref(R.string.shortTtsMessages, R.string.shortTtsMessagesSum, s.shortTtsMessages) { v -> repo.edit { it.copy(shortTtsMessages = v) } }
+    SwitchPref(R.string.forceTcp, R.string.forceTcpSum, s.forceTcp) { v -> repo.edit { it.copy(forceTcp = v) } }
     SwitchPref(R.string.pref_start_up_in_pinned_mode, R.string.pref_start_upIn_pinned_mode_sum, s.startUpInPinnedMode) { v ->
-        repo.updateTyped { it.startUpInPinnedMode = v }
+        repo.edit { it.copy(startUpInPinnedMode = v) }
     }
 }
 
@@ -326,30 +326,30 @@ private fun ttsEngines(context: Context): List<Pair<String, String>> {
 private fun AudioPage(container: AppContainer, s: PrefSnapshot) {
     val repo = container.settingsRepository
     ListPref(R.string.audioInputMethod, R.array.audioInputNames, R.array.audioInputValues, s.audioInputMethod, R.string.audioInputMethodSum) { v ->
-        container.settings.inputMethod = v
+        repo.edit { it.copy(audioInputMethod = v) }
     }
-    SwitchPref(R.string.handsetMode, R.string.handsetModeSum, s.handsetMode) { v -> repo.updateTyped { it.handsetMode = v } }
-    SwitchPref(R.string.bluetoothHeadset, R.string.bluetoothHeadsetSum, s.bluetoothHeadset) { v -> container.settings.isBluetoothHeadset = v }
-    SliderPref(R.string.audioInputVolume, R.string.audioInputVolumeSum, s.inputVolume, 0..200, "%") { v -> repo.updateTyped { it.inputVolume = v } }
+    SwitchPref(R.string.handsetMode, R.string.handsetModeSum, s.handsetMode) { v -> repo.edit { it.copy(handsetMode = v) } }
+    SwitchPref(R.string.bluetoothHeadset, R.string.bluetoothHeadsetSum, s.bluetoothHeadset) { v -> repo.edit { it.copy(bluetoothHeadset = v) } }
+    SliderPref(R.string.audioInputVolume, R.string.audioInputVolumeSum, s.inputVolume, 0..200, "%") { v -> repo.edit { it.copy(inputVolume = v) } }
     Category(stringResource(R.string.voiceActivitySettings))
-    SliderPref(R.string.detectionThreshold, R.string.detectionThresholdSum, s.vadThreshold, 0..100, "%") { v -> repo.updateTyped { it.vadThreshold = v } }
+    SliderPref(R.string.detectionThreshold, R.string.detectionThresholdSum, s.vadThreshold, 0..100, "%") { v -> repo.edit { it.copy(vadThreshold = v) } }
     Category(stringResource(R.string.pttSettings))
-    TalkKeyPref(s.talkKey) { v -> repo.updateTyped { it.talkKey = v } }
+    TalkKeyPref(s.talkKey) { v -> repo.edit { it.copy(talkKey = v) } }
     ListPref(R.string.hotCorner, R.array.hotCornerNames, R.array.hotCornerValues, s.hotCorner, R.string.hotCornerSum) { v ->
-        repo.updateTyped { it.hotCorner = v }
+        repo.edit { it.copy(hotCorner = v) }
     }
-    SwitchPref(R.string.pttSound, R.string.pttSoundSum, s.pttSound) { v -> repo.updateTyped { it.pttSound = v } }
-    SwitchPref(R.string.hidePtt, R.string.hidePttSum, s.hidePtt) { v -> repo.updateTyped { it.hidePtt = v } }
-    SwitchPref(R.string.togglePtt, R.string.togglePttSum, s.togglePtt) { v -> repo.updateTyped { it.togglePtt = v } }
-    SwitchPref(R.string.halfDuplex, R.string.halfDuplexSum, s.halfDuplex) { v -> repo.updateTyped { it.halfDuplex = v } }
+    SwitchPref(R.string.pttSound, R.string.pttSoundSum, s.pttSound) { v -> repo.edit { it.copy(pttSound = v) } }
+    SwitchPref(R.string.hidePtt, R.string.hidePttSum, s.hidePtt) { v -> repo.edit { it.copy(hidePtt = v) } }
+    SwitchPref(R.string.togglePtt, R.string.togglePttSum, s.togglePtt) { v -> repo.edit { it.copy(togglePtt = v) } }
+    SwitchPref(R.string.halfDuplex, R.string.halfDuplexSum, s.halfDuplex) { v -> repo.edit { it.copy(halfDuplex = v) } }
     Category(stringResource(R.string.advancedAudio))
     SliderPref(R.string.inputQuality, R.string.inputQualitySum, s.inputBitrate / 1000, 8..192, "kbps") { v ->
-        repo.updateTyped { it.inputBitrate = v * 1000 }
+        repo.edit { it.copy(inputBitrate = v * 1000) }
     }
     ListPref(R.string.audio_per_packet, R.array.audio_per_packet_names, R.array.audio_per_packet_values, s.audioPerPacket, R.string.audio_per_packet_sum) { v ->
-        repo.updateTyped { it.audioPerPacket = v }
+        repo.edit { it.copy(audioPerPacket = v) }
     }
-    SwitchPref(R.string.adaptive_leveler, R.string.adaptive_leveler_sum, s.adaptiveLeveler) { v -> repo.updateTyped { it.adaptiveLeveler = v } }
+    SwitchPref(R.string.adaptive_leveler, R.string.adaptive_leveler_sum, s.adaptiveLeveler) { v -> repo.edit { it.copy(adaptiveLeveler = v) } }
 }
 
 private fun keyName(code: Int): String? {
@@ -404,31 +404,31 @@ private fun TalkKeyPref(value: Int, onChange: (Int) -> Unit) {
 @Composable
 private fun AppearancePage(container: AppContainer, s: PrefSnapshot) {
     val repo = container.settingsRepository
-    ListPref(R.string.theme, R.array.themeNames, R.array.themeValues, s.theme) { v -> container.settings.theme = v }
+    ListPref(R.string.theme, R.array.themeNames, R.array.themeValues, s.theme) { v -> repo.edit { it.copy(theme = v) } }
     val codes = stringArrayResource(R.array.languageValues).toList()
     val names = listOf(stringResource(R.string.language_system)) +
         codes.map { Locale.forLanguageTag(it).let { locale -> locale.getDisplayName(locale) } }
     ListPref(stringResource(R.string.language), names, listOf(Settings.DEFAULT_LANGUAGE) + codes, s.language) { v ->
-        container.settings.language = v
+        repo.edit { it.copy(language = v) }
     }
     SwitchPref(R.string.pref_show_user_count, R.string.pref_show_user_count_summary, s.showUserCount) { v ->
-        repo.updateTyped { it.showUserCount = v }
+        repo.edit { it.copy(showUserCount = v) }
     }
-    SwitchPref(R.string.pref_overlay, R.string.pref_overlay_summary, s.overlayShown) { v -> container.settings.isOverlayShown = v }
+    SwitchPref(R.string.pref_overlay, R.string.pref_overlay_summary, s.overlayShown) { v -> repo.edit { it.copy(overlayShown = v) } }
     ListPref(
         R.string.pref_overlay_placement,
         R.array.overlayPlacementNames,
         R.array.overlayPlacementValues,
         s.overlayPlacement,
         enabled = s.overlayShown,
-    ) { v -> container.settings.overlayPlacement = v }
+    ) { v -> repo.edit { it.copy(overlayPlacement = v) } }
     SliderPref(
         R.string.pttButtonHeight,
         R.string.pttButtonHeightSum,
         s.pttButtonHeight,
         Settings.MIN_PTT_BUTTON_HEIGHT..Settings.MAX_PTT_BUTTON_HEIGHT,
         "dp",
-    ) { v -> repo.updateTyped { it.pttButtonHeight = v } }
+    ) { v -> repo.edit { it.copy(pttButtonHeight = v) } }
 }
 
 @Composable
@@ -465,7 +465,7 @@ private sealed interface AuthDialog {
 private fun AuthenticationPage(container: AppContainer, s: PrefSnapshot) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val settings = container.settings
+    val settings = container.settingsRepository
     val database = container.database
     var dialog by remember { mutableStateOf<AuthDialog?>(null) }
     var exporting by remember { mutableStateOf<DatabaseCertificate?>(null) }
@@ -498,7 +498,7 @@ private fun AuthenticationPage(container: AppContainer, s: PrefSnapshot) {
                 dialog = null
                 val certificate = database.addCertificate(name, bytes, password.ifEmpty { null })
                 if (certificate != null && certificate.id >= 0) {
-                    settings.defaultCertificateId = certificate.id
+                    settings.edit { it.copy(certificateId = certificate.id) }
                     context.toast(R.string.certificate_import_success, name)
                 } else {
                     context.toast(R.string.certificate_load_failed)
@@ -559,7 +559,7 @@ private fun AuthenticationPage(container: AppContainer, s: PrefSnapshot) {
                 dialog = null
                 Toast.makeText(context, R.string.generateCertFailure, Toast.LENGTH_SHORT).show()
             } else {
-                settings.defaultCertificateId = result.id
+                settings.edit { it.copy(certificateId = result.id) }
                 dialog = AuthDialog.Generated(result.name)
             }
         }
@@ -589,13 +589,14 @@ private fun AuthenticationPage(container: AppContainer, s: PrefSnapshot) {
         )
         is AuthDialog.Select -> {
             val names = listOf(stringResource(R.string.no_certificate)) + d.certificates.map { it.name }
-            val selected = if (!settings.isUsingCertificate) {
+            val selected = if (s.certificateId < 0) {
                 0
             } else {
                 d.certificates.indexOfFirst { it.id == s.certificateId }.let { if (it < 0) -1 else it + 1 }
             }
             ChoiceDialog(stringResource(R.string.pref_certificate_title), names, selected, { dialog = null }) { i ->
-                if (i == 0) settings.disableCertificate() else settings.defaultCertificateId = d.certificates[i - 1].id
+                val id = if (i == 0) Settings.NO_CERTIFICATE else d.certificates[i - 1].id
+                settings.edit { it.copy(certificateId = id) }
             }
         }
         is AuthDialog.Export -> ChoiceDialog(
@@ -641,7 +642,7 @@ private fun AuthenticationPage(container: AppContainer, s: PrefSnapshot) {
                 text = { OutlinedTextField(name, { name = it }, singleLine = true) },
                 confirmButton = {
                     TextButton(onClick = {
-                        container.settingsRepository.updateTyped { it.defaultUsername = name }
+                        container.settingsRepository.edit { it.copy(defaultUsername = name) }
                         dialog = null
                     }) { Text(stringResource(android.R.string.ok)) }
                 },

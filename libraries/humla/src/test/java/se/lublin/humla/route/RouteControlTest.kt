@@ -60,6 +60,7 @@ class RouteControlTest {
     }
 
     private class FakeSco : ScoLink {
+        override var listener: ScoLink.Listener? = null
         var idleValue = true
         var activeValue = false
         var startCount = 0

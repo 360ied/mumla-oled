@@ -100,9 +100,7 @@ class CircleDrawable(resources: Resources, bitmap: Bitmap) : Drawable() {
         val bitmapRect = RectF(0f, 0f, mBitmap.width.toFloat(), mBitmap.height.toFloat())
         val matrix = Matrix()
         matrix.setRectToRect(bitmapRect, RectF(bounds), Matrix.ScaleToFit.CENTER)
-        // NPE-exact: the original dereferenced getShader() unconditionally.
-        val shader = mPaint.shader ?: throw NullPointerException("shader")
-        shader.setLocalMatrix(matrix)
+        mPaint.shader.setLocalMatrix(matrix)
     }
 
     override fun draw(canvas: Canvas) {

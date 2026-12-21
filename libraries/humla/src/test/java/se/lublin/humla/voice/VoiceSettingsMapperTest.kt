@@ -46,13 +46,6 @@ class VoiceSettingsMapperTest {
     }
 
     @Test
-    fun halfDuplexOnlyInPtt() {
-        assertTrue(VoiceSettingsMapper.halfDuplexFor(Constants.TRANSMIT_PUSH_TO_TALK, true))
-        assertFalse(VoiceSettingsMapper.halfDuplexFor(Constants.TRANSMIT_VOICE_ACTIVITY, true))
-        assertFalse(VoiceSettingsMapper.halfDuplexFor(Constants.TRANSMIT_PUSH_TO_TALK, false))
-    }
-
-    @Test
     fun updateAppliesDeltaFields() {
         val base = VoiceSettings.initial()
         val next = VoiceSettingsMapper.update(
@@ -94,14 +87,10 @@ class VoiceSettingsMapperTest {
     }
 
     @Test
-    fun transmitModeMappingIsReversible() {
-        for (mode in listOf(
-            Constants.TRANSMIT_PUSH_TO_TALK,
-            Constants.TRANSMIT_CONTINUOUS,
-            Constants.TRANSMIT_VOICE_ACTIVITY,
-        )) {
-            assertEquals(mode, VoiceSettingsMapper.transmitModeFor(VoiceSettingsMapper.inputModeFor(mode)))
-        }
+    fun transmitModesMapToInputModes() {
+        assertEquals(InputMode.PUSH_TO_TALK, VoiceSettingsMapper.inputModeFor(Constants.TRANSMIT_PUSH_TO_TALK))
+        assertEquals(InputMode.CONTINUOUS, VoiceSettingsMapper.inputModeFor(Constants.TRANSMIT_CONTINUOUS))
+        assertEquals(InputMode.VOICE_ACTIVITY, VoiceSettingsMapper.inputModeFor(Constants.TRANSMIT_VOICE_ACTIVITY))
     }
 
     @Test
@@ -194,8 +183,5 @@ class VoiceSettingsMapperTest {
         assertTrue(vad.halfDuplex)
         val back = VoiceSettingsMapper.update(vad, transmitMode = Constants.TRANSMIT_PUSH_TO_TALK)
         assertTrue(back.halfDuplex)
-        // Effective value in non-PTT modes is still false at the gate.
-        assertFalse(VoiceSettingsMapper.halfDuplexFor(Constants.TRANSMIT_VOICE_ACTIVITY, vad.halfDuplex))
-        assertTrue(VoiceSettingsMapper.halfDuplexFor(Constants.TRANSMIT_PUSH_TO_TALK, back.halfDuplex))
     }
 }

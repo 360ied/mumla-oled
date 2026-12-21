@@ -19,7 +19,6 @@ package se.lublin.humla.client
 
 import java.security.cert.X509Certificate
 import kotlinx.collections.immutable.PersistentList
-import kotlinx.collections.immutable.persistentListOf
 import se.lublin.humla.net.HandshakeFailure
 import se.lublin.humla.state.ServerState
 
@@ -66,13 +65,3 @@ sealed interface ClientError {
         val verifiedHost: String?,
     ) : ClientError
 }
-
-/** Convenience for tests: empty chain trust error (host defaults to null). */
-fun trustError(
-    failure: HandshakeFailure = HandshakeFailure.UNTRUSTED_ISSUER,
-    verifiedHost: String? = null,
-): ClientError.Trust = ClientError.Trust(
-    chain = persistentListOf(),
-    failure = failure,
-    verifiedHost = verifiedHost,
-)
