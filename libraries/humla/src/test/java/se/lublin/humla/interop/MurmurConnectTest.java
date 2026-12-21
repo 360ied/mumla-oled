@@ -45,7 +45,6 @@ import se.lublin.humla.client.Call;
 import se.lublin.humla.net.HumlaTCPMessageType;
 import se.lublin.humla.protobuf.Mumble;
 import se.lublin.humla.net.HandshakeFailure;
-import se.lublin.humla.util.HumlaException;
 
 import java.security.cert.X509Certificate;
 
