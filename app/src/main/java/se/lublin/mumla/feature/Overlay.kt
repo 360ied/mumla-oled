@@ -20,9 +20,7 @@ package se.lublin.mumla.feature
 
 import android.content.Context
 import android.content.res.Configuration
-import android.graphics.Insets
 import android.graphics.PixelFormat
-import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
