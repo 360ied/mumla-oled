@@ -28,7 +28,7 @@ import org.junit.Test
 /**
  * Covers the DataStore snapshot rules (migration slice 2): scaled-int reads,
  * the `hidePtt` inversion, the TTS tri-state (including `""` normalization),
- * news set-ops, overlay caller-defaults, and theme defaults. Written against
+ * overlay caller-defaults, and theme defaults. Written against
  * the pedantic-review P2 tail (spurious TTS diff, untested scaling/inversion).
  */
 class SettingsSnapshotTest {
@@ -75,14 +75,6 @@ class SettingsSnapshotTest {
         assertEquals("com.example.tts", settings.ttsEngine)
         settings.ttsEngine = null
         assertNull(settings.ttsEngine)
-    }
-
-    @Test
-    fun newsSetOpsAccumulate() {
-        settings.addNewsShownVersions(listOf("1.0", null, "", "2.0"))
-        assertEquals(setOf("1.0", "2.0"), settings.newsShownVersions)
-        settings.resetNewsShownVersion()
-        assertTrue(settings.newsShownVersions.isEmpty())
     }
 
     @Test

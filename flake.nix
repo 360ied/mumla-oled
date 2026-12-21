@@ -34,7 +34,7 @@
             # adopted with the AGP 9 toolchain (was 35.0.0). aapt2Path below
             # follows this version automatically.
             buildToolsVersion = "36.0.0";
-            platformVersions = [ "36" ];
+            platformVersions = [ "37" ];
             abiVersions = [
               "x86_64"
               "arm64-v8a"

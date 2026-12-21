@@ -35,8 +35,7 @@ import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.WindowMetrics
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
+import android.widget.LinearLayout
 import kotlin.math.hypot
 import se.lublin.humla.state.SessionState
 import se.lublin.humla.state.UserInfo
@@ -70,7 +69,7 @@ class MumlaOverlay(private val mContext: Context, private val mHost: OverlayHost
 
     private val mWindowManager: WindowManager
     private val mOverlayView: View
-    private val mOverlayList: RecyclerView
+    private val mOverlayList: LinearLayout
     private val mOverlayParams: WindowManager.LayoutParams
 
     private var mChannelAdapter: ChannelAdapter? = null
@@ -87,8 +86,6 @@ class MumlaOverlay(private val mContext: Context, private val mHost: OverlayHost
         mOverlayView = View.inflate(mContext, R.layout.overlay, null)
         mOverlayList = mOverlayView.findViewById(R.id.overlay_list)
             ?: throw NullPointerException("overlay_list")
-        mOverlayList.layoutManager = LinearLayoutManager(mContext)
-        mOverlayList.itemAnimator = null
 
         mOverlayView.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (!mShown || mHost.overlayPinned()) {
@@ -311,9 +308,7 @@ class MumlaOverlay(private val mContext: Context, private val mHost: OverlayHost
             return
         }
         applyLayoutParameters()
-        val adapter = ChannelAdapter(mContext)
-        mChannelAdapter = adapter
-        mOverlayList.adapter = adapter
+        mChannelAdapter = ChannelAdapter(mOverlayList)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         mScope = scope
         scope.launch { mHost.sessionState().collect { render() } }
@@ -325,7 +320,7 @@ class MumlaOverlay(private val mContext: Context, private val mHost: OverlayHost
             Log.e(TAG, "exception showing overlay: $e")
             scope.cancel()
             mScope = null
-            mOverlayList.adapter = null
+            mChannelAdapter?.clear()
             mChannelAdapter = null
             mShown = false
         }
@@ -338,11 +333,7 @@ class MumlaOverlay(private val mContext: Context, private val mHost: OverlayHost
         mShown = false
         mScope?.cancel()
         mScope = null
-        mOverlayList.adapter = null
-        val channelAdapter = mChannelAdapter
-        if (channelAdapter != null) {
-            channelAdapter.clearAvatarCache()
-        }
+        mChannelAdapter?.clear()
         mChannelAdapter = null
         try {
             mWindowManager.removeView(mOverlayView)

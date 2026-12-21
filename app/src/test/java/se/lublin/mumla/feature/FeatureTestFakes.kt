@@ -96,7 +96,6 @@ fun testSnapshot(
     overlayPlacement = overlayPlacement,
     overlayPosX = null,
     overlayPosY = null,
-    newsShownVersions = emptySet(),
 )
 
 /** A Connected client state whose Session is never dereferenced by features. */

@@ -24,8 +24,8 @@ import junit.framework.TestCase;
  * Bluetooth toggle: the Settings &gt; Audio checkbox and the
  * channel-overflow item both read and write this requested-state
  * preference ({@link Settings#PREF_BLUETOOTH_HEADSET}), never confirmed
- * SCO link state. The overflow checked-state wiring itself lives in
- * ChannelFragment and is not covered here.
+ * SCO link state. The overflow checked-state wiring itself lives in the
+ * channel screen and is not covered here.
  */
 public class SettingsBluetoothHeadsetTest extends TestCase {
 

@@ -23,15 +23,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.legacy.kapt)
     alias(libs.plugins.kotlin.parcelize)
-}
-
-// Paparazzi opt-in (-PwithPaparazzi): applying the plugin unconditionally
-// pollutes the unit-test classpath (layoutlib android.* shadows the mockable
-// android.jar, breaking stub-dependent tests like ChannelFragmentDensityTest).
-// Default off so check.sh stays green; slice-6 goldens run with the flag plus
-// a --tests filter for Paparazzi tests only.
-if (project.hasProperty("withPaparazzi")) {
-    apply plugin: "app.cash.paparazzi"
+    alias(libs.plugins.kotlin.compose)
 }
 
 repositories {
@@ -49,7 +41,7 @@ def oledAppName = "Mumla OLED"
 
 android {
     namespace = 'se.lublin.mumla'
-    compileSdk = 36
+    compileSdk = 37
     // Required even though :app has no native sources of its own: AGP strips the
     // native libs merged from :libraries:humla using this module's NDK, and skips
     // stripping entirely (with only a warning) when the NDK cannot be resolved.
@@ -76,6 +68,7 @@ android {
         buildConfig = true
         // AGP 9 defaults resValues off; this project uses resValue below.
         resValues = true
+        compose = true
     }
 
     def gitDescribeRaw = providers.exec {
@@ -189,18 +182,17 @@ gradle.taskGraph.whenReady { graph ->
 
 dependencies {
     implementation project(":libraries:humla")
+    implementation platform(libs.compose.bom)
+    implementation libs.compose.material3
+    implementation libs.compose.material.icons
+    implementation libs.activity.compose
+    implementation libs.lifecycle.viewmodel.compose
+    implementation libs.lifecycle.runtime.compose
+    debugImplementation libs.compose.ui.tooling
     implementation libs.appcompat
-    implementation libs.cardview
     implementation libs.documentfile
-    implementation libs.fragment
-    implementation libs.fragment.ktx
-    // Step 7: screens collect their ViewModel state with repeatOnLifecycle.
-    implementation libs.lifecycle.runtime.ktx
     implementation libs.lifecycle.viewmodel.ktx
-    implementation libs.recyclerview
     implementation libs.exifinterface
-    implementation libs.material
-    implementation libs.preference
     implementation libs.media
     implementation libs.jsoup
     // Migration Slice 2 data layer: Room + DataStore + coroutines. The Room
