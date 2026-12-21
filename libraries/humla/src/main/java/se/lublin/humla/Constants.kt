@@ -35,8 +35,6 @@ object Constants {
     val PROTOCOL_VERSION: Int = (PROTOCOL_MAJOR shl 16) or (PROTOCOL_MINOR shl 8) or PROTOCOL_PATCH
     @JvmField
     val PROTOCOL_VERSION_V2: Long = toVersionV2(PROTOCOL_MAJOR, PROTOCOL_MINOR, PROTOCOL_PATCH)
-    @JvmField
-    val PROTOCOL_STRING: String = "$PROTOCOL_MAJOR.$PROTOCOL_MINOR.$PROTOCOL_PATCH"
     const val DEFAULT_PORT = 64738
 
     /** Duration in milliseconds of an individual Opus audio frame in Mumble. */
