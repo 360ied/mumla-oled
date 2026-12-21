@@ -19,12 +19,18 @@ package se.lublin.mumla.feature
 
 import android.app.Notification
 import android.content.Intent
+import android.media.MediaMetadata
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
+import android.support.v4.media.session.MediaSessionCompat
 import android.view.KeyEvent
+import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -33,6 +39,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowMediaSession
 import se.lublin.humla.client.ClientError
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.client.emptyConnectTarget
@@ -49,11 +58,11 @@ import se.lublin.mumla.service.NotificationActionReceiver
 @Config(sdk = [34])
 class ConnectionNotificationTest {
 
-    private class Fixture {
+    private class Fixture(snapshot: PrefSnapshot = testSnapshot()) {
         val state = MutableStateFlow<ClientState>(ClientState.Idle)
         val session = MutableStateFlow(emptySessionState())
         val events = MutableSharedFlow<SessionEventRecord>(extraBufferCapacity = 256)
-        val settings = MutableStateFlow(testSnapshot())
+        val settings = MutableStateFlow(snapshot)
         val actions = ArrayList<String>()
         val feature = ConnectionNotification(
             RuntimeEnvironment.getApplication(), state, session, events, settings, { false },
@@ -157,6 +166,80 @@ class ConnectionNotificationTest {
         val suppressed = f.current()
         f.events.emit(denied)
         assertSame(suppressed, f.current())
+    }
+
+    @Test
+    @Config(shadows = [RecordingMediaSessionShadow::class])
+    fun mediaStyleSessionFollowsMuteState() = runFeature { scope ->
+        RecordingMediaSessionShadow.last = null
+        val f = Fixture(testSnapshot(notificationStyle = Settings.NOTIFICATION_STYLE_MEDIA))
+        f.feature.start(scope)
+        f.session.value = mutedSelfIn(0)
+        f.state.value = connectedState()
+        val shadow = RecordingMediaSessionShadow.last!!
+        assertEquals(NotificationCompat.CATEGORY_TRANSPORT, f.current().category)
+        assertEquals(listOf(true), shadow.activeCalls)
+        assertTrue(shadow.callbackSet)
+        // androidx forces both flags in MediaSessionImplApi21's constructor, so
+        // the value documents the contract rather than our own setFlags call.
+        assertEquals(
+            MediaSessionCompat.FLAG_HANDLES_MEDIA_BUTTONS or
+                MediaSessionCompat.FLAG_HANDLES_TRANSPORT_CONTROLS,
+            shadow.flagCalls.last(),
+        )
+        val metadata = shadow.lastMetadata!!
+        assertEquals("127.0.0.1", metadata.getString(MediaMetadata.METADATA_KEY_TITLE))
+        assertEquals("Muted • Root", metadata.getString(MediaMetadata.METADATA_KEY_ARTIST))
+        assertEquals("Root", metadata.getString(MediaMetadata.METADATA_KEY_ALBUM))
+        assertEquals(
+            listOf(
+                NotificationActionReceiver.ACTION_MUTE,
+                NotificationActionReceiver.ACTION_DEAFEN,
+                NotificationActionReceiver.ACTION_TOGGLE_OVERLAY,
+                NotificationActionReceiver.ACTION_DISCONNECT,
+            ),
+            shadow.lastPlaybackState!!.customActions.map { it.action },
+        )
+        assertEquals(PlaybackState.STATE_PAUSED, shadow.lastPlaybackState!!.state)
+
+        f.session.value = mutedSelfIn(0).let { state ->
+            val self = state.server.self!!
+            state.copy(
+                server = state.server.copy(
+                    users = state.server.users.putting(self.session, self.copy(selfMuted = false)),
+                ),
+            )
+        }
+        assertEquals(PlaybackState.STATE_PLAYING, shadow.lastPlaybackState!!.state)
+    }
+
+    @Test
+    @Config(shadows = [RecordingMediaSessionShadow::class])
+    fun bigTextStyleCreatesNoMediaSession() = runFeature { scope ->
+        RecordingMediaSessionShadow.last = null
+        val f = Fixture()
+        f.feature.start(scope)
+        f.state.value = connectedState()
+        assertEquals(NotificationCompat.CATEGORY_SERVICE, f.current().category)
+        assertNull(RecordingMediaSessionShadow.last)
+    }
+
+    @Test
+    @Config(shadows = [RecordingMediaSessionShadow::class])
+    fun switchingToBigTextReleasesTheMediaSession() = runFeature { scope ->
+        RecordingMediaSessionShadow.last = null
+        val f = Fixture(testSnapshot(notificationStyle = Settings.NOTIFICATION_STYLE_MEDIA))
+        f.feature.start(scope)
+        f.state.value = connectedState()
+        val shadow = RecordingMediaSessionShadow.last!!
+        assertFalse(shadow.released)
+
+        f.settings.value = f.settings.value.copy(
+            notificationStyle = Settings.NOTIFICATION_STYLE_BIGTEXT,
+        )
+        assertTrue(shadow.released)
+        assertEquals(listOf(true, false), shadow.activeCalls)
+        assertEquals(NotificationCompat.CATEGORY_SERVICE, f.current().category)
     }
 
     @Test fun actionIconsFollowState() {
@@ -271,5 +354,64 @@ class ConnectionNotificationTest {
             ConnectionNotification.ACTION_MEDIA_KEY_MUTE,
         )
         assertEquals(all.size, all.toSet().size)
+    }
+}
+
+/**
+ * Records what the feature programs onto the framework media session.
+ * Robolectric's built-in [ShadowMediaSession] only stubs the constructor, so
+ * this replaces it while keeping that stub inherited.
+ */
+@Implements(MediaSession::class)
+class RecordingMediaSessionShadow : ShadowMediaSession() {
+    val flagCalls = ArrayList<Int>()
+    val activeCalls = ArrayList<Boolean>()
+    var lastMetadata: MediaMetadata? = null
+    var lastPlaybackState: PlaybackState? = null
+    var callbackSet = false
+    var released = false
+
+    private fun record() {
+        last = this
+    }
+
+    @Implementation
+    fun setFlags(flags: Int) {
+        record()
+        flagCalls.add(flags)
+    }
+
+    @Implementation
+    fun setCallback(callback: MediaSession.Callback?, handler: android.os.Handler?) {
+        record()
+        if (callback != null) callbackSet = true
+    }
+
+    @Implementation
+    fun setMetadata(metadata: MediaMetadata?) {
+        record()
+        lastMetadata = metadata
+    }
+
+    @Implementation
+    fun setPlaybackState(state: PlaybackState?) {
+        record()
+        lastPlaybackState = state
+    }
+
+    @Implementation
+    fun setActive(active: Boolean) {
+        record()
+        activeCalls.add(active)
+    }
+
+    @Implementation
+    fun release() {
+        record()
+        released = true
+    }
+
+    companion object {
+        var last: RecordingMediaSessionShadow? = null
     }
 }
