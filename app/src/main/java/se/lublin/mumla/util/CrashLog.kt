@@ -82,7 +82,17 @@ object CrashLog {
                     ApplicationExitInfo.REASON_ANR -> Kind.ANR
                     else -> continue
                 }
-                val trace = info.traceInputStream?.use { String(it.readNBytes(MAX_TRACE_BYTES)) }.orEmpty()
+                // Bounded read by hand: InputStream.readNBytes is API 33.
+                val trace = info.traceInputStream?.use { stream ->
+                    val buf = ByteArray(MAX_TRACE_BYTES)
+                    var n = 0
+                    while (n < buf.size) {
+                        val r = stream.read(buf, n, buf.size - n)
+                        if (r < 0) break
+                        n += r
+                    }
+                    String(buf, 0, n)
+                }.orEmpty()
                 write(context, info.timestamp, kind, "${info.description.orEmpty()}\n\n$trace")
             }
             exits.maxOfOrNull { it.timestamp }?.let { prefs.edit().putLong(KEY_EXIT_WATERMARK, it).apply() }
