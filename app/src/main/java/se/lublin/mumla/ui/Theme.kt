@@ -22,11 +22,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import se.lublin.mumla.Settings
 
 private val Indigo = Color(0xFF3949AB)
+private val IndigoPressed = Color(0xFF212B64)
 private val Navy = Color(0xFF001B2B)
+private val NavyPressed = Color(0xFF002B45)
 private val Link = Color(0xFF0093EB)
 
 private val Light = lightColorScheme(
@@ -52,18 +56,64 @@ private val Oled = Dark.copy(
     surfaceContainerLowest = Color.Black,
     surfaceContainerLow = Color.Black,
     surfaceContainer = Color.Black,
-    surfaceContainerHigh = Color(0xFF121212),
-    surfaceContainerHighest = Color(0xFF1A1A1A),
+    surfaceContainerHigh = Color.Black,
+    surfaceContainerHighest = Color.Black,
 )
+
+/**
+ * The old XML theme's hand-picked chrome: the card background, the colored
+ * drawer, and the PTT button's idle and held colors. Material 3 has no slot
+ * for these, and its `primary` is the link accent, not the old primary.
+ */
+class MumlaChrome(
+    val card: Color,
+    val drawer: Color,
+    val drawerContent: Color,
+    val ptt: Color,
+    val pttPressed: Color,
+    val pttContent: Color,
+)
+
+private val LightChrome = MumlaChrome(
+    card = Color.White,
+    drawer = IndigoPressed,
+    drawerContent = Color.White,
+    ptt = Indigo,
+    pttPressed = IndigoPressed,
+    pttContent = Color.White,
+)
+
+private val DarkChrome = MumlaChrome(
+    card = Color(0xFF202020),
+    drawer = Navy,
+    drawerContent = Color(0xFFDDDDDD),
+    ptt = Navy,
+    pttPressed = NavyPressed,
+    pttContent = Color.White,
+)
+
+private val OledChrome = MumlaChrome(
+    card = Color.Black,
+    drawer = Color.Black,
+    drawerContent = Color(0xFFDDDDDD),
+    ptt = Color.Black,
+    pttPressed = Color(0xFF222222),
+    pttContent = Color.White,
+)
+
+val LocalMumlaChrome = staticCompositionLocalOf { LightChrome }
 
 /** The app's colors: light, dark, or black (the default) from the theme setting. */
 @Composable
 fun MumlaTheme(theme: String, content: @Composable () -> Unit) {
-    val scheme = when (theme) {
-        "forceLight" -> Light
-        "forceDark" -> Dark
-        Settings.DEFAULT_THEME_SYSTEM -> if (isSystemInDarkTheme()) Dark else Light
-        else -> Oled
+    val (scheme, chrome) = when (theme) {
+        "forceLight" -> Light to LightChrome
+        "forceDark" -> Dark to DarkChrome
+        Settings.DEFAULT_THEME_SYSTEM ->
+            if (isSystemInDarkTheme()) Dark to DarkChrome else Light to LightChrome
+        else -> Oled to OledChrome
     }
-    MaterialTheme(colorScheme = scheme, content = content)
+    CompositionLocalProvider(LocalMumlaChrome provides chrome) {
+        MaterialTheme(colorScheme = scheme, content = content)
+    }
 }

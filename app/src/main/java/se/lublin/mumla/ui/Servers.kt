@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -176,7 +177,10 @@ private fun ServerCard(
     onDelete: () -> Unit,
 ) {
     var menu by remember { mutableStateOf(false) }
-    Card(Modifier.fillMaxWidth().padding(4.dp).clickable(onClick = onClick)) {
+    Card(
+        Modifier.fillMaxWidth().padding(4.dp).clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = LocalMumlaChrome.current.card),
+    ) {
         Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 12.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(server.getName() ?: "", style = MaterialTheme.typography.titleLarge)

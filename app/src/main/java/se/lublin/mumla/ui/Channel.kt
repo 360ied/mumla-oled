@@ -92,6 +92,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRowDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -169,7 +170,17 @@ fun ChannelScreen(
     val scope = rememberCoroutineScope()
 
     Column(Modifier.fillMaxSize()) {
-        PrimaryTabRow(selectedTabIndex = pager.currentPage) {
+        PrimaryTabRow(
+            selectedTabIndex = pager.currentPage,
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            indicator = {
+                TabRowDefaults.SecondaryIndicator(
+                    Modifier.tabIndicatorOffset(pager.currentPage),
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+            },
+        ) {
             listOf(R.string.channel, R.string.chat).forEachIndexed { index, title ->
                 Tab(
                     selected = pager.currentPage == index,
@@ -179,7 +190,10 @@ fun ChannelScreen(
             }
         }
         if (chatTarget.target != null) {
-            Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -206,7 +220,10 @@ fun ChannelScreen(
         }
         val whisper = state.whisperTargetName
         if (whisper != null) {
-            Surface(color = MaterialTheme.colorScheme.tertiaryContainer) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ) {
                 Row(
                     Modifier.fillMaxWidth().padding(start = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -227,7 +244,8 @@ fun ChannelScreen(
 @Composable
 private fun PttButton(talking: Boolean, heightDp: Int, vm: ChannelViewModel) {
     DisposableEffect(Unit) { onDispose { vm.talkCancel() } }
-    val color = if (talking) Color(0xFFCC0000) else MaterialTheme.colorScheme.surfaceContainerHighest
+    val chrome = LocalMumlaChrome.current
+    val color = if (talking) chrome.pttPressed else chrome.ptt
     Box(
         Modifier
             .fillMaxWidth()
@@ -250,7 +268,12 @@ private fun PttButton(talking: Boolean, heightDp: Int, vm: ChannelViewModel) {
             },
         contentAlignment = Alignment.Center,
     ) {
-        Text(stringResource(R.string.ptt).uppercase(), style = MaterialTheme.typography.titleMedium)
+        Text(
+            stringResource(R.string.ptt).uppercase(),
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = chrome.pttContent,
+        )
     }
 }
 
@@ -532,7 +555,9 @@ private fun ChannelRowView(
             style = MaterialTheme.typography.titleMedium,
         )
         if (row.listening) Icon(Icons.Default.Hearing, null, Modifier.size(20.dp))
-        if (showUserCount) Text(row.userCount.toString(), Modifier.padding(horizontal = 8.dp))
+        if (showUserCount) {
+            Text(row.userCount.toString(), Modifier.padding(horizontal = 8.dp), fontWeight = FontWeight.Bold)
+        }
         IconButton(onClick = { vm.joinChannel(channel.id) }) {
             Icon(Icons.Default.Login, stringResource(R.string.channel_join))
         }
@@ -574,6 +599,7 @@ private fun UserRowView(
     }
 }
 
+private val ChatMeta = Color(0xFF999999)
 private val TalkOn = Color(0xFFCC0000)
 private val TalkOff = Color(0xFF666666)
 private val Suppressed = Color(0xFF669900)
@@ -953,7 +979,7 @@ private fun ChatMessageRow(message: IChatMessage, imageGetter: MumbleImageGetter
             } else {
                 text.actorName ?: stringResource(R.string.unknown)
             }
-            Text(header, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+            Text(header, style = MaterialTheme.typography.labelMedium, color = ChatMeta)
         }
         val body = message.body ?: ""
         AndroidView(
@@ -967,7 +993,7 @@ private fun ChatMessageRow(message: IChatMessage, imageGetter: MumbleImageGetter
                 view.text = renderChatHtml(body, imageGetter)
             },
         )
-        Text(time, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(time, style = MaterialTheme.typography.labelSmall, color = ChatMeta)
     }
 }
 

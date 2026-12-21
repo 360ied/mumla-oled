@@ -55,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -322,7 +323,8 @@ fun App(
 @Composable
 private fun Drawer(connection: ConnectionUi, current: Screen, onSelect: (Screen) -> Unit) {
     val connected = connection is ConnectionUi.Connected
-    ModalDrawerSheet {
+    val chrome = LocalMumlaChrome.current
+    ModalDrawerSheet(drawerContainerColor = chrome.drawer, drawerContentColor = chrome.drawerContent) {
         Column(Modifier.verticalScroll(rememberScrollState())) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Image(painterResource(R.drawable.ic_launcher_foreground), null, Modifier.size(64.dp))
@@ -345,6 +347,13 @@ private fun Drawer(connection: ConnectionUi, current: Screen, onSelect: (Screen)
                     selected = screen == current,
                     onClick = { if (enabled) onSelect(screen) },
                     modifier = Modifier.padding(horizontal = 12.dp),
+                    colors = NavigationDrawerItemDefaults.colors(
+                        selectedContainerColor = chrome.drawerContent.copy(alpha = 0.14f),
+                        selectedIconColor = chrome.drawerContent,
+                        selectedTextColor = chrome.drawerContent,
+                        unselectedIconColor = chrome.drawerContent.copy(alpha = if (enabled) 1f else 0.33f),
+                        unselectedTextColor = chrome.drawerContent.copy(alpha = if (enabled) 1f else 0.33f),
+                    ),
                 )
             }
             if (connected) {
@@ -367,7 +376,7 @@ private fun DrawerHeader(text: String) {
         text,
         Modifier.padding(start = 28.dp, top = 16.dp, bottom = 8.dp),
         style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
+        color = LocalMumlaChrome.current.drawerContent,
     )
 }
 
