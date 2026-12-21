@@ -61,8 +61,10 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
@@ -207,11 +209,17 @@ fun UnderlinedField(
 
 /** A popup menu: 2dp corners like the cards, on the chrome menu surface and edge. */
 @Composable
-fun MumlaMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun MumlaMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    offset: DpOffset = DpOffset.Zero,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val chrome = LocalMumlaChrome.current
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
+        offset = offset,
         shape = RoundedCornerShape(2.dp),
         containerColor = chrome.menu,
         border = chrome.menuBorder?.let { BorderStroke(1.dp, it) },
@@ -222,11 +230,16 @@ fun MumlaMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composa
 /** How a [MumlaMenuItem] shows its state, always at the trailing edge. */
 enum class MenuMark { NONE, CHECK, RADIO, SUBMENU }
 
-/** A popup menu row: the old popup's 16sp regular text, its checkbox, radio, or submenu arrow at the end. */
+/** The app's own base text at 16sp: regular, no letter spacing, natural line height. */
+private val MenuText = TextStyle(fontSize = 16.sp)
+
+/** A popup menu row: [MenuText], its checkbox, radio, or submenu arrow at the end. */
 @Composable
 fun MumlaMenuItem(text: String, mark: MenuMark = MenuMark.NONE, checked: Boolean = false, onClick: () -> Unit) {
     DropdownMenuItem(
-        text = { Text(text, fontSize = 16.sp) },
+        // An explicit style, not a size override: the menu item would otherwise
+        // inherit labelLarge's medium weight, letter spacing, and fixed line height.
+        text = { Text(text, style = MenuText) },
         onClick = onClick,
         trailingIcon = when (mark) {
             MenuMark.NONE -> null

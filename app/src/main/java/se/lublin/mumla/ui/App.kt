@@ -80,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -459,7 +460,9 @@ private fun Overflow(
         inputMethods = false
     }
     IconButton(onClick = { open = true }) { Icon(Icons.Default.MoreVert, null) }
-    MumlaMenu(open, onDismissRequest = { close() }) {
+    // Like the old toolbar popup, open over the toolbar instead of below it,
+    // which would cut through the pager strip. Compose keeps it 48dp from the top.
+    MumlaMenu(open, onDismissRequest = { close() }, offset = DpOffset(0.dp, (-48).dp)) {
         if (inputMethods) {
             for ((value, label) in listOf(
                 Settings.ARRAY_INPUT_METHOD_VOICE to R.string.inputMethodVoice,
