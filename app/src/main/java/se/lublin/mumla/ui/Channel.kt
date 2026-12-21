@@ -39,10 +39,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -68,18 +66,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.VolumeOff
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.outlined.DoubleArrow
-import androidx.compose.material.icons.outlined.Headphones
-import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.Mic
-import androidx.compose.material.icons.outlined.MicOff
-import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -113,6 +101,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -295,13 +284,13 @@ fun ChannelActions(listVm: ChannelListViewModel) {
     if (!state.connected || self == null) return
     IconButton(onClick = { listVm.toggleSelfMute() }) {
         Icon(
-            if (self.selfMuted) Icons.Outlined.MicOff else Icons.Outlined.Mic,
+            painterResource(if (self.selfMuted) R.drawable.ic_action_microphone_muted else R.drawable.ic_action_microphone),
             stringResource(R.string.mute),
         )
     }
     IconButton(onClick = { listVm.toggleSelfDeafen() }) {
         Icon(
-            if (self.selfDeafened) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
+            painterResource(if (self.selfDeafened) R.drawable.ic_action_audio_muted else R.drawable.ic_action_audio),
             stringResource(R.string.deafen),
         )
     }
@@ -551,11 +540,7 @@ private fun ChannelRowView(
         IconButton(onClick = onToggle, enabled = row.hasChildren) {
             if (row.hasChildren) {
                 Icon(
-                    if (row.expanded) {
-                        Icons.Outlined.KeyboardArrowDown
-                    } else {
-                        Icons.AutoMirrored.Outlined.KeyboardArrowRight
-                    },
+                    painterResource(if (row.expanded) R.drawable.ic_action_expanded else R.drawable.ic_action_collapsed),
                     null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -571,7 +556,7 @@ private fun ChannelRowView(
         )
         if (row.listening) {
             Icon(
-                Icons.Outlined.Headphones,
+                painterResource(R.drawable.ic_action_headphones),
                 null,
                 Modifier.size(20.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -587,14 +572,18 @@ private fun ChannelRowView(
         }
         IconButton(onClick = { vm.joinChannel(channel.id) }) {
             Icon(
-                Icons.Outlined.DoubleArrow,
+                painterResource(R.drawable.ic_action_move),
                 stringResource(R.string.channel_join),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         Box {
             IconButton(onClick = { menu = true }) {
-                Icon(Icons.Outlined.MoreVert, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(
+                    painterResource(R.drawable.ic_more_vert_black_24dp),
+                    null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (menu) ChannelMenu(channel.id, vm, onDialog) { menu = false }
         }
@@ -628,7 +617,11 @@ private fun UserRowView(
         )
         Box {
             IconButton(onClick = { menu = true }) {
-                Icon(Icons.Outlined.MoreVert, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(
+                    painterResource(R.drawable.ic_more_vert_black_24dp),
+                    null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (menu) UserMenu(user.session, vm, onDialog) { menu = false }
         }
@@ -636,39 +629,31 @@ private fun UserRowView(
 }
 
 private val ChatMeta = Color(0xFF999999)
-private val TalkOn = Color(0xFFCC0000)
-private val TalkOff = Color(0xFF666666)
-private val Suppressed = Color(0xFF669900)
-private val ServerMuted = Color(0xFF0099CC)
 
 @Composable
 private fun TalkStateIcon(user: UserInfo, talkState: TalkState, avatars: AvatarCache) {
     val talking = talkState == TalkState.TALKING ||
         talkState == TalkState.SHOUTING ||
         talkState == TalkState.WHISPERING
-    val (color, icon) = when {
-        user.selfDeafened -> TalkOff to Icons.AutoMirrored.Outlined.VolumeOff
-        user.deafened -> ServerMuted to Icons.AutoMirrored.Outlined.VolumeOff
-        user.selfMuted -> TalkOff to Icons.Outlined.MicOff
-        user.muted -> ServerMuted to Icons.Outlined.MicOff
-        user.suppressed -> Suppressed to Icons.Outlined.MicOff
-        talking -> TalkOn to Icons.Outlined.Mic
-        else -> null to null
+    val modifier = Modifier.size(32.dp)
+    val res = when {
+        user.selfDeafened -> R.drawable.outline_circle_deafened
+        user.deafened -> R.drawable.outline_circle_server_deafened
+        user.selfMuted -> R.drawable.outline_circle_muted
+        user.muted -> R.drawable.outline_circle_server_muted
+        user.suppressed -> R.drawable.outline_circle_suppressed
+        talking -> R.drawable.outline_circle_talking_on
+        else -> null
     }
-    val modifier = Modifier.size(32.dp).clip(CircleShape)
-    if (color != null && icon != null) {
-        Box(modifier.background(color), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
-        }
+    if (res != null) {
+        Image(painterResource(res), null, modifier)
         return
     }
     val avatar = avatars.get(user.session, user.textureCacheKey(), user.texture?.toByteArray())
     if (avatar != null) {
-        Image(avatar.asImageBitmap(), null, modifier)
+        Image(avatar.asImageBitmap(), null, modifier.clip(CircleShape))
     } else {
-        Box(modifier.border(BorderStroke(1.dp, TalkOff), CircleShape), contentAlignment = Alignment.Center) {
-            Icon(Icons.Outlined.Mic, null, tint = TalkOff, modifier = Modifier.size(18.dp))
-        }
+        Image(painterResource(R.drawable.outline_circle_talking_off), null, modifier)
     }
 }
 
@@ -996,7 +981,9 @@ private fun ChatPane(vm: ChatViewModel) {
 /** Top-bar action of the chat: clear the log. */
 @Composable
 fun ChatActions(vm: ChatViewModel) {
-    IconButton(onClick = { vm.clear() }) { Icon(Icons.Default.Delete, stringResource(R.string.clearChat)) }
+    IconButton(onClick = { vm.clear() }) {
+        Icon(painterResource(R.drawable.ic_action_trash), stringResource(R.string.clearChat))
+    }
 }
 
 @Composable
