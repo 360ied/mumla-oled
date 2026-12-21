@@ -51,8 +51,12 @@ import se.lublin.humla.client.ClientState
 import se.lublin.humla.client.ConnectTarget
 import se.lublin.humla.client.LocalFactsStore
 import se.lublin.humla.model.Server
+import se.lublin.humla.net.Connection
+import se.lublin.humla.net.Connector
 import se.lublin.humla.route.RoutePreferences
 import se.lublin.humla.state.SessionEvent
+import se.lublin.humla.voice.EngineNative
+import se.lublin.humla.voice.NativeVoiceEngine
 import se.lublin.humla.voice.VoiceSettings
 import se.lublin.humla.voice.VoiceSettingsMapper
 import se.lublin.mumla.app.ConnectTargets
@@ -73,7 +77,6 @@ import se.lublin.mumla.feature.TextToSpeechFeature
 import se.lublin.mumla.feature.handleTalkKey
 import se.lublin.mumla.service.ConnectionService
 import se.lublin.mumla.service.NotificationActionReceiver
-import java.time.Clock
 
 /**
  * Composition root: one instance of every application-scoped object, built
@@ -87,7 +90,8 @@ import java.time.Clock
  */
 open class AppContainer(
     private val context: Context,
-    val runtimeEdges: HumlaRuntime.Edges = HumlaRuntime.Edges.production(),
+    private val engineFactory: (NativeVoiceEngine.Listener) -> EngineNative = { NativeVoiceEngine(it) },
+    val connector: Connector = Connection.connector,
     /**
      * Test seam for [appScope]: a paused dispatcher makes the connect-path
      * service waiter deterministic. Production uses Dispatchers.Default.
@@ -140,16 +144,14 @@ open class AppContainer(
         .runningFold(initialRoutePreferences) { _, snapshot -> snapshot.toRoutePreferences() }
         .stateIn(appScope, SharingStarted.Eagerly, initialRoutePreferences)
 
-    open val runtime: HumlaRuntime = HumlaRuntime.create(
+    open val runtime = HumlaRuntime(
         context = context,
         scope = appScope,
-        inputs = HumlaRuntime.Inputs(
-            voiceSettings = voiceSettings,
-            routePreferences = routePreferences,
-            localFacts = localFactsStore,
-            clock = Clock.systemUTC(),
-        ),
-        edges = runtimeEdges,
+        voiceSettings = voiceSettings,
+        routePreferences = routePreferences,
+        localFacts = localFactsStore,
+        engineFactory = engineFactory,
+        connector = connector,
     )
 
     /** One current-value snapshot flow, shared by every feature. */

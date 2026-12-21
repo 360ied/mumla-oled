@@ -40,7 +40,6 @@ import org.robolectric.Shadows
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowPowerManager
-import se.lublin.humla.HumlaRuntime
 import se.lublin.humla.client.ClientError
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.client.FakeConnector
@@ -84,11 +83,9 @@ class AppContainerLifecycleTest {
         override fun createContainer(): AppContainer =
             AppContainer(
                 this,
-                HumlaRuntime.Edges(
-                    engineFactory = { FakeEngineNative() },
-                    connector = FakeConnector(),
-                ),
-                waiterDispatcher,
+                engineFactory = { FakeEngineNative() },
+                connector = FakeConnector(),
+                appScopeDispatcher = waiterDispatcher,
             )
     }
 
@@ -130,7 +127,7 @@ class AppContainerLifecycleTest {
 
     private fun idle() = Shadows.shadowOf(Looper.getMainLooper()).idle()
 
-    private fun factory(): FakeConnector = container().runtimeEdges.connector as FakeConnector
+    private fun factory(): FakeConnector = container().connector as FakeConnector
 
     private fun newTransport(): FakeWire = FakeWire().also {
         synchronized(factory().wires) { factory().wires.addLast(it) }
