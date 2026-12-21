@@ -42,6 +42,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -247,5 +248,24 @@ fun MumlaMenuItem(text: String, mark: MenuMark = MenuMark.NONE, checked: Boolean
             MenuMark.RADIO -> ({ RadioButton(checked, null) })
             MenuMark.SUBMENU -> ({ Icon(Icons.AutoMirrored.Filled.ArrowRight, null) })
         },
+    )
+}
+
+/**
+ * A busy dialog: [message] as ordinary dialog body text over a thin
+ * indeterminate bar, like the old dialog_progress. A headline-sized title
+ * for a one-line status dwarfed the toolbar and wrapped.
+ */
+@Composable
+fun ProgressDialog(message: String, onDismissRequest: () -> Unit = {}) {
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        text = {
+            Column {
+                Text(message)
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 16.dp))
+            }
+        },
+        confirmButton = {},
     )
 }

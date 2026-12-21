@@ -44,7 +44,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -321,12 +320,7 @@ fun App(
         )
     }
     if (app.generating) {
-        AlertDialog(
-            onDismissRequest = {},
-            title = { Text(stringResource(R.string.generateCertProgress)) },
-            text = { CircularProgressIndicator() },
-            confirmButton = {},
-        )
+        ProgressDialog(stringResource(R.string.generateCertProgress))
     }
     ConnectionDialogs(main, connection)
     TrustDialog(main)
@@ -507,15 +501,12 @@ private fun ConnectionDialogs(main: MainViewModel, connection: ConnectionUi) {
     val context = LocalContext.current
     val error by main.connectionError.collectAsStateWithLifecycle()
     when {
-        connection is ConnectionUi.Connecting -> AlertDialog(
-            onDismissRequest = {
-                main.disconnect()
-                Toast.makeText(context, R.string.cancelled, Toast.LENGTH_SHORT).show()
-            },
-            title = { Text(stringResource(R.string.connecting_to_server, connection.host ?: "")) },
-            text = { CircularProgressIndicator() },
-            confirmButton = {},
-        )
+        connection is ConnectionUi.Connecting -> ProgressDialog(
+            stringResource(R.string.connecting_to_server, connection.host ?: ""),
+        ) {
+            main.disconnect()
+            Toast.makeText(context, R.string.cancelled, Toast.LENGTH_SHORT).show()
+        }
         connection is ConnectionUi.Reconnecting && error != null -> {
             var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
             LaunchedEffect(connection.retryAtMillis) {

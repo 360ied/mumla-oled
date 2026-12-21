@@ -40,7 +40,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -62,9 +61,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.nativeKeyCode
 import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringArrayResource
@@ -582,12 +581,7 @@ private fun AuthenticationPage(container: AppContainer, s: PrefSnapshot) {
 
     when (val d = dialog) {
         null -> Unit
-        AuthDialog.Generating -> AlertDialog(
-            onDismissRequest = {},
-            title = { Text(stringResource(R.string.generateCertProgress)) },
-            text = { CircularProgressIndicator() },
-            confirmButton = {},
-        )
+        AuthDialog.Generating -> ProgressDialog(stringResource(R.string.generateCertProgress))
         is AuthDialog.Generated -> AlertDialog(
             onDismissRequest = { dialog = null },
             text = { Text(stringResource(R.string.generateCertSuccess, d.name)) },
