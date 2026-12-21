@@ -61,7 +61,6 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -223,11 +222,11 @@ fun MumlaMenu(expanded: Boolean, onDismissRequest: () -> Unit, content: @Composa
 /** How a [MumlaMenuItem] shows its state, always at the trailing edge. */
 enum class MenuMark { NONE, CHECK, RADIO, SUBMENU }
 
-/** A popup menu row: 16sp light text like the drawer, its checkbox, radio, or submenu arrow at the end. */
+/** A popup menu row: the old popup's 16sp regular text, its checkbox, radio, or submenu arrow at the end. */
 @Composable
 fun MumlaMenuItem(text: String, mark: MenuMark = MenuMark.NONE, checked: Boolean = false, onClick: () -> Unit) {
     DropdownMenuItem(
-        text = { Text(text, fontSize = 16.sp, fontWeight = FontWeight.Light) },
+        text = { Text(text, fontSize = 16.sp) },
         onClick = onClick,
         trailingIcon = when (mark) {
             MenuMark.NONE -> null
