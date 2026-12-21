@@ -37,7 +37,6 @@ import org.minidns.dnsserverlookup.android21.AndroidUsingLinkProperties
 import org.minidns.hla.ResolverApi
 import se.lublin.humla.audio.AndroidAudioPlatform
 import se.lublin.humla.audio.BluetoothScoManager
-import se.lublin.humla.audio.ScoLink
 import se.lublin.humla.client.Call
 import se.lublin.humla.client.LocalFactsStore
 import se.lublin.humla.net.Connection
@@ -157,19 +156,8 @@ class HumlaRuntime(
         }
     }
 
-    // SCO callbacks arrive on the call thread after construction, so the
-    // listener can reach routeControl.
     private fun createSco(): BluetoothScoManager? = try {
-        BluetoothScoManager(
-            appContext,
-            object : ScoLink.Listener {
-                override fun onScoConnected() = routeControl.scoListener.onScoConnected()
-                override fun onScoDisconnected() = routeControl.scoListener.onScoDisconnected()
-                override fun onScoFailed(reason: String?) = routeControl.scoListener.onScoFailed(reason)
-            },
-            callScope,
-            { r -> handler.post(r) },
-        )
+        BluetoothScoManager(appContext, callScope, { r -> handler.post(r) })
     } catch (e: Exception) {
         Log.w(TAG, "SCO: no AudioManager", e)
         null

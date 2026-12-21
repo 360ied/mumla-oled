@@ -23,7 +23,6 @@ import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.util.Log
-import androidx.annotation.VisibleForTesting
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -56,17 +55,24 @@ import java.util.concurrent.Executor
  * its claim, stranding the mode on later media switches — so this manager
  * only selects and releases the SCO route, never the mode.
  */
-class BluetoothScoManager : ScoLink {
+class BluetoothScoManager internal constructor(
+    context: Context,
+    // The call thread, as a scope for timers and an executor for the
+    // platform listener.
+    private val scoScope: CoroutineScope,
+    private val executor: Executor,
+    // Budgets default to production and are narrowed by the JVM tests.
+    private val connectTimeoutMs: Long = CONNECT_TIMEOUT_MS,
+    private val maxAttempts: Int = MAX_ATTEMPTS,
+) : ScoLink {
     companion object {
-        private val TAG = BluetoothScoManager::class.java.simpleName
+        private const val TAG = "BluetoothScoManager"
 
         /** Per-attempt budget for the link to report connected before retry/fail. */
         private const val CONNECT_TIMEOUT_MS = 8000L
 
         /** Total bring-up attempts (initial + one retry) before reporting failure. */
         private const val MAX_ATTEMPTS = 2
-
-        private enum class ScoState { IDLE, STARTING, ACTIVE }
 
         /** The grant is missing or was revoked mid-bring-up; surface a permission hint. */
         const val REASON_PERMISSION = "permission"
@@ -82,38 +88,18 @@ class BluetoothScoManager : ScoLink {
 
         /** Any other platform failure. */
         const val REASON_ERROR = "error"
-
-        /**
-         * Pure retry-budget decision for the connect-timeout path: another
-         * bring-up attempt remains while fewer than `maxAttempts` attempts
-         * have run. Refusal and no-device fail unconditionally in their
-         * callers — no budget branch exists to drift. (Stack-error
-         * failures go straight to `fail()` with no retry.)
-         * Visible for the JVM truth-table test; not part of the production API.
-         */
-        @VisibleForTesting
-        @JvmStatic
-        fun shouldRetryBringUp(attempts: Int, maxAttempts: Int): Boolean {
-            return attempts in 0 until maxAttempts
-        }
     }
 
-    private val context: Context
-    private val audioManager: AudioManager
-    private val listener: ScoLink.Listener
+    private enum class ScoState { IDLE, STARTING, ACTIVE }
 
-    // The call thread, as a scope for timers and an executor for the
-    // platform listener.
-    private val scoScope: CoroutineScope
-    private val executor: Executor
+    override var listener: ScoLink.Listener? = null
+
+    private val context: Context = context.applicationContext
+    private val audioManager: AudioManager = checkNotNull(context.getSystemService(AudioManager::class.java))
+
     // onConnectTimeout re-checks state, so a missed cancel only orphans a
     // harmless no-op timer.
     private var timeoutJob: Job? = null
-
-    // Injected budgets (ODD-23): production uses the static defaults above;
-    // a future device harness can narrow the timeout without touching the machine.
-    private val connectTimeoutMs: Long
-    private val maxAttempts: Int
 
     // Plain fields: confined to the call thread (see class note).
     private var state = ScoState.IDLE
@@ -122,33 +108,6 @@ class BluetoothScoManager : ScoLink {
     private var routeHeld = false
 
     private var deviceListener: AudioManager.OnCommunicationDeviceChangedListener? = null
-
-    // Budgets default to production and are narrowed by the JVM tests.
-    internal constructor(
-        context: Context?,
-        listener: ScoLink.Listener?,
-        scope: CoroutineScope,
-        executor: Executor,
-        connectTimeoutMs: Long = CONNECT_TIMEOUT_MS,
-        maxAttempts: Int = MAX_ATTEMPTS
-    ) {
-        // Nullability is explicit but the fail-fast contract is Java-identical:
-        // Objects.requireNonNull returns its input type, so the Elvis throw
-        // below is what actually narrows to non-null. Messages name the
-        // contract (not just the value) for readable NPE reports.
-        val ctx = context ?: throw NullPointerException("BluetoothScoManager context must not be null")
-        val lis = listener ?: throw NullPointerException("BluetoothScoManager listener must not be null")
-        require(connectTimeoutMs >= 0) { "connectTimeoutMs must be >= 0" }
-        require(maxAttempts >= 1) { "maxAttempts must be >= 1" }
-        this.context = ctx.applicationContext
-        this.listener = lis
-        this.scoScope = scope
-        this.executor = executor
-        this.connectTimeoutMs = connectTimeoutMs
-        this.maxAttempts = maxAttempts
-        val audioService = ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager?
-        this.audioManager = audioService ?: throw NullPointerException("AudioManager")
-    }
 
     /**
      * Begins SCO bring-up. No-op while starting or active. Every failure —
@@ -196,14 +155,10 @@ class BluetoothScoManager : ScoLink {
     }
 
     /** True when no bring-up is in progress and no link is up. */
-    override fun isIdle(): Boolean {
-        return state == ScoState.IDLE
-    }
+    override fun isIdle(): Boolean = state == ScoState.IDLE
 
     /** True only once the link has reported connected and not since dropped. */
-    override fun isActive(): Boolean {
-        return state == ScoState.ACTIVE
-    }
+    override fun isActive(): Boolean = state == ScoState.ACTIVE
 
     // Bring-up runs to completion on the call thread: nothing else runs
     // between its IPC steps (platform events and the controller's callbacks
@@ -286,22 +241,11 @@ class BluetoothScoManager : ScoLink {
         false
     }
 
-    // Null-element guard stays despite the @NonNull element type: an OEM
-    // HAL may return nulls, which must stay fail-closed, not warn away.
-    @Suppress("SENSELESS_COMPARISON")
+    // The framework annotates the list @NonNull, but an OEM HAL may return a
+    // null list or null entries; both stay fail-closed.
     private fun findScoDevice(): AudioDeviceInfo? {
-        // Explicitly nullable: the framework annotates this @NonNull, but a
-        // null return from an OEM HAL must stay fail-closed, not warn away.
-        val devices: List<AudioDeviceInfo>? = audioManager.availableCommunicationDevices
-        if (devices == null) {
-            return null
-        }
-        for (device in devices) {
-            if (device != null && device.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO) {
-                return device
-            }
-        }
-        return null
+        val devices: List<AudioDeviceInfo?>? = audioManager.availableCommunicationDevices
+        return devices?.firstOrNull { it?.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO }
     }
 
     /**
@@ -341,7 +285,7 @@ class BluetoothScoManager : ScoLink {
         if (state != ScoState.STARTING || epoch != generation) {
             return
         }
-        if (!shouldRetryBringUp(attempts, maxAttempts)) {
+        if (attempts >= maxAttempts) {
             fail(REASON_TIMEOUT)
             return
         }
@@ -365,7 +309,7 @@ class BluetoothScoManager : ScoLink {
         // Direct call after the flip preserves connected-then-callback
         // ordering; the controller re-posts it to its own scope.
         try {
-            listener.onScoConnected()
+            listener?.onScoConnected()
         } catch (e: Exception) {
             Log.w(TAG, "SCO connected listener threw", e)
         }
@@ -382,7 +326,7 @@ class BluetoothScoManager : ScoLink {
         Log.i(TAG, "Bluetooth SCO disconnected")
         // Direct call after the flip; see setActive.
         try {
-            listener.onScoDisconnected()
+            listener?.onScoDisconnected()
         } catch (e: Exception) {
             Log.w(TAG, "SCO disconnected listener threw", e)
         }
@@ -405,7 +349,7 @@ class BluetoothScoManager : ScoLink {
         scoScope.launch {
             if (generationCopy == generation) {
                 try {
-                    listener.onScoFailed(reason)
+                    listener?.onScoFailed(reason)
                 } catch (e: Exception) {
                     Log.w(TAG, "SCO failure listener threw", e)
                 }

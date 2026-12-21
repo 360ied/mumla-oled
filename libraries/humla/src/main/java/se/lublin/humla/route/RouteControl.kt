@@ -99,6 +99,10 @@ internal class RouteControl(
         override fun onScoFailed(reason: String?) = post { handleScoFailed(reason) }
     }
 
+    init {
+        sco?.listener = scoListener
+    }
+
     // Posted, never inline: a link callback can fire inside our own start().
     private fun post(block: () -> Unit) {
         scope.launch { block() }

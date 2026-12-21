@@ -24,11 +24,12 @@ package se.lublin.humla.audio
  * delivers its listener callbacks there.
  *
  * The production implementation is [BluetoothScoManager]; controller
- * tests use trivial fakes. Instance-method-for-instance-method with the manager's
- * public SCO surface (the manager additionally exposes REASON_*, retry policy,
- * and constructors) so the in-place substitution is mechanical.
+ * tests use trivial fakes.
  */
-internal interface ScoLink {
+interface ScoLink {
+    /** Set by the route controller that owns the link; see [Listener]. */
+    var listener: Listener?
+
     /** Begins SCO bring-up; no-op while starting or active. */
     fun start()
 
@@ -65,8 +66,8 @@ internal interface ScoLink {
 
     /**
      * Link callbacks, delivered on the call thread, each after the state
-     * flip it reports (see [isActive]). The route controller supplies the
-     * listener when it builds the link, so nothing outside it holds one.
+     * flip it reports (see [isActive]). The route controller attaches itself
+     * as the listener, so nothing outside it holds one.
      * Callbacks must not throw: a [RuntimeException] is logged and contained,
      * but an [Error] still propagates.
      */
