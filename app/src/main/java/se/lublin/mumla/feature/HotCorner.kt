@@ -38,6 +38,8 @@ import kotlinx.coroutines.launch
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.voice.TalkActivity
 import se.lublin.mumla.PrefSnapshot
+import se.lublin.mumla.isPushToTalk
+import se.lublin.mumla.hotCornerGravity
 import se.lublin.mumla.R
 import se.lublin.mumla.TalkKeyEvent
 

@@ -81,7 +81,7 @@ class MumlaActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         MumlaApplication.applyTheme(this)
         super.onCreate(savedInstanceState)
-        val settings = container.settings
+        val settings = container.settingsRepository
         val saved = savedInstanceState?.getStringArray(STATE_SCREENS)?.mapNotNull { name ->
             Screen.entries.firstOrNull { it.name == name }
         }
@@ -104,9 +104,9 @@ class MumlaActivity : AppCompatActivity() {
             app.firstRun = savedInstanceState.getBoolean(STATE_FIRST_RUN)
         } else {
             handleViewIntent(intent)
-            if (settings.isFirstRun) {
-                if (settings.isUsingCertificate) {
-                    settings.isFirstRun = false
+            if (settings.current.firstRun) {
+                if (settings.current.certificateId >= 0) {
+                    settings.edit { it.copy(firstRun = false) }
                 } else {
                     app.firstRun = true
                 }
@@ -127,7 +127,7 @@ class MumlaActivity : AppCompatActivity() {
                     onGenerateFirstCertificate = ::generateFirstCertificate,
                     onFirstRunDismissed = {
                         app.firstRun = false
-                        settings.isFirstRun = false
+                        settings.edit { it.copy(firstRun = false) }
                     },
                 )
             }
@@ -212,7 +212,7 @@ class MumlaActivity : AppCompatActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (Settings.isPttKeyBound(container.settings.pushToTalkKey, keyCode)) {
+        if (Settings.isPttKeyBound(container.settingsRepository.current.talkKey, keyCode)) {
             viewModel.talkKeyDown()
             return true
         }
@@ -220,7 +220,7 @@ class MumlaActivity : AppCompatActivity() {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
-        if (Settings.isPttKeyBound(container.settings.pushToTalkKey, keyCode)) {
+        if (Settings.isPttKeyBound(container.settingsRepository.current.talkKey, keyCode)) {
             viewModel.talkKeyUp()
             return true
         }
@@ -233,9 +233,9 @@ class MumlaActivity : AppCompatActivity() {
     }
 
     private fun generateFirstCertificate() {
-        val settings = container.settings
+        val settings = container.settingsRepository
         app.firstRun = false
-        settings.isFirstRun = false
+        settings.edit { it.copy(firstRun = false) }
         app.generating = true
         val appContext = applicationContext
         container.appScope.launch {
@@ -243,7 +243,7 @@ class MumlaActivity : AppCompatActivity() {
             withContext(Dispatchers.Main.immediate) {
                 app.generating = false
                 if (result != null) {
-                    settings.defaultCertificateId = result.id
+                    settings.edit { it.copy(certificateId = result.id) }
                 } else if (!isFinishing && !isDestroyed) {
                     Toast.makeText(this@MumlaActivity, R.string.generateCertFailure, Toast.LENGTH_SHORT).show()
                 }
@@ -278,8 +278,7 @@ class MumlaActivity : AppCompatActivity() {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.RECORD_AUDIO), PERMISSIONS_REQUEST_RECORD_AUDIO)
             return
         }
-        val settings = container.settings
-        if (settings.isBluetoothHeadset && !granted(Manifest.permission.BLUETOOTH_CONNECT)) {
+        if (container.settingsRepository.current.bluetoothHeadset && !granted(Manifest.permission.BLUETOOTH_CONNECT)) {
             if (!mPermBluetoothAsked) {
                 // The asked-flag, not the rationale, tells first use from
                 // permanent denial.
@@ -327,7 +326,7 @@ class MumlaActivity : AppCompatActivity() {
     private fun toast(res: Int, length: Int) = Toast.makeText(this, res, length).show()
 
     private fun revertBluetooth() {
-        container.settings.isBluetoothHeadset = false
+        container.settingsRepository.edit { it.copy(bluetoothHeadset = false) }
         toast(R.string.grant_perm_bluetooth, Toast.LENGTH_LONG)
     }
 

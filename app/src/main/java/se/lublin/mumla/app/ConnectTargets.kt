@@ -29,7 +29,7 @@ import se.lublin.humla.client.TrustStoreRef
 import se.lublin.humla.model.Server
 import se.lublin.mumla.BuildConfig
 import se.lublin.mumla.R
-import se.lublin.mumla.Settings
+import se.lublin.mumla.PrefSnapshot
 import se.lublin.mumla.db.MumlaRoomDatabase
 import se.lublin.mumla.util.MumlaTrustStore
 
@@ -48,7 +48,7 @@ object ConnectTargets {
     suspend fun build(
         context: Context,
         database: MumlaRoomDatabase,
-        settings: Settings,
+        settings: PrefSnapshot,
         server: Server,
     ): ConnectTarget? {
         val saved = if (server.isSaved()) {
@@ -58,8 +58,8 @@ object ConnectTargets {
         }
         val host = saved?.host ?: return null
         val accessTokens = database.getAccessTokens(saved.id)
-        val certificate = if (settings.isUsingCertificate) {
-            val certificateId = settings.defaultCertificate
+        val certificateId = settings.certificateId
+        val certificate = if (certificateId >= 0) {
             database.getCertificateData(certificateId)?.let { data ->
                 data to database.getCertificatePassword(certificateId)
             }
@@ -91,7 +91,7 @@ object ConnectTargets {
                 ClientCertificate(ByteString.copyFrom(data), password)
             },
             trustStore = trustStore,
-            forceTcp = settings.isTcpForced,
+            forceTcp = settings.forceTcp,
             clientName = context.getString(R.string.app_name) + " " + BuildConfig.VERSION_NAME,
             accessTokens = accessTokens.toPersistentList(),
         )

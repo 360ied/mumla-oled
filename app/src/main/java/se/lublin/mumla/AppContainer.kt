@@ -112,11 +112,9 @@ open class AppContainer(
 
     open val settingsRepository = SettingsRepository(settingsStore, appScope, startupPreferences)
 
-    open val settings = Settings(settingsRepository)
-
     open val database: MumlaRoomDatabase = MumlaRoomDatabase.create(context)
 
-    open val localFactsStore: LocalFactsStore = AppLocalFactsStore(database, settings)
+    open val localFactsStore: LocalFactsStore = AppLocalFactsStore(database, settingsRepository)
 
     /** Chat-line and deny-reason strings, built over the app's resources. */
     open val chatFormatter = ChatEventFormatter(context)
@@ -201,7 +199,7 @@ open class AppContainer(
             NotificationActionReceiver.ACTION_CANCEL_RECONNECT -> call.cancelReconnect()
             ConnectionNotification.ACTION_MEDIA_KEY_MUTE -> {
                 val muted = toggleSelfMute()
-                if (muted != null && settings.isMediaKeyMuteTtsEnabled) {
+                if (muted != null && settingsRepository.current.mediaKeyMuteTts) {
                     tts.speak(context.getString(if (muted) R.string.tts_muted else R.string.tts_unmuted))
                 }
             }
@@ -215,7 +213,7 @@ open class AppContainer(
 
     open val overlay = Overlay(
         context, runtime.call.state, runtime.sessionState, runtime.talkActivity, configuration,
-        settingsSnapshot, settings,
+        settingsSnapshot, settingsRepository,
     )
 
     open val connectionNotification = ConnectionNotification(
@@ -250,7 +248,7 @@ open class AppContainer(
             context, runtime.call.state, settingsSnapshot, call::setPtt, call::togglePtt,
         ).start(main)
         Notices(context, runtime.call.state, runtime.routeEvents, settingsSnapshot) {
-            settings.isBluetoothHeadset = false
+            settingsRepository.edit { it.copy(bluetoothHeadset = false) }
         }.start(main)
         AvatarRequestsFeature(runtime.sessionState, call::requestTexture).start(main)
     }
@@ -267,7 +265,7 @@ open class AppContainer(
     /** Builds the target off the main thread, then runs [connect]. */
     open fun connect(server: Server) {
         appScope.launch {
-            val target = ConnectTargets.build(context, database, settings, server)
+            val target = ConnectTargets.build(context, database, settingsRepository.current, server)
                 ?: return@launch
             connect(target)
         }

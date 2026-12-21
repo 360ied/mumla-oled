@@ -213,7 +213,7 @@ class AppContainerLifecycleTest {
     @Test fun rejectedVoiceSettingsKeepThePreviousValueAndTheFlowAlive(): Unit = runBlocking {
         val container = container()
         val before = container.voiceSettings.value
-        container.settingsRepository.updateTyped { it.inputBitrate = 0 }
+        container.settingsRepository.edit { it.copy(inputBitrate = 0) }
         withTimeout(WAIT_BUDGET_MS) {
             while (container.settingsRepository.state.value.snapshot.inputBitrate != 0) {
                 runWaiter()
@@ -227,7 +227,7 @@ class AppContainerLifecycleTest {
         assertEquals(before, container.voiceSettings.value)
         // A rejected snapshot must not kill the flow: a later valid write
         // still reaches voiceSettings without another container rebuild.
-        container.settingsRepository.updateTyped { it.inputBitrate = 48000 }
+        container.settingsRepository.edit { it.copy(inputBitrate = 48000) }
         withTimeout(WAIT_BUDGET_MS) {
             while (container.voiceSettings.value.targetBitrate != 48000) {
                 runWaiter()
@@ -483,7 +483,7 @@ class AppContainerLifecycleTest {
         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10))
         val before = container().connectionNotification.notification.value
         val showUserCount = container().settingsRepository.state.value.snapshot.showUserCount
-        container().settingsRepository.updateTyped { it.showUserCount = !showUserCount }
+        container().settingsRepository.edit { it.copy(showUserCount = !showUserCount) }
         withTimeout(WAIT_BUDGET_MS) {
             while (container().connectionNotification.notification.value === before) {
                 runWaiter()

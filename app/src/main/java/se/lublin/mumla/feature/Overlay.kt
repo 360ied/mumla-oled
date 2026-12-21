@@ -44,6 +44,7 @@ import se.lublin.humla.voice.TalkActivity
 import se.lublin.mumla.PrefSnapshot
 import se.lublin.mumla.R
 import se.lublin.mumla.Settings
+import se.lublin.mumla.SettingsRepository
 import se.lublin.mumla.app.MumlaApplication
 import se.lublin.mumla.channel.ChannelAdapter
 import se.lublin.mumla.service.OverlayLayout
@@ -62,7 +63,7 @@ class Overlay(
     private val talkActivity: StateFlow<TalkActivity>,
     private val configuration: StateFlow<Configuration>,
     private val settings: StateFlow<PrefSnapshot>,
-    private val prefs: Settings,
+    private val prefs: SettingsRepository,
 ) {
     private val windowManager by lazy { context.getSystemService(WindowManager::class.java) }
     private val params = WindowManager.LayoutParams(
@@ -82,9 +83,9 @@ class Overlay(
     fun setShown(show: Boolean) {
         if (show && !android.provider.Settings.canDrawOverlays(context)) {
             requestOverlayPermission(context)
-            prefs.isOverlayShown = false
+            prefs.edit { it.copy(overlayShown = false) }
         } else if (settings.value.overlayShown != show) {
-            prefs.isOverlayShown = show
+            prefs.edit { it.copy(overlayShown = show) }
         } else {
             refresh()
         }
@@ -157,7 +158,7 @@ class Overlay(
     private fun createView(): View {
         val created = View.inflate(overlayContext(context), R.layout.overlay, null)
         created.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            if (!isShown || prefs.isOverlayPinned) return@addOnLayoutChangeListener
+            if (!isShown || pinned()) return@addOnLayoutChangeListener
             if (created.width > 0 && created.height > 0 && clamp(created.width, created.height)) {
                 updateLayout()
             }
@@ -171,7 +172,7 @@ class Overlay(
         (created as OverlayLayout).setOnDispatchTouchEventListener(
             object : OverlayLayout.OnDispatchTouchEventListener {
                 override fun onDispatchTouchEvent(event: MotionEvent): Boolean {
-                    if (prefs.isOverlayPinned) return false
+                    if (pinned()) return false
                     when (event.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
                             startParamX = params.x
@@ -197,7 +198,9 @@ class Overlay(
                         }
                         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) {
                             dragging = false
-                            prefs.setOverlayPosition(params.x, params.y)
+                            val x = params.x
+                            val y = params.y
+                            prefs.edit { it.copy(overlayPosX = x, overlayPosY = y) }
                             return true
                         }
                     }
@@ -221,22 +224,21 @@ class Overlay(
 
     private fun applyLayoutParameters() {
         val dm = context.resources.displayMetrics
-        // One snapshot: pin, gravity and placement must agree.
-        val layout = prefs.overlayLayout()
-        if (layout.pinned) {
+        val placement = prefs.current.overlayPlacement
+        if (Settings.isPinnedPlacement(placement)) {
             params.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            params.gravity = layout.gravity
+            params.gravity = Settings.gravityForPlacement(placement)
             // Ignoring visibility bakes hidden bars into the margins, so the
             // HUD never slides under a transient system bar.
             val insets = windowManager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
                 WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout(),
             )
-            val left = layout.placement == Settings.OVERLAY_PLACEMENT_TOP_LEFT ||
-                layout.placement == Settings.OVERLAY_PLACEMENT_BOTTOM_LEFT
+            val left = placement == Settings.OVERLAY_PLACEMENT_TOP_LEFT ||
+                placement == Settings.OVERLAY_PLACEMENT_BOTTOM_LEFT
             params.x = resolveSideMarginPx(maxOf(0, if (left) insets.left else insets.right), dm.density)
-            val top = layout.placement == Settings.OVERLAY_PLACEMENT_TOP_LEFT ||
-                layout.placement == Settings.OVERLAY_PLACEMENT_TOP_RIGHT
+            val top = placement == Settings.OVERLAY_PLACEMENT_TOP_LEFT ||
+                placement == Settings.OVERLAY_PLACEMENT_TOP_RIGHT
             params.y = if (top) {
                 resolveEdgeMarginPx(maxOf(0, insets.top), barHeight("status_bar_height"), DEFAULT_TOP_MARGIN_DP, dm.density)
             } else {
@@ -247,11 +249,13 @@ class Overlay(
         } else {
             params.flags = UNPINNED_FLAGS
             params.gravity = Gravity.TOP or Gravity.LEFT
-            params.x = prefs.getOverlayPosX((DEFAULT_POS_X_DP * dm.density).toInt())
-            params.y = prefs.getOverlayPosY((DEFAULT_POS_Y_DP * dm.density).toInt())
+            params.x = prefs.current.overlayPosX ?: (DEFAULT_POS_X_DP * dm.density).toInt()
+            params.y = prefs.current.overlayPosY ?: (DEFAULT_POS_Y_DP * dm.density).toInt()
             clamp((ESTIMATED_WIDTH_DP * dm.density).toInt(), (ESTIMATED_HEIGHT_DP * dm.density).toInt())
         }
     }
+
+    private fun pinned() = Settings.isPinnedPlacement(prefs.current.overlayPlacement)
 
     private fun barHeight(name: String): Int {
         val id = context.resources.getIdentifier(name, "dimen", "android")

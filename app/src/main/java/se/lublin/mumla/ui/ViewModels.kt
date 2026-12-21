@@ -60,7 +60,7 @@ fun AppContainer.channelViewModel() = ChannelViewModel(
     clientState = runtime.call.state,
     sessionState = runtime.sessionState,
     talkActivity = runtime.talkActivity,
-    settings = settingsRepository.snapshot,
+    settings = settingsSnapshot,
     onTalkKey = ::onTalkKey,
     setVoiceTargetId = { id -> runtime.call.setVoiceTarget(id) },
     unregisterVoiceTarget = { id -> runtime.call.unregisterWhisperTarget(id) },
@@ -81,7 +81,7 @@ fun AppContainer.channelListViewModel() = ChannelListViewModel(
     clientState = runtime.call.state,
     sessionState = runtime.sessionState,
     talkActivity = runtime.talkActivity,
-    settings = settingsRepository.snapshot,
+    settings = settingsSnapshot,
     loadPinnedChannels = { serverId -> database.getPinnedChannels(serverId) },
     savePinnedChannel = { serverId, channelId, pinned ->
         if (pinned) {

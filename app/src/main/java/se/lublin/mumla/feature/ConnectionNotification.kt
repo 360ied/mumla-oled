@@ -46,6 +46,7 @@ import se.lublin.humla.state.SessionEvent
 import se.lublin.humla.state.SessionEventRecord
 import se.lublin.humla.state.SessionState
 import se.lublin.mumla.PrefSnapshot
+import se.lublin.mumla.bigTextNotifications
 import se.lublin.mumla.R
 import se.lublin.mumla.Settings
 import se.lublin.mumla.app.MumlaActivity

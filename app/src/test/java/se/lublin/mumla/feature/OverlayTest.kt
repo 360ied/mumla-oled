@@ -52,14 +52,13 @@ class OverlayTest {
     private val app = RuntimeEnvironment.getApplication()
 
     private class Fixture(scope: CoroutineScope) {
-        val prefs: Settings = TestSettings.create(TestDataStores.create())
+        val prefs = TestSettings.repository(TestDataStores.create())
         val state = MutableStateFlow<ClientState>(ClientState.Idle)
         val configuration = MutableStateFlow(Configuration())
         val overlay = Overlay(
             RuntimeEnvironment.getApplication(), state, MutableStateFlow(emptySessionState()),
             MutableStateFlow(TalkActivity.initial()), configuration,
-            prefs.repository.state.map { it.snapshot }
-                .stateIn(scope, SharingStarted.Eagerly, prefs.repository.state.value.snapshot),
+            prefs.state.map { it.snapshot }.stateIn(scope, SharingStarted.Eagerly, prefs.current),
             prefs,
         )
     }
@@ -87,7 +86,7 @@ class OverlayTest {
         f.overlay.start(scope)
         f.state.value = connectedState()
         assertFalse(f.overlay.isShown)
-        f.prefs.isOverlayShown = true
+        f.prefs.edit { it.copy(overlayShown = true) }
         assertTrue(f.overlay.isShown)
         f.state.value = ClientState.Idle
         assertFalse(f.overlay.isShown)
@@ -96,9 +95,9 @@ class OverlayTest {
     @Test fun missingPermissionRevertsTheSettingAndAsks() = runFeature { scope ->
         ShadowSettings.setCanDrawOverlays(false)
         val f = Fixture(scope)
-        f.prefs.isOverlayShown = true
+        f.prefs.edit { it.copy(overlayShown = true) }
         f.overlay.setShown(true)
-        assertFalse(f.prefs.isOverlayShown)
+        assertFalse(f.prefs.current.overlayShown)
         assertEquals(ACTION_MANAGE_OVERLAY_PERMISSION, shadowOf(app).nextStartedActivity.action)
     }
 
@@ -106,11 +105,11 @@ class OverlayTest {
         ShadowSettings.setCanDrawOverlays(true)
         val f = Fixture(scope)
         f.overlay.start(scope)
-        f.prefs.isOverlayShown = true
+        f.prefs.edit { it.copy(overlayShown = true) }
         f.state.value = connectedState()
-        f.prefs.overlayPlacement = Settings.OVERLAY_PLACEMENT_BOTTOM_RIGHT
+        f.prefs.edit { it.copy(overlayPlacement = Settings.OVERLAY_PLACEMENT_BOTTOM_RIGHT) }
         assertEquals(Gravity.BOTTOM or Gravity.RIGHT, windowParams().gravity)
-        f.prefs.overlayPlacement = Settings.OVERLAY_PLACEMENT_FLOATING
+        f.prefs.edit { it.copy(overlayPlacement = Settings.OVERLAY_PLACEMENT_FLOATING) }
         f.configuration.value = Configuration()
         assertEquals(Gravity.TOP or Gravity.LEFT, windowParams().gravity)
     }

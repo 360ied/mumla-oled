@@ -26,6 +26,7 @@ import kotlinx.coroutines.launch
 import se.lublin.mumla.AppContainer
 import se.lublin.mumla.R
 import se.lublin.mumla.Settings
+import se.lublin.mumla.SettingsRepository
 import se.lublin.mumla.container
 import se.lublin.mumla.util.CrashLog
 
@@ -37,26 +38,24 @@ open class MumlaApplication : Application() {
         super.onCreate()
         CrashLog.install(this)
         container = createContainer()
-        val settings = container.settings
+        val settings = container.settingsRepository
         applyTheme(settings)
-        applyLanguage(settings)
+        applyLanguage(settings.current.language)
         // Theme and locale follow the settings flow. Only re-apply on actual
         // theme/language change: unrelated pref writes must not poke the
         // night-mode delegate or locale manager. Screens collect the same
         // flow for their own theme changes.
         container.appScope.launch(Dispatchers.Main.immediate) {
-            var lastTheme: String? = settings.theme
-            var lastLanguage: String? = settings.language
-            container.settingsRepository.state.collect {
-                val theme = settings.theme
-                val language = settings.language
-                if (theme != lastTheme) {
-                    lastTheme = theme
+            var lastTheme = settings.current.theme
+            var lastLanguage = settings.current.language
+            settings.state.collect { (_, snapshot) ->
+                if (snapshot.theme != lastTheme) {
+                    lastTheme = snapshot.theme
                     applyTheme(settings)
                 }
-                if (language != lastLanguage) {
-                    lastLanguage = language
-                    applyLanguage(settings)
+                if (snapshot.language != lastLanguage) {
+                    lastLanguage = snapshot.language
+                    applyLanguage(snapshot.language)
                 }
             }
         }
@@ -75,18 +74,18 @@ open class MumlaApplication : Application() {
     companion object {
         @JvmStatic
         fun applyTheme(context: Context) {
-            val settings = context.container.settings
+            val settings = context.container.settingsRepository
             applyTheme(settings)
-            if (Settings.DEFAULT_THEME == settings.theme) {
+            if (Settings.DEFAULT_THEME == settings.current.theme) {
                 context.setTheme(R.style.Theme_Mumla_Oled)
             }
         }
 
-        private fun applyTheme(settings: Settings) {
+        private fun applyTheme(settings: SettingsRepository) {
             // The "system" and "force*" values are new (see preference_notranslate.xml).
             // We let other (older) value result in system default theme, and write that
             // to the preference store.
-            when (settings.theme) {
+            when (settings.current.theme) {
                 "forceLight" ->
                     AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
                 "forceDark", Settings.DEFAULT_THEME ->
@@ -95,13 +94,12 @@ open class MumlaApplication : Application() {
                     AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM)
                 else -> {
                     AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_YES)
-                    settings.theme = Settings.DEFAULT_THEME
+                    settings.edit { it.copy(theme = Settings.DEFAULT_THEME) }
                 }
             }
         }
 
-        private fun applyLanguage(settings: Settings) {
-            val language = settings.language
+        private fun applyLanguage(language: String) {
             AppCompatDelegate.setApplicationLocales(
                 if (language == Settings.DEFAULT_LANGUAGE) {
                     androidx.core.os.LocaleListCompat.getEmptyLocaleList()

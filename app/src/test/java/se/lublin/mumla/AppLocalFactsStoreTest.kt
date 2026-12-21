@@ -64,7 +64,7 @@ class AppLocalFactsStoreTest {
     @Test
     fun oneDatabaseWritePerToggleAndLoadReturnsTheLists() = runTest {
         val dao = FakeDao()
-        val store = AppLocalFactsStore(dao, TestSettings.create(TestDataStores.create()))
+        val store = AppLocalFactsStore(dao, TestSettings.repository(TestDataStores.create()))
 
         store.setLocalMute(1, 42, true)
         store.setLocalIgnore(1, 42, true)
@@ -80,7 +80,7 @@ class AppLocalFactsStoreTest {
     @Test
     fun unsavedServerSkipsWritesAndLoadsEmptyLists() = runTest {
         val dao = FakeDao()
-        val store = AppLocalFactsStore(dao, TestSettings.create(TestDataStores.create()))
+        val store = AppLocalFactsStore(dao, TestSettings.repository(TestDataStores.create()))
 
         store.setLocalMute(-1, 42, true)
         store.setLocalIgnore(-1, 42, true)
@@ -95,7 +95,7 @@ class AppLocalFactsStoreTest {
     @Test
     fun negativeUserIdsSkipWrites() = runTest {
         val dao = FakeDao()
-        val store = AppLocalFactsStore(dao, TestSettings.create(TestDataStores.create()))
+        val store = AppLocalFactsStore(dao, TestSettings.repository(TestDataStores.create()))
 
         store.setLocalMute(1, -1, true)
         store.setLocalIgnore(1, -1, true)
@@ -109,16 +109,16 @@ class AppLocalFactsStoreTest {
 
     @Test
     fun selfMuteIntentWritesSettingsOnce() = runTest(UnconfinedTestDispatcher()) {
-        val settings = TestSettings.create(TestDataStores.create())
+        val settings = TestSettings.repository(TestDataStores.create())
         val store = AppLocalFactsStore(FakeDao(), settings)
         var updates = 0
-        val job = launch { settings.repository.state.drop(1).collect { updates++ } }
+        val job = launch { settings.state.drop(1).collect { updates++ } }
 
         store.setSelfMuteDeaf(true, false)
 
         assertEquals(1, updates)
-        assertTrue(settings.isMuted)
-        assertFalse(settings.isDeafened)
+        assertTrue(settings.current.muted)
+        assertFalse(settings.current.deafened)
         job.cancel()
     }
 }

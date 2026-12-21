@@ -12,139 +12,77 @@
  * GNU General Public License for more details.
  *
  * You should have received a copy of the GNU General Public License
- * along with this program.  If not, see <http://www.gnu.org/licenses/>.
+ * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 package se.lublin.mumla
 
 import android.util.Log
 import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.Optional
+import se.lublin.humla.Constants
 
 /**
- * Typed view over the app's Preferences DataStore (migration slice 2).
- *
- * Key space mirrors the legacy `Settings` SharedPreferences blob one-for-one
- * (41 keys; derived accessors share their getter's key) so fleet settings
- * survive via `SharedPreferencesMigration` with no silent resets. Read the
- * per-key defaults table in docs/migration/slices.md before touching a
- * default — the matching `settings_*.xml` widget default must change too.
- *
- * The repository holds the one in-memory [SettingsState], seeded by the
- * container's startup read. Getters read that value; writers change it
- * atomically and signal the single store writer. Listener delivery runs on
- * `Dispatchers.Main.immediate` (same thread as legacy `apply()` delivery);
- * the collector scope starts only when the first listener registers.
+ * Every app setting, with its default. Absent keys read as the default, so
+ * changing a default here changes it for everyone who never set the value.
  */
 data class PrefSnapshot(
-    val audioInputMethod: String,
-    val vadThreshold: Int,
-    val talkKey: Int,
-    val hotCorner: String,
-    val hidePtt: Boolean,
-    val togglePtt: Boolean,
-    val inputQuality: String,
-    val inputBitrate: Int,
-    val inputVolume: Int,
-    val chatNotify: Boolean,
-    val allowTalkBroadcast: Boolean,
-    val notificationStyle: String,
-    val mediaKeyMute: Boolean,
-    val mediaKeyMuteTts: Boolean,
-    val useTts: Boolean,
-    val ttsEngine: String?,
-    val shortTtsMessages: Boolean,
-    val theme: String,
-    val language: String,
-    val pttButtonHeight: Int,
-    val certificateId: Long,
-    val defaultUsername: String,
-    val forceTcp: Boolean,
-    val muted: Boolean,
-    val deafened: Boolean,
-    val firstRun: Boolean,
-    val audioPerPacket: String,
-    val halfDuplex: Boolean,
-    val handsetMode: Boolean,
-    val bluetoothHeadset: Boolean,
-    val pttSound: Boolean,
-    val adaptiveLeveler: Boolean,
-    val stayAwake: Boolean,
-    val showUserCount: Boolean,
-    val startUpInPinnedMode: Boolean,
-    val overlayShown: Boolean,
-    val overlayPlacement: String,
-    val overlayPosX: Int?,
-    val overlayPosY: Int?,
-) {
-}
-
-/**
- * Pending writes: every field defaults to "unchanged" (`null`). Writeback is
- * explicit per key in [SettingsRepository.update]. `ttsEngine` is tri-state —
- * `null` means unchanged, `Optional.empty()` means system-default (remove the
- * key), present means set — mirroring `Settings.setTtsEngine`.
- */
-class MutablePrefs {
-    var audioInputMethod: String? = null
-    var vadThreshold: Int? = null
-    var talkKey: Int? = null
-    var hotCorner: String? = null
-    var hidePtt: Boolean? = null
-    var togglePtt: Boolean? = null
-    var inputQuality: String? = null
-    var inputBitrate: Int? = null
-    var inputVolume: Int? = null
-    var chatNotify: Boolean? = null
-    var allowTalkBroadcast: Boolean? = null
-    var notificationStyle: String? = null
-    var mediaKeyMute: Boolean? = null
-    var mediaKeyMuteTts: Boolean? = null
-    var useTts: Boolean? = null
-    var ttsEngine: Optional<String>? = null
-    var shortTtsMessages: Boolean? = null
-    var theme: String? = null
-    var language: String? = null
-    var pttButtonHeight: Int? = null
-    var certificateId: Long? = null
-    var defaultUsername: String? = null
-    var forceTcp: Boolean? = null
-    var muted: Boolean? = null
-    var deafened: Boolean? = null
-    var firstRun: Boolean? = null
-    var audioPerPacket: String? = null
-    var halfDuplex: Boolean? = null
-    var handsetMode: Boolean? = null
-    var bluetoothHeadset: Boolean? = null
-    var pttSound: Boolean? = null
-    var adaptiveLeveler: Boolean? = null
-    var stayAwake: Boolean? = null
-    var showUserCount: Boolean? = null
-    var startUpInPinnedMode: Boolean? = null
-    var overlayShown: Boolean? = null
-    var overlayPlacement: String? = null
-    var overlayPosX: Int? = null
-    var overlayPosY: Int? = null
-}
+    val audioInputMethod: String = Settings.ARRAY_INPUT_METHOD_VOICE,
+    val vadThreshold: Int = 35,
+    val talkKey: Int = Settings.DEFAULT_PUSH_KEY,
+    val hotCorner: String = Settings.ARRAY_HOT_CORNER_NONE,
+    val hidePtt: Boolean = false,
+    val togglePtt: Boolean = false,
+    val inputQuality: String = "48000",
+    val inputBitrate: Int = 40000,
+    val inputVolume: Int = 100,
+    val chatNotify: Boolean = true,
+    val allowTalkBroadcast: Boolean = true,
+    val notificationStyle: String = Settings.NOTIFICATION_STYLE_BIGTEXT,
+    val mediaKeyMute: Boolean = true,
+    val mediaKeyMuteTts: Boolean = true,
+    val useTts: Boolean = true,
+    /** Engine package, or null for the system default. */
+    val ttsEngine: String? = null,
+    val shortTtsMessages: Boolean = true,
+    val theme: String = Settings.DEFAULT_THEME,
+    val language: String = Settings.DEFAULT_LANGUAGE,
+    val pttButtonHeight: Int = Settings.DEFAULT_PTT_BUTTON_HEIGHT,
+    /** Database id of the client certificate, or -1 for none. */
+    val certificateId: Long = Settings.NO_CERTIFICATE,
+    // The old XML default was locale-dependent; this fallback is not.
+    val defaultUsername: String = "Mumla_User",
+    val forceTcp: Boolean = false,
+    val muted: Boolean = false,
+    val deafened: Boolean = false,
+    val firstRun: Boolean = true,
+    val audioPerPacket: String = Constants.DEFAULT_FRAMES_PER_PACKET.toString(),
+    val halfDuplex: Boolean = false,
+    val handsetMode: Boolean = false,
+    val bluetoothHeadset: Boolean = false,
+    val pttSound: Boolean = false,
+    val adaptiveLeveler: Boolean = true,
+    val stayAwake: Boolean = true,
+    val showUserCount: Boolean = false,
+    val startUpInPinnedMode: Boolean = false,
+    val overlayShown: Boolean = false,
+    val overlayPlacement: String = Settings.OVERLAY_PLACEMENT_FLOATING,
+    /** The floating overlay's saved position; null until first dragged. */
+    val overlayPosX: Int? = null,
+    val overlayPosY: Int? = null,
+)
 
 /** The raw value and its typed view are always published together. */
 data class SettingsState(
@@ -152,20 +90,27 @@ data class SettingsState(
     val snapshot: PrefSnapshot,
 )
 
+/**
+ * The app's settings over a Preferences DataStore. The key names match the
+ * legacy SharedPreferences, which the container migrates at first start.
+ *
+ * The in-memory [state] is seeded by the container's startup read; reads
+ * never block. [edit] changes it at once and one writer persists the latest
+ * whole value.
+ */
 class SettingsRepository(
     private val store: DataStore<Preferences>,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
     initial: Preferences,
 ) {
     private val _state = MutableStateFlow(SettingsState(initial, initial.toSnapshot()))
-
-    /** Current value; always present, never a blocking read. */
     val state: StateFlow<SettingsState> = _state.asStateFlow()
 
-    val snapshot: Flow<PrefSnapshot> = state.map { it.snapshot }.distinctUntilChanged()
+    /** The current settings; the caller's next line sees its own edit. */
+    val current: PrefSnapshot get() = _state.value.snapshot
 
-    // Conflated signal: racing updates coalesce, and the writer always
-    // persists the latest whole raw value, so store and memory converge.
+    // Conflated signal: racing edits coalesce, and the writer always persists
+    // the latest whole raw value, so store and memory converge.
     private val writes = Channel<Unit>(Channel.CONFLATED)
 
     init {
@@ -176,10 +121,8 @@ class SettingsRepository(
                     store.updateData { _state.value.preferences }
                     retries = 0
                 } catch (e: Exception) {
-                    // The conflated signal is already consumed. Re-arm a
-                    // bounded retry so a transient disk failure does not
-                    // leave memory and disk apart until the next unrelated
-                    // setting change.
+                    // Retry a few times so a transient disk failure does not
+                    // leave memory and disk apart until the next edit.
                     if (retries < MAX_WRITE_RETRIES) {
                         retries++
                         Log.w(TAG, "Settings write failed; retry $retries", e)
@@ -193,31 +136,17 @@ class SettingsRepository(
         }
     }
 
-    /** Non-blocking and read-your-writes: the caller's next line sees the change. */
-    fun update(block: (MutablePreferences) -> Unit) {
+    /** Applies `block` to the current settings; only changed keys are written. */
+    fun edit(block: (PrefSnapshot) -> PrefSnapshot) {
         _state.update { current ->
             val next = current.preferences.toMutablePreferences()
-            block(next)
+            next.writeChanges(current.snapshot, block(current.snapshot))
             val preferences: Preferences = next.toPreferences()
             SettingsState(preferences, preferences.toSnapshot())
         }
         writes.trySend(Unit)
     }
 
-    /** Typed convenience for the Settings facade; the raw keys stay private. */
-    fun updateTyped(block: (MutablePrefs) -> Unit) {
-        val pending = MutablePrefs()
-        block(pending)
-        update { prefs -> pending.writeback(prefs) }
-    }
-
-    // Java interop: java.util.function.Consumer (void methods) rather than Kotlin
-    // function types or fun interfaces (Unit return) so Java lambdas and method
-    // references compile without Unit adapters.
-    // SCREAMING_SNAKE by convention exception: these mirror the legacy
-    // PREF_* key-table style (and SettingsRepository.Keys predates the
-    // Kotlin lowerCamel norm); renaming would churn every call site for no
-    // behavior gain. New keys should still prefer lowerCamel.
     private object Keys {
         val AUDIO_INPUT_METHOD = stringPreferencesKey("audioInputMethod")
         val VAD_THRESHOLD = intPreferencesKey("vadThreshold")
@@ -263,95 +192,95 @@ class SettingsRepository(
     companion object {
         private const val TAG = "SettingsRepository"
         private const val MAX_WRITE_RETRIES = 3
+        private val DEFAULTS = PrefSnapshot()
 
         internal fun Preferences.toSnapshot(): PrefSnapshot = PrefSnapshot(
-            audioInputMethod = this[Keys.AUDIO_INPUT_METHOD] ?: Settings.ARRAY_INPUT_METHOD_VOICE,
-            vadThreshold = this[Keys.VAD_THRESHOLD] ?: Settings.DEFAULT_THRESHOLD,
-            talkKey = this[Keys.TALK_KEY] ?: Settings.DEFAULT_PUSH_KEY,
-            hotCorner = this[Keys.HOT_CORNER] ?: Settings.DEFAULT_HOT_CORNER,
-            hidePtt = this[Keys.HIDE_PTT] ?: Settings.DEFAULT_PUSH_BUTTON_HIDE,
-            togglePtt = this[Keys.TOGGLE_PTT] ?: Settings.DEFAULT_PTT_TOGGLE,
-            inputQuality = this[Keys.INPUT_QUALITY] ?: Settings.DEFAULT_RATE,
-            inputBitrate = this[Keys.INPUT_BITRATE] ?: Settings.DEFAULT_INPUT_QUALITY,
-            inputVolume = this[Keys.INPUT_VOLUME] ?: Settings.DEFAULT_AMPLITUDE_BOOST,
-            chatNotify = this[Keys.CHAT_NOTIFY] ?: Settings.DEFAULT_CHAT_NOTIFY,
-            allowTalkBroadcast = this[Keys.ALLOW_TALK_BROADCAST] ?: Settings.DEFAULT_ALLOW_TALK_BROADCAST,
-            notificationStyle = this[Keys.NOTIFICATION_STYLE] ?: Settings.DEFAULT_NOTIFICATION_STYLE,
-            mediaKeyMute = this[Keys.MEDIA_KEY_MUTE] ?: Settings.DEFAULT_MEDIA_KEY_MUTE,
-            mediaKeyMuteTts = this[Keys.MEDIA_KEY_MUTE_TTS] ?: Settings.DEFAULT_MEDIA_KEY_MUTE_TTS,
-            useTts = this[Keys.USE_TTS] ?: Settings.DEFAULT_USE_TTS,
-            // Normalize "" to null: the getter treats both as system-default,
-            // so the snapshot must too or ""↔absent convergence fires a
-            // spurious diff (behavior-neutral initTts rebind).
+            audioInputMethod = this[Keys.AUDIO_INPUT_METHOD] ?: DEFAULTS.audioInputMethod,
+            vadThreshold = this[Keys.VAD_THRESHOLD] ?: DEFAULTS.vadThreshold,
+            talkKey = this[Keys.TALK_KEY] ?: DEFAULTS.talkKey,
+            hotCorner = this[Keys.HOT_CORNER] ?: DEFAULTS.hotCorner,
+            hidePtt = this[Keys.HIDE_PTT] ?: DEFAULTS.hidePtt,
+            togglePtt = this[Keys.TOGGLE_PTT] ?: DEFAULTS.togglePtt,
+            inputQuality = this[Keys.INPUT_QUALITY] ?: DEFAULTS.inputQuality,
+            inputBitrate = this[Keys.INPUT_BITRATE] ?: DEFAULTS.inputBitrate,
+            inputVolume = this[Keys.INPUT_VOLUME] ?: DEFAULTS.inputVolume,
+            chatNotify = this[Keys.CHAT_NOTIFY] ?: DEFAULTS.chatNotify,
+            allowTalkBroadcast = this[Keys.ALLOW_TALK_BROADCAST] ?: DEFAULTS.allowTalkBroadcast,
+            notificationStyle = this[Keys.NOTIFICATION_STYLE] ?: DEFAULTS.notificationStyle,
+            mediaKeyMute = this[Keys.MEDIA_KEY_MUTE] ?: DEFAULTS.mediaKeyMute,
+            mediaKeyMuteTts = this[Keys.MEDIA_KEY_MUTE_TTS] ?: DEFAULTS.mediaKeyMuteTts,
+            useTts = this[Keys.USE_TTS] ?: DEFAULTS.useTts,
+            // "" (the old system-default entry) reads as null too.
             ttsEngine = this[Keys.TTS_ENGINE]?.ifEmpty { null },
-            shortTtsMessages = this[Keys.SHORT_TTS_MESSAGES] ?: Settings.DEFAULT_SHORT_TTS_MESSAGES,
-            theme = this[Keys.THEME] ?: Settings.DEFAULT_THEME,
-            language = this[Keys.LANGUAGE] ?: Settings.DEFAULT_LANGUAGE,
-            pttButtonHeight = this[Keys.PTT_BUTTON_HEIGHT] ?: Settings.DEFAULT_PTT_BUTTON_HEIGHT,
-            certificateId = this[Keys.CERTIFICATE_ID] ?: Settings.DEFAULT_CERT_ID,
-            defaultUsername = this[Keys.DEFAULT_USERNAME] ?: Settings.DEFAULT_DEFAULT_USERNAME,
-            forceTcp = this[Keys.FORCE_TCP] ?: Settings.DEFAULT_FORCE_TCP,
-            muted = this[Keys.MUTED] ?: Settings.DEFAULT_MUTED,
-            deafened = this[Keys.DEAFENED] ?: Settings.DEFAULT_DEAFENED,
-            firstRun = this[Keys.FIRST_RUN] ?: Settings.DEFAULT_FIRST_RUN,
-            audioPerPacket = this[Keys.AUDIO_PER_PACKET] ?: Settings.DEFAULT_FRAMES_PER_PACKET,
-            halfDuplex = this[Keys.HALF_DUPLEX] ?: Settings.DEFAULT_HALF_DUPLEX,
-            handsetMode = this[Keys.HANDSET_MODE] ?: Settings.DEFAULT_HANDSET_MODE,
-            bluetoothHeadset = this[Keys.BLUETOOTH_HEADSET] ?: Settings.DEFAULT_BLUETOOTH_HEADSET,
-            pttSound = this[Keys.PTT_SOUND] ?: Settings.DEFAULT_PTT_SOUND,
-            adaptiveLeveler = this[Keys.ADAPTIVE_LEVELER] ?: Settings.DEFAULT_ADAPTIVE_LEVELER_ENABLED,
-            stayAwake = this[Keys.STAY_AWAKE] ?: Settings.DEFAULT_STAY_AWAKE,
-            showUserCount = this[Keys.SHOW_USER_COUNT] ?: Settings.DEFAULT_SHOW_USER_COUNT,
-            startUpInPinnedMode = this[Keys.START_UP_IN_PINNED_MODE] ?: Settings.DEFAULT_START_UP_IN_PINNED_MODE,
-            overlayShown = this[Keys.OVERLAY_SHOWN] ?: Settings.DEFAULT_OVERLAY_SHOWN,
-            overlayPlacement = this[Keys.OVERLAY_PLACEMENT] ?: Settings.DEFAULT_OVERLAY_PLACEMENT,
+            shortTtsMessages = this[Keys.SHORT_TTS_MESSAGES] ?: DEFAULTS.shortTtsMessages,
+            theme = this[Keys.THEME] ?: DEFAULTS.theme,
+            language = this[Keys.LANGUAGE] ?: DEFAULTS.language,
+            pttButtonHeight = this[Keys.PTT_BUTTON_HEIGHT] ?: DEFAULTS.pttButtonHeight,
+            certificateId = this[Keys.CERTIFICATE_ID] ?: DEFAULTS.certificateId,
+            defaultUsername = this[Keys.DEFAULT_USERNAME] ?: DEFAULTS.defaultUsername,
+            forceTcp = this[Keys.FORCE_TCP] ?: DEFAULTS.forceTcp,
+            muted = this[Keys.MUTED] ?: DEFAULTS.muted,
+            deafened = this[Keys.DEAFENED] ?: DEFAULTS.deafened,
+            firstRun = this[Keys.FIRST_RUN] ?: DEFAULTS.firstRun,
+            audioPerPacket = this[Keys.AUDIO_PER_PACKET] ?: DEFAULTS.audioPerPacket,
+            halfDuplex = this[Keys.HALF_DUPLEX] ?: DEFAULTS.halfDuplex,
+            handsetMode = this[Keys.HANDSET_MODE] ?: DEFAULTS.handsetMode,
+            bluetoothHeadset = this[Keys.BLUETOOTH_HEADSET] ?: DEFAULTS.bluetoothHeadset,
+            pttSound = this[Keys.PTT_SOUND] ?: DEFAULTS.pttSound,
+            adaptiveLeveler = this[Keys.ADAPTIVE_LEVELER] ?: DEFAULTS.adaptiveLeveler,
+            stayAwake = this[Keys.STAY_AWAKE] ?: DEFAULTS.stayAwake,
+            showUserCount = this[Keys.SHOW_USER_COUNT] ?: DEFAULTS.showUserCount,
+            startUpInPinnedMode = this[Keys.START_UP_IN_PINNED_MODE] ?: DEFAULTS.startUpInPinnedMode,
+            overlayShown = this[Keys.OVERLAY_SHOWN] ?: DEFAULTS.overlayShown,
+            overlayPlacement = this[Keys.OVERLAY_PLACEMENT] ?: DEFAULTS.overlayPlacement,
             overlayPosX = this[Keys.OVERLAY_POS_X],
             overlayPosY = this[Keys.OVERLAY_POS_Y],
         )
 
-        private fun MutablePrefs.writeback(prefs: androidx.datastore.preferences.core.MutablePreferences) {
-            audioInputMethod?.let { prefs[Keys.AUDIO_INPUT_METHOD] = it }
-            vadThreshold?.let { prefs[Keys.VAD_THRESHOLD] = it }
-            talkKey?.let { prefs[Keys.TALK_KEY] = it }
-            hotCorner?.let { prefs[Keys.HOT_CORNER] = it }
-            hidePtt?.let { prefs[Keys.HIDE_PTT] = it }
-            togglePtt?.let { prefs[Keys.TOGGLE_PTT] = it }
-            inputQuality?.let { prefs[Keys.INPUT_QUALITY] = it }
-            inputBitrate?.let { prefs[Keys.INPUT_BITRATE] = it }
-            inputVolume?.let { prefs[Keys.INPUT_VOLUME] = it }
-            chatNotify?.let { prefs[Keys.CHAT_NOTIFY] = it }
-            allowTalkBroadcast?.let { prefs[Keys.ALLOW_TALK_BROADCAST] = it }
-            notificationStyle?.let { prefs[Keys.NOTIFICATION_STYLE] = it }
-            mediaKeyMute?.let { prefs[Keys.MEDIA_KEY_MUTE] = it }
-            mediaKeyMuteTts?.let { prefs[Keys.MEDIA_KEY_MUTE_TTS] = it }
-            useTts?.let { prefs[Keys.USE_TTS] = it }
-            ttsEngine?.let { opt ->
-                if (opt.isPresent) prefs[Keys.TTS_ENGINE] = opt.get()
-                else prefs.remove(Keys.TTS_ENGINE)
+        private fun MutablePreferences.writeChanges(old: PrefSnapshot, new: PrefSnapshot) {
+            fun <T : Any> put(key: Preferences.Key<T>, from: T?, to: T?) {
+                if (from == to) return
+                if (to == null) remove(key) else this[key] = to
             }
-            shortTtsMessages?.let { prefs[Keys.SHORT_TTS_MESSAGES] = it }
-            theme?.let { prefs[Keys.THEME] = it }
-            language?.let { prefs[Keys.LANGUAGE] = it }
-            pttButtonHeight?.let { prefs[Keys.PTT_BUTTON_HEIGHT] = it }
-            certificateId?.let { prefs[Keys.CERTIFICATE_ID] = it }
-            defaultUsername?.let { prefs[Keys.DEFAULT_USERNAME] = it }
-            forceTcp?.let { prefs[Keys.FORCE_TCP] = it }
-            muted?.let { prefs[Keys.MUTED] = it }
-            deafened?.let { prefs[Keys.DEAFENED] = it }
-            firstRun?.let { prefs[Keys.FIRST_RUN] = it }
-            audioPerPacket?.let { prefs[Keys.AUDIO_PER_PACKET] = it }
-            halfDuplex?.let { prefs[Keys.HALF_DUPLEX] = it }
-            handsetMode?.let { prefs[Keys.HANDSET_MODE] = it }
-            bluetoothHeadset?.let { prefs[Keys.BLUETOOTH_HEADSET] = it }
-            pttSound?.let { prefs[Keys.PTT_SOUND] = it }
-            adaptiveLeveler?.let { prefs[Keys.ADAPTIVE_LEVELER] = it }
-            stayAwake?.let { prefs[Keys.STAY_AWAKE] = it }
-            showUserCount?.let { prefs[Keys.SHOW_USER_COUNT] = it }
-            startUpInPinnedMode?.let { prefs[Keys.START_UP_IN_PINNED_MODE] = it }
-            overlayShown?.let { prefs[Keys.OVERLAY_SHOWN] = it }
-            overlayPlacement?.let { prefs[Keys.OVERLAY_PLACEMENT] = it }
-            overlayPosX?.let { prefs[Keys.OVERLAY_POS_X] = it }
-            overlayPosY?.let { prefs[Keys.OVERLAY_POS_Y] = it }
+            put(Keys.AUDIO_INPUT_METHOD, old.audioInputMethod, new.audioInputMethod)
+            put(Keys.VAD_THRESHOLD, old.vadThreshold, new.vadThreshold)
+            put(Keys.TALK_KEY, old.talkKey, new.talkKey)
+            put(Keys.HOT_CORNER, old.hotCorner, new.hotCorner)
+            put(Keys.HIDE_PTT, old.hidePtt, new.hidePtt)
+            put(Keys.TOGGLE_PTT, old.togglePtt, new.togglePtt)
+            put(Keys.INPUT_QUALITY, old.inputQuality, new.inputQuality)
+            put(Keys.INPUT_BITRATE, old.inputBitrate, new.inputBitrate)
+            put(Keys.INPUT_VOLUME, old.inputVolume, new.inputVolume)
+            put(Keys.CHAT_NOTIFY, old.chatNotify, new.chatNotify)
+            put(Keys.ALLOW_TALK_BROADCAST, old.allowTalkBroadcast, new.allowTalkBroadcast)
+            put(Keys.NOTIFICATION_STYLE, old.notificationStyle, new.notificationStyle)
+            put(Keys.MEDIA_KEY_MUTE, old.mediaKeyMute, new.mediaKeyMute)
+            put(Keys.MEDIA_KEY_MUTE_TTS, old.mediaKeyMuteTts, new.mediaKeyMuteTts)
+            put(Keys.USE_TTS, old.useTts, new.useTts)
+            put(Keys.TTS_ENGINE, old.ttsEngine, new.ttsEngine?.ifEmpty { null })
+            put(Keys.SHORT_TTS_MESSAGES, old.shortTtsMessages, new.shortTtsMessages)
+            put(Keys.THEME, old.theme, new.theme)
+            put(Keys.LANGUAGE, old.language, new.language)
+            put(Keys.PTT_BUTTON_HEIGHT, old.pttButtonHeight, new.pttButtonHeight)
+            put(Keys.CERTIFICATE_ID, old.certificateId, new.certificateId)
+            put(Keys.DEFAULT_USERNAME, old.defaultUsername, new.defaultUsername)
+            put(Keys.FORCE_TCP, old.forceTcp, new.forceTcp)
+            put(Keys.MUTED, old.muted, new.muted)
+            put(Keys.DEAFENED, old.deafened, new.deafened)
+            put(Keys.FIRST_RUN, old.firstRun, new.firstRun)
+            put(Keys.AUDIO_PER_PACKET, old.audioPerPacket, new.audioPerPacket)
+            put(Keys.HALF_DUPLEX, old.halfDuplex, new.halfDuplex)
+            put(Keys.HANDSET_MODE, old.handsetMode, new.handsetMode)
+            put(Keys.BLUETOOTH_HEADSET, old.bluetoothHeadset, new.bluetoothHeadset)
+            put(Keys.PTT_SOUND, old.pttSound, new.pttSound)
+            put(Keys.ADAPTIVE_LEVELER, old.adaptiveLeveler, new.adaptiveLeveler)
+            put(Keys.STAY_AWAKE, old.stayAwake, new.stayAwake)
+            put(Keys.SHOW_USER_COUNT, old.showUserCount, new.showUserCount)
+            put(Keys.START_UP_IN_PINNED_MODE, old.startUpInPinnedMode, new.startUpInPinnedMode)
+            put(Keys.OVERLAY_SHOWN, old.overlayShown, new.overlayShown)
+            put(Keys.OVERLAY_PLACEMENT, old.overlayPlacement, new.overlayPlacement)
+            put(Keys.OVERLAY_POS_X, old.overlayPosX, new.overlayPosX)
+            put(Keys.OVERLAY_POS_Y, old.overlayPosY, new.overlayPosY)
         }
     }
 }

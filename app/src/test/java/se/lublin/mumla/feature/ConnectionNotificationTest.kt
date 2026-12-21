@@ -200,6 +200,5 @@ class ConnectionNotificationTest {
             ConnectionNotification.ACTION_MEDIA_KEY_MUTE,
         )
         assertEquals(all.size, all.toSet().size)
-        assertEquals("bigtext", Settings.DEFAULT_NOTIFICATION_STYLE)
     }
 }
