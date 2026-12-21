@@ -36,7 +36,7 @@
 # MiniDNS
 -keep class org.minidns.** { *; }
 
-# jsoup (used by MumlaService, NotificationSanitizer)
+# jsoup (used by NotificationSanitizer)
 -dontwarn org.jsoup.**
 
 # Preserve Parcelable CREATOR fields
