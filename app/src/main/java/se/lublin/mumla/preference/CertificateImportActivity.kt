@@ -444,7 +444,7 @@ class CertificateImportActivity : BaseActivity() {
                 val length = text?.length ?: 0
                 val passChars = CharArray(length)
                 if (length > 0) {
-                    text?.getChars(0, length, passChars, 0)
+                    android.text.TextUtils.getChars(text, 0, length, passChars, 0)
                 }
                 // Clear the field copy: the zeroed char[] below is the only retained form.
                 current.setText("")

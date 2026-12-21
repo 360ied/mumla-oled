@@ -33,7 +33,7 @@
 # assembleFossDebug APK). New DSL + built-in Kotlin adopted on
 # build/agp9-new-dsl (legacy-kapt until KSP 2.4); R8 verified on
 # build/r8-release (8.0MB APK + modern-device pass, 2026-10-13).
-agp = "9.0.1"
+agp = "9.1.1"
 # Kotlin 2.4.21 stands: an early MergeResources failure suspected KGP but
 # bisected cleanly to the Paparazzi plugin (see note below) — not to Kotlin.
 # If a future failure bisects cleanly to KGP 2.4 (Paparazzi absent), fall back
@@ -88,6 +88,9 @@ coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", ve
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "compose-bom" }
 navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "navigation-compose" }
 activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity-compose" }
+compose-material3 = { module = "androidx.compose.material3:material3" }
+compose-material-icons = { module = "androidx.compose.material:material-icons-extended" }
+compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 lifecycle-service = { module = "androidx.lifecycle:lifecycle-service", version.ref = "lifecycle" }
 lifecycle-viewmodel-ktx = { module = "androidx.lifecycle:lifecycle-viewmodel-ktx", version.ref = "lifecycle" }
 lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycle" }
@@ -129,4 +132,5 @@ android-library = { id = "com.android.library", version.ref = "agp" }
 # kapt runs under AGP's legacy-kapt instead.
 legacy-kapt = { id = "com.android.legacy-kapt", version.ref = "agp" }
 kotlin-parcelize = { id = "org.jetbrains.kotlin.plugin.parcelize", version.ref = "kotlin" }
+kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 paparazzi = { id = "app.cash.paparazzi", version.ref = "paparazzi" }

@@ -23,6 +23,7 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.legacy.kapt)
     alias(libs.plugins.kotlin.parcelize)
+    alias(libs.plugins.kotlin.compose)
 }
 
 // Paparazzi opt-in (-PwithPaparazzi): applying the plugin unconditionally
@@ -49,7 +50,7 @@ def oledAppName = "Mumla OLED"
 
 android {
     namespace = 'se.lublin.mumla'
-    compileSdk = 36
+    compileSdk = 37
     // Required even though :app has no native sources of its own: AGP strips the
     // native libs merged from :libraries:humla using this module's NDK, and skips
     // stripping entirely (with only a warning) when the NDK cannot be resolved.
@@ -76,6 +77,7 @@ android {
         buildConfig = true
         // AGP 9 defaults resValues off; this project uses resValue below.
         resValues = true
+        compose = true
     }
 
     def gitDescribeRaw = providers.exec {
@@ -189,6 +191,11 @@ gradle.taskGraph.whenReady { graph ->
 
 dependencies {
     implementation project(":libraries:humla")
+    implementation platform(libs.compose.bom)
+    implementation libs.compose.material3
+    implementation libs.compose.material.icons
+    implementation libs.activity.compose
+    debugImplementation libs.compose.ui.tooling
     implementation libs.appcompat
     implementation libs.cardview
     implementation libs.documentfile

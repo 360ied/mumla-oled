@@ -68,7 +68,7 @@ dependencies {
 android {
     namespace = 'se.lublin.humla'
 
-    compileSdk = 36
+    compileSdk = 37
     ndkVersion = rootProject.ext.sharedNdkVersion
 
     compileOptions {

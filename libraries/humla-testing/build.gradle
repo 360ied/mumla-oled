@@ -29,7 +29,7 @@ repositories {
 
 android {
     namespace = 'se.lublin.humla.testing'
-    compileSdk = 36
+    compileSdk = 37
 
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_21
