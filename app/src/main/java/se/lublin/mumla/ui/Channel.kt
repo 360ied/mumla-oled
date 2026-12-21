@@ -47,8 +47,6 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,7 +71,6 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -87,7 +84,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
@@ -114,7 +110,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1031,9 +1026,15 @@ private fun ChatPane(vm: ChatViewModel) {
             UnderlinedField(
                 value = text,
                 onValueChange = { text = it },
-                hint = hint,
-                onSend = { send() },
                 modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+                hint = hint,
+                maxLines = 4,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    autoCorrectEnabled = true,
+                    imeAction = ImeAction.Send,
+                ),
+                keyboardActions = KeyboardActions(onSend = { send() }),
             )
             VerticalDivider(color = divider)
             val canSend = text.isNotEmpty()
@@ -1086,51 +1087,6 @@ fun ChatActions(vm: ChatViewModel) {
     IconButton(onClick = { vm.clear() }) {
         Icon(painterResource(R.drawable.ic_action_trash), stringResource(R.string.clearChat))
     }
-}
-
-/** An `EditText`-style field: bare text over a single underline, up to four lines. */
-@Composable
-private fun UnderlinedField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    hint: String,
-    onSend: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val colors = MaterialTheme.colorScheme
-    val textStyle = LocalTextStyle.current.copy(fontSize = 18.sp, color = colors.onSurface)
-    BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier.heightIn(min = 48.dp),
-        textStyle = textStyle,
-        maxLines = 4,
-        cursorBrush = SolidColor(colors.primary),
-        keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.Sentences,
-            autoCorrectEnabled = true,
-            imeAction = ImeAction.Send,
-        ),
-        keyboardActions = KeyboardActions(onSend = { onSend() }),
-        interactionSource = interaction,
-        decorationBox = { inner ->
-            Column(Modifier.heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
-                Box(Modifier.padding(horizontal = 4.dp, vertical = 10.dp)) {
-                    if (value.isEmpty()) {
-                        Text(hint, style = textStyle, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    inner()
-                }
-                HorizontalDivider(
-                    Modifier.padding(horizontal = 4.dp),
-                    thickness = if (focused) 2.dp else 1.dp,
-                    color = if (focused) colors.primary else colors.onSurfaceVariant,
-                )
-            }
-        },
-    )
 }
 
 /** The old chat item: a card per message, sender and time in small grey, own messages on the right. */

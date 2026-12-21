@@ -30,11 +30,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -44,7 +47,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -60,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -292,46 +295,53 @@ fun ServerEditDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         text = {
-            Column {
-                if (!request.ignoreTitle) {
-                    OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.server_label)) }, singleLine = true)
-                }
-                OutlinedTextField(
-                    host, { host = it; hostError = false },
-                    label = { Text(stringResource(R.string.server_host)) },
-                    isError = hostError,
-                    supportingText = if (hostError) ({ Text(stringResource(R.string.invalid_host)) }) else null,
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    port, { port = it; portError = false },
-                    label = { Text(stringResource(R.string.server_port)) },
-                    placeholder = { Text("64738") },
-                    isError = portError,
-                    supportingText = if (portError) ({ Text(stringResource(R.string.invalid_port_range)) }) else null,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    username, { username = it },
-                    label = { Text(stringResource(R.string.server_username)) },
-                    placeholder = { Text(defaultUsername) },
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    password, { password = it },
-                    label = { Text(stringResource(R.string.server_password)) },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                    singleLine = true,
-                )
+            // The old dialog_server_edit: small labels over plain underlined fields,
+            // host and a narrow port on one row.
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (request.urlPassword && old != null && password == old.password) {
                     Text(
                         stringResource(R.string.server_edit_url_password_warning),
+                        Modifier.padding(bottom = 8.dp),
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
+                if (!request.ignoreTitle) {
+                    FieldLabel(stringResource(R.string.server_label))
+                    UnderlinedField(name, { name = it }, Modifier.fillMaxWidth())
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    FieldLabel(stringResource(R.string.server_host), Modifier.weight(1f))
+                    FieldLabel(stringResource(R.string.server_port))
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    UnderlinedField(
+                        host,
+                        { host = it; hostError = false },
+                        Modifier.weight(1f),
+                        error = if (hostError) stringResource(R.string.invalid_host) else null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                    )
+                    UnderlinedField(
+                        port,
+                        { if (it.length <= 5) { port = it; portError = false } },
+                        // maxEms="5" at the field's 18sp.
+                        Modifier.widthIn(max = with(LocalDensity.current) { (5 * 18).sp.toDp() } + 8.dp),
+                        hint = stringResource(R.string.default_),
+                        error = if (portError) stringResource(R.string.invalid_port_range) else null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    )
+                }
+                FieldLabel(stringResource(R.string.server_username))
+                UnderlinedField(username, { username = it }, Modifier.fillMaxWidth(), hint = defaultUsername)
+                FieldLabel(stringResource(R.string.server_password))
+                UnderlinedField(
+                    password,
+                    { password = it },
+                    Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    visualTransformation = PasswordVisualTransformation(),
+                )
             }
         },
         confirmButton = {
@@ -354,4 +364,9 @@ fun ServerEditDialog(
         },
         dismissButton = { CancelButton(onDismiss) },
     )
+}
+
+@Composable
+private fun FieldLabel(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
 }

@@ -19,26 +19,43 @@ package se.lublin.mumla.ui
 
 import android.graphics.drawable.Drawable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalTextStyle
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
@@ -117,4 +134,62 @@ private class DrawablePainter(private val drawable: Drawable) : Painter() {
         drawable.setBounds(0, 0, size.width.roundToInt(), size.height.roundToInt())
         drawIntoCanvas { drawable.draw(it.nativeCanvas) }
     }
+}
+
+/**
+ * An `EditText`-style field: bare 18sp text over a single underline, which
+ * thickens in the primary color on focus. [error] shows under the line.
+ */
+@Composable
+fun UnderlinedField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    hint: String? = null,
+    error: String? = null,
+    maxLines: Int = 1,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val colors = MaterialTheme.colorScheme
+    val textStyle = LocalTextStyle.current.copy(fontSize = 18.sp, color = colors.onSurface)
+    val line = when {
+        error != null -> colors.error
+        focused -> colors.primary
+        else -> colors.onSurfaceVariant
+    }
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.heightIn(min = 48.dp),
+        textStyle = textStyle,
+        singleLine = maxLines == 1,
+        maxLines = maxLines,
+        cursorBrush = SolidColor(colors.primary),
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        visualTransformation = visualTransformation,
+        interactionSource = interaction,
+        decorationBox = { inner ->
+            Column(Modifier.heightIn(min = 48.dp), verticalArrangement = Arrangement.Center) {
+                Box(Modifier.padding(horizontal = 4.dp, vertical = 10.dp)) {
+                    if (value.isEmpty() && hint != null) {
+                        Text(hint, style = textStyle, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    inner()
+                }
+                HorizontalDivider(
+                    Modifier.padding(horizontal = 4.dp),
+                    thickness = if (focused || error != null) 2.dp else 1.dp,
+                    color = line,
+                )
+                if (error != null) {
+                    Text(error, Modifier.padding(horizontal = 4.dp, vertical = 2.dp), color = colors.error, fontSize = 12.sp)
+                }
+            }
+        },
+    )
 }
