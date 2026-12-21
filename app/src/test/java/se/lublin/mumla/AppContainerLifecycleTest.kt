@@ -40,6 +40,7 @@ import org.robolectric.Shadows
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowPowerManager
+import se.lublin.humla.Constants
 import se.lublin.humla.client.ClientError
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.client.FakeConnector
@@ -232,6 +233,26 @@ class AppContainerLifecycleTest {
             }
         }
         assertEquals(48000, container.voiceSettings.value.targetBitrate)
+    }
+
+    @Test
+    fun voiceSettingsScalePreferencesAndFallBackOnCorruptFrames(): Unit = runBlocking {
+        val container = container()
+        container.settingsRepository.edit {
+            it.copy(vadThreshold = 50, inputVolume = 80, audioPerPacket = "fast")
+        }
+        withTimeout(WAIT_BUDGET_MS) {
+            while (container.voiceSettings.value.vadMax != 0.50f) {
+                runWaiter()
+                delay(10)
+            }
+        }
+        assertEquals(0.50f, container.voiceSettings.value.vadMax, 0.0001f)
+        assertEquals(0.80f, container.voiceSettings.value.amplitudeBoost, 0.0001f)
+        assertEquals(
+            Constants.DEFAULT_FRAMES_PER_PACKET,
+            container.voiceSettings.value.targetFramesPerPacket,
+        )
     }
 
     @Test
