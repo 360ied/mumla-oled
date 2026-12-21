@@ -50,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -69,6 +70,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -115,7 +117,14 @@ fun ServersScreen(
     var servers by remember { mutableStateOf<List<Server>?>(null) }
     val pings = remember { mutableStateMapOf<Long, ServerInfoResponse>() }
     var deleting by remember { mutableStateOf<Server?>(null) }
-    LaunchedEffect(version) {
+    // Reload and re-ping on every resume, as the old fragment did.
+    var resumes by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        resumes++
+        onPauseOrDispose {}
+    }
+    LaunchedEffect(version, resumes) {
+        if (resumes == 0) return@LaunchedEffect
         val loaded = container.database.getServers()
         servers = loaded
         pings.clear()

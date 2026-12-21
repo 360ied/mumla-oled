@@ -31,8 +31,8 @@ import se.lublin.mumla.R
 import se.lublin.mumla.drawable.CircleDrawable
 
 /**
- * The overlay's user rows: one inflated row per user in [list], rebound on
- * every state.
+ * The overlay's user rows: one inflated row per user in [list]; a row is
+ * rebound only when its user or talk state changed.
  */
 class ChannelAdapter(private val list: LinearLayout) {
     private val mAvatarCache = AvatarCache()
@@ -44,12 +44,15 @@ class ChannelAdapter(private val list: LinearLayout) {
         while (list.childCount < users.size) list.addView(inflater.inflate(R.layout.overlay_user_row, list, false))
         for ((index, user) in users.withIndex()) {
             val row = list.getChildAt(index)
-            row.findViewById<TextView>(R.id.user_row_name).text = user.name
             val talkState = if (talkActivity.selfTalking && user.session == selfSession) {
                 TalkState.TALKING
             } else {
                 talkActivity.users[user.session] ?: TalkState.PASSIVE
             }
+            val bound = user to talkState
+            if (row.tag == bound) continue
+            row.tag = bound
+            row.findViewById<TextView>(R.id.user_row_name).text = user.name
             row.findViewById<ImageView>(R.id.user_row_state).setImageDrawable(talkStateDrawable(user, talkState))
         }
     }

@@ -65,6 +65,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -180,12 +181,14 @@ fun App(
     // Opening the drawer must not leave push-to-talk held.
     LaunchedEffect(drawer.targetValue) { if (drawer.targetValue == DrawerValue.Open) main.talkKeyCancel() }
 
+    val sessionScreen = if (prefs.snapshot.startUpInPinnedMode) Screen.PINNED else Screen.CHANNELS
+
     // Open the session on connect; leave session screens when it ends.
     var lastConnection by remember { mutableStateOf(connection) }
     LaunchedEffect(connection) {
         when (connectionScreenTransition(lastConnection, connection)) {
             ConnectionScreenTransition.OPEN_SESSION ->
-                nav.reset(if (prefs.snapshot.startUpInPinnedMode) Screen.PINNED else Screen.CHANNELS)
+                if (nav.stack.all { it == Screen.SERVERS || it.connectedOnly }) nav.reset(sessionScreen)
             ConnectionScreenTransition.SHOW_FAVOURITES ->
                 if (nav.stack.any { it.connectedOnly }) nav.reset(Screen.SERVERS)
             ConnectionScreenTransition.NONE -> Unit
@@ -203,8 +206,14 @@ fun App(
         if (result == SnackbarResult.ActionPerformed) nav.push(Screen.CRASH_REPORTS)
     }
 
+    // Settings opened from the drawer return home, as the old activity did.
+    val atSettingsRoot = nav.stack.size == 1 && nav.top != Screen.SERVERS && !nav.top.connectedOnly
+    val chatTarget by channelVm.chatTargetDisplay.collectAsStateWithLifecycle()
+    val onSession = connected && (nav.top == Screen.CHANNELS || nav.top == Screen.PINNED)
     BackHandler(enabled = nav.stack.size > 1) { nav.pop() }
-    BackHandler(enabled = nav.stack.size == 1 && connected) { confirmDisconnect = true }
+    BackHandler(enabled = nav.stack.size == 1 && connected && !atSettingsRoot) { confirmDisconnect = true }
+    BackHandler(enabled = atSettingsRoot) { nav.reset(if (connected) sessionScreen else Screen.SERVERS) }
+    BackHandler(enabled = onSession && chatTarget.target != null) { channelVm.setChatTarget(null) }
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -217,8 +226,6 @@ fun App(
     ) {
         Scaffold(
             topBar = {
-                val chatTarget by channelVm.chatTargetDisplay.collectAsStateWithLifecycle()
-                val onSession = connected && (nav.top == Screen.CHANNELS || nav.top == Screen.PINNED)
                 if (onSession && chatTarget.target != null) {
                     ChatTargetBar(chatTarget.name) { channelVm.setChatTarget(null) }
                 } else {
@@ -282,7 +289,9 @@ fun App(
 
     // Dialogs.
     app.edit?.let { request ->
-        ServerEditDialog(request, prefs.snapshot.defaultUsername, onServerEdited) { app.edit = null }
+        key(request) {
+            ServerEditDialog(request, prefs.snapshot.defaultUsername, onServerEdited) { app.edit = null }
+        }
     }
     app.switchTo?.let { server ->
         ConfirmDialog(

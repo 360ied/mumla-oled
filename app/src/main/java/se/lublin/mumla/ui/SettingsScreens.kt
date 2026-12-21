@@ -470,35 +470,42 @@ private fun AuthenticationPage(container: AppContainer, s: PrefSnapshot) {
     val database = container.database
     var dialog by remember { mutableStateOf<AuthDialog?>(null) }
     var exporting by remember { mutableStateOf<DatabaseCertificate?>(null) }
+    var importing by remember { mutableStateOf(false) }
 
     /** Stores a PKCS#12 file if [password] opens it, else asks for one. */
     fun import(name: String, bytes: ByteArray, password: String, retry: Boolean) {
+        if (importing) return
+        importing = true
         scope.launch {
-            val opened = withContext(Dispatchers.IO) {
-                try {
-                    openKeystore(bytes, password.toCharArray())
-                    null
-                } catch (e: Exception) {
-                    e
+            try {
+                val opened = withContext(Dispatchers.IO) {
+                    try {
+                        openKeystore(bytes, password.toCharArray())
+                        null
+                    } catch (e: Exception) {
+                        e
+                    }
                 }
-            }
-            if (opened != null) {
-                if (isPasswordFailure(opened)) {
-                    dialog = AuthDialog.Password(name, bytes, retry)
+                if (opened != null) {
+                    if (isPasswordFailure(opened)) {
+                        dialog = AuthDialog.Password(name, bytes, retry)
+                    } else {
+                        Log.w(TAG, "Certificate keystore could not be opened", opened)
+                        dialog = null
+                        context.toast(R.string.invalid_certificate)
+                    }
+                    return@launch
+                }
+                dialog = null
+                val certificate = database.addCertificate(name, bytes, password.ifEmpty { null })
+                if (certificate != null && certificate.id >= 0) {
+                    settings.defaultCertificateId = certificate.id
+                    context.toast(R.string.certificate_import_success, name)
                 } else {
-                    Log.w(TAG, "Certificate keystore could not be opened", opened)
-                    dialog = null
-                    context.toast(R.string.invalid_certificate)
+                    context.toast(R.string.certificate_load_failed)
                 }
-                return@launch
-            }
-            dialog = null
-            val certificate = database.addCertificate(name, bytes, password.ifEmpty { null })
-            if (certificate != null && certificate.id >= 0) {
-                settings.defaultCertificateId = certificate.id
-                context.toast(R.string.certificate_import_success, name)
-            } else {
-                context.toast(R.string.certificate_load_failed)
+            } finally {
+                importing = false
             }
         }
     }
@@ -588,7 +595,11 @@ private fun AuthenticationPage(container: AppContainer, s: PrefSnapshot) {
         )
         is AuthDialog.Select -> {
             val names = listOf(stringResource(R.string.no_certificate)) + d.certificates.map { it.name }
-            val selected = if (!settings.isUsingCertificate) 0 else 1 + d.certificates.indexOfFirst { it.id == s.certificateId }
+            val selected = if (!settings.isUsingCertificate) {
+                0
+            } else {
+                d.certificates.indexOfFirst { it.id == s.certificateId }.let { if (it < 0) -1 else it + 1 }
+            }
             ChoiceDialog(stringResource(R.string.pref_certificate_title), names, selected, { dialog = null }) { i ->
                 if (i == 0) settings.disableCertificate() else settings.defaultCertificateId = d.certificates[i - 1].id
             }

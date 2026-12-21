@@ -92,6 +92,16 @@ class MumlaActivity : AppCompatActivity() {
             mPermPostNotificationsAsked = savedInstanceState.getBoolean(STATE_POST_NOTIF_ASKED, false)
             mServerPendingPerm =
                 BundleCompat.getParcelable(savedInstanceState, STATE_SERVER_PENDING, Server::class.java)
+            savedInstanceState.getString(STATE_EDIT_ACTION)?.let { action ->
+                app.edit = EditRequest(
+                    BundleCompat.getParcelable(savedInstanceState, STATE_EDIT_SERVER, Server::class.java),
+                    EditAction.valueOf(action),
+                    ignoreTitle = savedInstanceState.getBoolean(STATE_EDIT_IGNORE_TITLE),
+                    urlPassword = savedInstanceState.getBoolean(STATE_EDIT_URL_PASSWORD),
+                )
+            }
+            app.switchTo = BundleCompat.getParcelable(savedInstanceState, STATE_SWITCH_TO, Server::class.java)
+            app.firstRun = savedInstanceState.getBoolean(STATE_FIRST_RUN)
         } else {
             handleViewIntent(intent)
             if (settings.isFirstRun) {
@@ -172,6 +182,14 @@ class MumlaActivity : AppCompatActivity() {
         outState.putBoolean(STATE_BT_ASKED, mPermBluetoothAsked)
         outState.putBoolean(STATE_POST_NOTIF_ASKED, mPermPostNotificationsAsked)
         outState.putParcelable(STATE_SERVER_PENDING, mServerPendingPerm)
+        app.edit?.let { edit ->
+            outState.putString(STATE_EDIT_ACTION, edit.action.name)
+            outState.putParcelable(STATE_EDIT_SERVER, edit.server)
+            outState.putBoolean(STATE_EDIT_IGNORE_TITLE, edit.ignoreTitle)
+            outState.putBoolean(STATE_EDIT_URL_PASSWORD, edit.urlPassword)
+        }
+        outState.putParcelable(STATE_SWITCH_TO, app.switchTo)
+        outState.putBoolean(STATE_FIRST_RUN, app.firstRun)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -350,5 +368,11 @@ class MumlaActivity : AppCompatActivity() {
         private const val STATE_SERVER_PENDING = "server_pending"
         private const val STATE_POST_NOTIF_ASKED = "post_notif_asked"
         private const val STATE_BT_ASKED = "bt_asked"
+        private const val STATE_EDIT_ACTION = "edit_action"
+        private const val STATE_EDIT_SERVER = "edit_server"
+        private const val STATE_EDIT_IGNORE_TITLE = "edit_ignore_title"
+        private const val STATE_EDIT_URL_PASSWORD = "edit_url_password"
+        private const val STATE_SWITCH_TO = "switch_to"
+        private const val STATE_FIRST_RUN = "first_run"
     }
 }

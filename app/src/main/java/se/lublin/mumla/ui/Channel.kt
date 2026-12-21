@@ -179,7 +179,7 @@ fun ChannelScreen(
             pager,
             listOf(stringResource(R.string.channel), stringResource(R.string.chat)),
         ) { scope.launch { pager.animateScrollToPage(it) } }
-        HorizontalPager(pager, Modifier.weight(1f)) { page ->
+        HorizontalPager(pager, Modifier.weight(1f), beyondViewportPageCount = 1) { page ->
             if (page == 0) {
                 ChannelList(container, listVm, channelVm, pinned)
             } else {
