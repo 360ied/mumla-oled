@@ -18,6 +18,7 @@
 package se.lublin.mumla.feature
 
 import android.content.res.Configuration
+import android.os.Looper
 import android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION
 import android.view.Gravity
 import android.view.MotionEvent
@@ -56,8 +57,9 @@ class OverlayTest {
         val prefs = TestSettings.repository(TestDataStores.create())
         val state = MutableStateFlow<ClientState>(ClientState.Idle)
         val configuration = MutableStateFlow(Configuration())
+        val session = MutableStateFlow(emptySessionState())
         val overlay = Overlay(
-            RuntimeEnvironment.getApplication(), state, MutableStateFlow(emptySessionState()),
+            RuntimeEnvironment.getApplication(), state, session,
             MutableStateFlow(TalkActivity.initial()), configuration,
             prefs.state.map { it.snapshot }.stateIn(scope, SharingStarted.Eagerly, prefs.current),
             prefs,
@@ -90,6 +92,25 @@ class OverlayTest {
         assertTrue(f.overlay.isShown)
         f.state.value = ClientState.Idle
         assertFalse(f.overlay.isShown)
+    }
+
+    @Test fun theWindowFitsTheMembersAndComposesAgainAfterHiding() = runFeature { scope ->
+        ShadowSettings.setCanDrawOverlays(true)
+        val f = Fixture(scope)
+        f.overlay.start(scope)
+        f.prefs.edit { it.copy(overlayShown = true) }
+        repeat(2) {
+            f.session.value = emptySessionState()
+            f.state.value = connectedState()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertEquals(0, windowView().height)
+            f.session.value = goldenState()
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(windowView().height > 0)
+            f.state.value = ClientState.Idle
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(f.overlay.isShown)
+        }
     }
 
     @Test fun missingPermissionRevertsTheSettingAndAsks() = runFeature { scope ->
