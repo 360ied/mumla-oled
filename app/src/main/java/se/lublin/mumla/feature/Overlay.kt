@@ -120,7 +120,10 @@ class Overlay(
 
     fun start(scope: CoroutineScope) {
         scope.launch {
-            combine(clientState, settings) { _, _ -> }.collect { refresh() }
+            // Granting the overlay permission emits nothing, so session and talk
+            // updates recheck it.
+            combine(clientState, settings, sessionState, talkActivity) { _, _, _, _ -> }
+                .collect { refresh() }
         }
         scope.launch { configuration.collect { updatePosition() } }
         scope.launch {

@@ -122,6 +122,18 @@ class OverlayTest {
         assertEquals(ACTION_MANAGE_OVERLAY_PERMISSION, shadowOf(app).nextStartedActivity.action)
     }
 
+    @Test fun appearsOnTheNextUpdateAfterThePermissionIsGranted() = runFeature { scope ->
+        ShadowSettings.setCanDrawOverlays(false)
+        val f = Fixture(scope)
+        f.overlay.start(scope)
+        f.state.value = connectedState()
+        f.prefs.edit { it.copy(overlayShown = true) }
+        assertFalse(f.overlay.isShown)
+        ShadowSettings.setCanDrawOverlays(true)
+        f.session.value = goldenState()
+        assertTrue(f.overlay.isShown)
+    }
+
     @Test fun placementChangeMovesTheWindow() = runFeature { scope ->
         ShadowSettings.setCanDrawOverlays(true)
         val f = Fixture(scope)
