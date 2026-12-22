@@ -190,7 +190,12 @@ class Overlay(
         Column {
             for (user in users) {
                 key(user.session) {
-                    MemberRow(user, activity.stateOf(user.session, server.selfSession), avatars)
+                    MemberRow(
+                        user,
+                        user.session == server.selfSession,
+                        activity.stateOf(user.session, server.selfSession),
+                        avatars,
+                    )
                 }
             }
         }
@@ -347,9 +352,9 @@ class Overlay(
 private val Pill = Color(0xD9000000)
 
 @Composable
-private fun MemberRow(user: UserInfo, talkState: TalkState, avatars: AvatarCache) {
+private fun MemberRow(user: UserInfo, isSelf: Boolean, talkState: TalkState, avatars: AvatarCache) {
     Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        TalkStateIcon(user, talkState, avatars, Modifier.size(22.dp).background(Pill, CircleShape))
+        TalkStateIcon(user, isSelf, talkState, avatars, Modifier.size(22.dp).background(Pill, CircleShape))
         BasicText(
             user.name ?: "",
             Modifier

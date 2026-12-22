@@ -679,7 +679,7 @@ private fun UserRowView(
             .padding(start = ((row.depth + 1) * 25).dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.padding(8.dp)) { TalkStateIcon(user, row.talkState, avatars, Modifier.size(32.dp)) }
+        Box(Modifier.padding(8.dp)) { TalkStateIcon(user, row.isSelf, row.talkState, avatars, Modifier.size(32.dp)) }
         Text(
             user.name ?: "",
             Modifier.weight(1f).padding(start = 10.dp),
@@ -696,14 +696,21 @@ private val ChatMeta = Color(0xFF999999)
 
 /** A user's mute/talk state, or their avatar while idle; shared with the overlay. */
 @Composable
-fun TalkStateIcon(user: UserInfo, talkState: TalkState, avatars: AvatarCache, modifier: Modifier = Modifier) {
+fun TalkStateIcon(
+    user: UserInfo,
+    isSelf: Boolean,
+    talkState: TalkState,
+    avatars: AvatarCache,
+    modifier: Modifier = Modifier,
+) {
     val talking = talkState == TalkState.TALKING ||
         talkState == TalkState.SHOUTING ||
         talkState == TalkState.WHISPERING
     val res = when {
         user.selfDeafened -> R.drawable.outline_circle_deafened
         user.deafened -> R.drawable.outline_circle_server_deafened
-        user.localMuted -> R.drawable.outline_circle_local_muted
+        // A mute stored from another account of ours can name us.
+        user.localMuted && !isSelf -> R.drawable.outline_circle_local_muted
         user.selfMuted -> R.drawable.outline_circle_muted
         user.muted -> R.drawable.outline_circle_server_muted
         user.suppressed -> R.drawable.outline_circle_suppressed
