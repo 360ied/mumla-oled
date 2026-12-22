@@ -31,6 +31,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.Toast
+import androidx.appcompat.view.ContextThemeWrapper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -38,6 +39,7 @@ import kotlinx.coroutines.launch
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.voice.TalkActivity
 import se.lublin.mumla.PrefSnapshot
+import se.lublin.mumla.app.MumlaApplication
 import se.lublin.mumla.isPushToTalk
 import se.lublin.mumla.hotCornerGravity
 import se.lublin.mumla.R
@@ -183,3 +185,7 @@ fun requestOverlayPermission(context: Context) {
         Log.e("HotCorner", "Failed to open overlay permission settings", e)
     }
 }
+
+/** The window inflates from the app theme over the application context. */
+private fun overlayContext(context: Context): Context =
+    ContextThemeWrapper(context, R.style.Theme_Mumla_Oled).also { MumlaApplication.applyTheme(it) }

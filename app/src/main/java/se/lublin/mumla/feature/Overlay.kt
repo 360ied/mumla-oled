@@ -30,8 +30,35 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.LinearLayout
-import androidx.appcompat.view.ContextThemeWrapper
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.savedstate.SavedStateRegistryController
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -39,14 +66,15 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import se.lublin.humla.client.ClientState
+import se.lublin.humla.model.TalkState
 import se.lublin.humla.state.SessionState
+import se.lublin.humla.state.UserInfo
 import se.lublin.humla.voice.TalkActivity
 import se.lublin.mumla.PrefSnapshot
-import se.lublin.mumla.R
 import se.lublin.mumla.Settings
 import se.lublin.mumla.SettingsRepository
-import se.lublin.mumla.app.MumlaApplication
-import se.lublin.mumla.channel.ChannelAdapter
+import se.lublin.mumla.channel.AvatarCache
+import se.lublin.mumla.ui.TalkStateIcon
 import kotlin.math.hypot
 
 /**
@@ -72,14 +100,11 @@ class Overlay(
         UNPINNED_FLAGS,
         PixelFormat.TRANSLUCENT,
     ).apply { windowAnimations = 0 }
-    private val list: LinearLayout by lazy {
-        LinearLayout(overlayContext(context)).apply { orientation = LinearLayout.VERTICAL }
-    }
-    private val view: View by lazy { createView() }
-    private var adapter: ChannelAdapter? = null
+    /** The window while shown; each show composes afresh, so hiding frees everything. */
+    private var view: View? = null
+    private var owner: OverlayOwner? = null
 
-    var isShown = false
-        private set
+    val isShown: Boolean get() = view != null
 
     /** The notification's toggle: asks for the permission before turning the setting on. */
     fun setShown(show: Boolean) {
@@ -95,6 +120,8 @@ class Overlay(
 
     fun start(scope: CoroutineScope) {
         scope.launch {
+            // Granting the overlay permission emits nothing, so session and talk
+            // updates recheck it.
             combine(clientState, settings, sessionState, talkActivity) { _, _, _, _ -> }
                 .collect { refresh() }
         }
@@ -107,39 +134,33 @@ class Overlay(
     private fun refresh() {
         val wanted = clientState.value is ClientState.Connected && settings.value.overlayShown &&
             android.provider.Settings.canDrawOverlays(context)
-        if (!wanted) {
-            hide()
-            return
-        }
-        if (!isShown) show()
-        val state = sessionState.value
-        val users = state.server.self?.channelId?.let { state.server.tree.users(it) } ?: emptyList()
-        adapter?.submit(users, talkActivity.value, state.server.selfSession)
+        if (!wanted) hide() else if (!isShown) show()
     }
 
     private fun show() {
         applyLayoutParameters()
-        adapter = ChannelAdapter(list)
+        val newOwner = OverlayOwner()
+        val created = createView(newOwner)
         try {
-            windowManager.addView(view, params)
-            isShown = true
+            windowManager.addView(created, params)
+            view = created
+            owner = newOwner
         } catch (e: Exception) {
             Log.e(TAG, "exception showing overlay", e)
-            adapter?.clear()
-            adapter = null
+            newOwner.destroy()
         }
     }
 
     private fun hide() {
-        if (!isShown) return
-        isShown = false
-        adapter?.clear()
-        adapter = null
+        val shown = view ?: return
+        view = null
         try {
-            windowManager.removeView(view)
+            windowManager.removeView(shown)
         } catch (e: Exception) {
             Log.d(TAG, "exception removing overlay view", e)
         }
+        owner?.destroy()
+        owner = null
     }
 
     private fun updatePosition() {
@@ -150,6 +171,7 @@ class Overlay(
 
     // Token loss or a detached view (disconnect mid-drag) must not crash.
     private fun updateLayout() {
+        val view = view ?: return
         try {
             windowManager.updateViewLayout(view, params)
         } catch (e: RuntimeException) {
@@ -157,7 +179,24 @@ class Overlay(
         }
     }
 
-    private fun createView(): View {
+    @Composable
+    private fun Members() {
+        val server = sessionState.collectAsState().value.server
+        val activity by talkActivity.collectAsState()
+        val users = server.self?.channelId?.let { server.tree.users(it) } ?: emptyList()
+        val avatars = remember { AvatarCache() }
+        val sessions = users.mapTo(HashSet()) { it.session }
+        LaunchedEffect(sessions) { avatars.retainOnly(sessions) }
+        Column {
+            for (user in users) {
+                key(user.session) {
+                    MemberRow(user, activity.stateOf(user.session, server.selfSession), avatars)
+                }
+            }
+        }
+    }
+
+    private fun createView(owner: OverlayOwner): View {
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
         var startX = 0f
         var startY = 0f
@@ -183,10 +222,10 @@ class Overlay(
                     params.y = (startParamY + dy).toInt()
                     val density = context.resources.displayMetrics.density
                     clamp(
-                        view.width.takeIf { it > 0 } ?: (ESTIMATED_WIDTH_DP * density).toInt(),
-                        view.height.takeIf { it > 0 } ?: (ESTIMATED_HEIGHT_DP * density).toInt(),
+                        view?.width?.takeIf { it > 0 } ?: (ESTIMATED_WIDTH_DP * density).toInt(),
+                        view?.height?.takeIf { it > 0 } ?: (ESTIMATED_HEIGHT_DP * density).toInt(),
                     )
-                    if (isShown) updateLayout()
+                    updateLayout()
                     return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) {
@@ -201,13 +240,18 @@ class Overlay(
         }
         // Drags are claimed before the rows see them, and DOWN is always
         // consumed so the overlay sees the whole gesture.
-        val created = object : FrameLayout(list.context) {
+        val created = object : FrameLayout(context) {
             override fun dispatchTouchEvent(event: MotionEvent): Boolean {
                 if (drag(event)) return true
                 return super.dispatchTouchEvent(event) || event.actionMasked == MotionEvent.ACTION_DOWN
             }
         }
-        created.addView(list, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        created.setViewTreeLifecycleOwner(owner)
+        created.setViewTreeSavedStateRegistryOwner(owner)
+        created.addView(
+            ComposeView(context).apply { setContent { Members() } },
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
         created.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             if (!isShown || pinned()) return@addOnLayoutChangeListener
             if (created.width > 0 && created.height > 0 && clamp(created.width, created.height)) {
@@ -300,6 +344,43 @@ class Overlay(
     }
 }
 
-/** Overlay windows inflate from the app theme over the application context. */
-fun overlayContext(context: Context): Context =
-    ContextThemeWrapper(context, R.style.Theme_Mumla_Oled).also { MumlaApplication.applyTheme(it) }
+private val Pill = Color(0xD9000000)
+
+@Composable
+private fun MemberRow(user: UserInfo, talkState: TalkState, avatars: AvatarCache) {
+    Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        TalkStateIcon(user, talkState, avatars, Modifier.size(22.dp).background(Pill, CircleShape))
+        BasicText(
+            user.name ?: "",
+            Modifier
+                .padding(start = 6.dp)
+                .widthIn(max = 180.dp)
+                .background(Pill, CircleShape)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+            // Font padding as in a TextView, which sets the pill's height.
+            style = TextStyle(
+                color = Color.White,
+                fontSize = 13.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = true),
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** What Compose needs from an activity, for a window that has none: resumed until hidden. */
+private class OverlayOwner : SavedStateRegistryOwner {
+    private val controller = SavedStateRegistryController.create(this)
+    override val lifecycle = LifecycleRegistry(this)
+    override val savedStateRegistry get() = controller.savedStateRegistry
+
+    init {
+        controller.performRestore(null)
+        lifecycle.currentState = Lifecycle.State.RESUMED
+    }
+
+    fun destroy() {
+        lifecycle.currentState = Lifecycle.State.DESTROYED
+    }
+}

@@ -42,6 +42,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -113,6 +114,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -677,7 +679,7 @@ private fun UserRowView(
             .padding(start = ((row.depth + 1) * 25).dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.padding(8.dp)) { TalkStateIcon(user, row.talkState, avatars) }
+        Box(Modifier.padding(8.dp)) { TalkStateIcon(user, row.talkState, avatars, Modifier.size(32.dp)) }
         Text(
             user.name ?: "",
             Modifier.weight(1f).padding(start = 10.dp),
@@ -692,12 +694,12 @@ private fun UserRowView(
 
 private val ChatMeta = Color(0xFF999999)
 
+/** A user's mute/talk state, or their avatar while idle; shared with the overlay. */
 @Composable
-private fun TalkStateIcon(user: UserInfo, talkState: TalkState, avatars: AvatarCache) {
+fun TalkStateIcon(user: UserInfo, talkState: TalkState, avatars: AvatarCache, modifier: Modifier = Modifier) {
     val talking = talkState == TalkState.TALKING ||
         talkState == TalkState.SHOUTING ||
         talkState == TalkState.WHISPERING
-    val modifier = Modifier.size(32.dp)
     val res = when {
         user.selfDeafened -> R.drawable.outline_circle_deafened
         user.deafened -> R.drawable.outline_circle_server_deafened
@@ -713,7 +715,8 @@ private fun TalkStateIcon(user: UserInfo, talkState: TalkState, avatars: AvatarC
     }
     val avatar = avatars.get(user.session, user.textureCacheKey(), user.texture?.toByteArray())
     if (avatar != null) {
-        Image(avatar.asImageBitmap(), null, modifier.clip(CircleShape))
+        val ring = colorResource(R.color.ripple_talk_state_disabled)
+        Image(avatar.asImageBitmap(), null, modifier.clip(CircleShape).border(1.dp, ring, CircleShape))
     } else {
         Image(drawablePainter(R.drawable.outline_circle_talking_off), null, modifier)
     }

@@ -30,12 +30,11 @@ import se.lublin.mumla.util.MumbleImageGetter
  * OutOfMemory errors on devices with many users or large avatars.
  *
  * Thread-safety: androidx.collection.LruCache synchronizes get/put
- * internally, so RecyclerView bind-path reads racing talk-state updates
+ * internally, so reads racing talk-state updates
  * on the UI thread are memory-safe. Decode stays synchronous on the
  * caller (UI) thread: avatars render as small icons and the bounded
  * 512 px two-pass decode caps the allocation, so no async pop-in is
- * needed (bind paths ChannelAdapter/ChannelListAdapter require Bitmap
- * synchronously). Check-then-act (get-then-put) is not atomic; the worst
+ * needed. Check-then-act (get-then-put) is not atomic; the worst
  * case is a redundant decode, never corruption.
  */
 class AvatarCache {
