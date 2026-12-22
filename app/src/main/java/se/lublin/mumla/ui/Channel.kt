@@ -703,6 +703,7 @@ fun TalkStateIcon(user: UserInfo, talkState: TalkState, avatars: AvatarCache, mo
     val res = when {
         user.selfDeafened -> R.drawable.outline_circle_deafened
         user.deafened -> R.drawable.outline_circle_server_deafened
+        user.localMuted -> R.drawable.outline_circle_local_muted
         user.selfMuted -> R.drawable.outline_circle_muted
         user.muted -> R.drawable.outline_circle_server_muted
         user.suppressed -> R.drawable.outline_circle_suppressed
