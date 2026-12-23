@@ -316,6 +316,20 @@ class CallTest {
         assertEquals(-6, rig.call.sessionState.value.server.users.getValue(4).localVolumeDb)
     }
 
+    @Test fun localVolumeOfAnUnregisteredUserStaysWithThem() = runTest {
+        val rig = Rig(this)
+        rig.connect()
+        rig.sync()
+        rig.deliver(HumlaTCPMessageType.UserState, userState(3, "carol", 0).toBuilder().setUserId(-1).build())
+        rig.call.setLocalVolume(3, -30, save = true)
+        runCurrent()
+        rig.deliver(HumlaTCPMessageType.UserState, userState(4, "dave", 0).toBuilder().setUserId(-1).build())
+        val users = rig.call.sessionState.value.server.users
+        assertEquals(-30, users.getValue(3).localVolumeDb)
+        assertEquals(0, users.getValue(4).localVolumeDb)
+        assertTrue(rig.store.load(1).volumesDb.isEmpty())
+    }
+
     @Test fun shoutReplacesTheWhisperTarget() = runTest {
         val rig = Rig(this)
         rig.connect()

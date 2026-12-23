@@ -311,7 +311,8 @@ class Call(
     override fun setLocalVolume(session: Int, db: Int, save: Boolean) = withLink {
         val userId = s.server.users[session]?.userId
         update(applyLocalVolumeIntent(s, session, db).state)
-        if (userId != null) {
+        // An unregistered user can carry -1, which names nobody.
+        if (userId != null && userId >= 0) {
             volumesDb[userId] = db
             if (save) persist { localFactsStore.setLocalVolume(target.server.serverId, userId, db) }
         }

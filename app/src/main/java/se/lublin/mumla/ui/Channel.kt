@@ -869,10 +869,14 @@ private fun VolumeDialog(session: Int, vm: ChannelListViewModel, onDismiss: () -
         return
     }
     var db by remember { mutableIntStateOf(user.localVolumeDb) }
+    var unsaved by remember { mutableStateOf(false) }
     fun set(value: Int, save: Boolean) {
         db = value
+        unsaved = !save
         vm.intents.setLocalVolume(session, value, save)
     }
+    // Closed mid-drag, the slider never reports that it finished.
+    DisposableEffect(Unit) { onDispose { if (unsaved) set(db, save = true) } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(user.name ?: "") },
