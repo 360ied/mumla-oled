@@ -869,14 +869,10 @@ private fun VolumeDialog(session: Int, vm: ChannelListViewModel, onDismiss: () -
         return
     }
     var db by remember { mutableIntStateOf(user.localVolumeDb) }
-    var unsaved by remember { mutableStateOf(false) }
-    fun set(value: Int, save: Boolean) {
+    fun set(value: Int) {
         db = value
-        unsaved = !save
-        vm.intents.setLocalVolume(session, value, save)
+        vm.intents.setLocalVolume(session, value)
     }
-    // Closed mid-drag, the slider never reports that it finished.
-    DisposableEffect(Unit) { onDispose { if (unsaved) set(db, save = true) } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(user.name ?: "") },
@@ -885,8 +881,7 @@ private fun VolumeDialog(session: Int, vm: ChannelListViewModel, onDismiss: () -
                 Text(stringResource(R.string.local_volume_db, db))
                 Slider(
                     value = db.toFloat(),
-                    onValueChange = { if (it.roundToInt() != db) set(it.roundToInt(), save = false) },
-                    onValueChangeFinished = { set(db, save = true) },
+                    onValueChange = { if (it.roundToInt() != db) set(it.roundToInt()) },
                     // Upstream's slider range.
                     valueRange = -30f..30f,
                 )
@@ -894,7 +889,7 @@ private fun VolumeDialog(session: Int, vm: ChannelListViewModel, onDismiss: () -
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
         dismissButton = {
-            TextButton(onClick = { set(0, save = true) }) { Text(stringResource(R.string.local_volume_reset)) }
+            TextButton(onClick = { set(0) }) { Text(stringResource(R.string.local_volume_reset)) }
         },
     )
 }

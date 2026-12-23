@@ -70,7 +70,7 @@ class ChannelListViewModelTest {
         override fun setSelfMuteDeaf(mute: Boolean, deaf: Boolean) { calls.add("self:$mute:$deaf") }
         override fun setLocalMute(session: Int, muted: Boolean) = Unit
         override fun setLocalIgnore(session: Int, ignored: Boolean) = Unit
-        override fun setLocalVolume(session: Int, db: Int, save: Boolean) = Unit
+        override fun setLocalVolume(session: Int, db: Int) = Unit
         override fun setComment(session: Int, comment: String?) = Unit
         override fun registerUser(session: Int) = Unit
         override fun linkChannels(a: Int, b: Int) = Unit

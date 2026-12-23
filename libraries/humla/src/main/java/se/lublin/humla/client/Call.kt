@@ -121,6 +121,7 @@ class Call(
     private var link: Link? = null
     private var attempt = 0
     private var retryJob: Job? = null
+    private var lastWrite: Job? = null
 
     init {
         scope.launch {
@@ -184,6 +185,7 @@ class Call(
     private suspend fun open(l: Link) {
         val target = l.target
         val facts = try {
+            lastWrite?.join()
             withContext(io) { localFactsStore.load(target.server.serverId) }
         } catch (e: CancellationException) {
             throw e
@@ -308,13 +310,13 @@ class Call(
         }
     }
 
-    override fun setLocalVolume(session: Int, db: Int, save: Boolean) = withLink {
+    override fun setLocalVolume(session: Int, db: Int) = withLink {
         val userId = s.server.users[session]?.userId
         update(applyLocalVolumeIntent(s, session, db).state)
         // An unregistered user can carry -1, which names nobody.
         if (userId != null && userId >= 0) {
             volumesDb[userId] = db
-            if (save) persist { localFactsStore.setLocalVolume(target.server.serverId, userId, db) }
+            persist { localFactsStore.setLocalVolume(target.server.serverId, userId, db) }
         }
     }
 
@@ -533,8 +535,13 @@ class Call(
             if (synced) _stats.value = next
         }
 
+        /** Writes land in call order, so the newest value is the one that stays. */
         fun persist(write: suspend () -> Unit) {
-            scope.launch(io) { runCatching { write() } }
+            val previous = lastWrite
+            lastWrite = scope.launch(io) {
+                previous?.join()
+                runCatching { write() }
+            }
         }
 
         fun handle(type: HumlaTCPMessageType, message: MessageLite) {

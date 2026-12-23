@@ -32,8 +32,8 @@ interface SessionIntents {
     fun setLocalMute(session: Int, muted: Boolean)
     fun setLocalIgnore(session: Int, ignored: Boolean)
 
-    /** Plays a user [db] louder or quieter; [save] is false while the slider still moves. */
-    fun setLocalVolume(session: Int, db: Int, save: Boolean)
+    /** Plays a user [db] louder or quieter. */
+    fun setLocalVolume(session: Int, db: Int)
     fun setComment(session: Int, comment: String?)
     fun registerUser(session: Int)
     fun linkChannels(a: Int, b: Int)
