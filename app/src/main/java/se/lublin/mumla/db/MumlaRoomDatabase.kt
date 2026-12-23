@@ -30,8 +30,8 @@ import se.lublin.mumla.LocalFactsDao
 /**
  * The app's Room database over the legacy `mumble.db`.
  *
- * Opens the existing `mumble.db` at version 9 and migrates to 11 via
- * [MIGRATION_9_10] and [MIGRATION_10_11] — destructive fallback is forbidden,
+ * Opens the existing `mumble.db` at version 9 and migrates to 12 via
+ * [MIGRATION_9_10], [MIGRATION_10_11] and [MIGRATION_11_12] — destructive fallback is forbidden,
  * the fleet has real data. `Server` is the single `@Entity @Parcelize` model
  * (DB row, parcel, and UI model in one); no entity mapping remains.
  *
@@ -47,9 +47,10 @@ import se.lublin.mumla.LocalFactsDao
         CommentEntity::class,
         LocalMuteEntity::class,
         LocalIgnoreEntity::class,
+        LocalVolumeEntity::class,
         CertificateEntity::class,
     ],
-    version = 11,
+    version = 12,
     exportSchema = false,
 )
 abstract class MumlaRoomDatabase : RoomDatabase(), LocalFactsDao {
@@ -58,6 +59,7 @@ abstract class MumlaRoomDatabase : RoomDatabase(), LocalFactsDao {
     abstract fun tokenDao(): TokenDao
     abstract fun localMuteDao(): LocalMuteDao
     abstract fun localIgnoreDao(): LocalIgnoreDao
+    abstract fun localVolumeDao(): LocalVolumeDao
     abstract fun certificateDao(): CertificateDao
 
     override fun close() {
@@ -95,6 +97,7 @@ abstract class MumlaRoomDatabase : RoomDatabase(), LocalFactsDao {
             tokenDao().deleteByServer(server.id)
             localMuteDao().deleteByServer(server.id)
             localIgnoreDao().deleteByServer(server.id)
+            localVolumeDao().deleteByServer(server.id)
         }
     }
 
@@ -150,6 +153,17 @@ abstract class MumlaRoomDatabase : RoomDatabase(), LocalFactsDao {
         }
     }
 
+    override suspend fun userVolumes(serverId: Long): Map<Int, Int> =
+        localVolumeDao().getVolumes(serverId).associate { it.userId to it.db }
+
+    override suspend fun setLocalVolume(serverId: Long, userId: Int, db: Int) {
+        if (db != 0) {
+            localVolumeDao().insert(LocalVolumeEntity(serverId = serverId, userId = userId, db = db))
+        } else {
+            localVolumeDao().delete(serverId, userId)
+        }
+    }
+
     companion object {
         const val DATABASE_NAME = "mumble.db"
 
@@ -166,7 +180,7 @@ abstract class MumlaRoomDatabase : RoomDatabase(), LocalFactsDao {
                 context.applicationContext,
                 MumlaRoomDatabase::class.java,
                 DATABASE_NAME,
-            ).addMigrations(MIGRATION_8_10, MIGRATION_9_10, MIGRATION_10_11).build()
+            ).addMigrations(MIGRATION_8_10, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12).build()
             instance = created
             return created
         }
@@ -203,6 +217,17 @@ abstract class MumlaRoomDatabase : RoomDatabase(), LocalFactsDao {
                     "`_id`, `name`, `host`, `port`, `username`, `password`",
                     selectColumns = "`_id`, `name`, `host`, COALESCE(`port`, 0), " +
                         "`username`, `password`",
+                )
+            }
+        }
+
+        /** v11 → v12: adds the per-user volumes. */
+        @JvmStatic
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE `local_volume` (`server` INTEGER NOT NULL, `user` INTEGER NOT NULL, " +
+                        "`db` INTEGER NOT NULL, PRIMARY KEY(`server`, `user`))",
                 )
             }
         }

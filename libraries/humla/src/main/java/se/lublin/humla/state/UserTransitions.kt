@@ -46,12 +46,14 @@ private fun newUserInfo(session: Int, name: String): UserInfo = UserInfo(
  *
  * @param mutedUserIds registered user IDs locally muted (LocalFacts).
  * @param ignoredUserIds registered user IDs locally ignored.
+ * @param volumesDb local volume in dB by registered user ID.
  */
 fun applyUserState(
     state: SessionState,
     msg: Mumble.UserState,
     mutedUserIds: Set<Int> = emptySet(),
     ignoredUserIds: Set<Int> = emptySet(),
+    volumesDb: Map<Int, Int> = emptyMap(),
 ): TransitionResult {
     var server = state.server
     // First channel/user message leaves HANDSHAKING for SYNCING.
@@ -84,6 +86,7 @@ fun applyUserState(
         u = u.copy(userId = msg.userId)
         if (mutedUserIds.contains(msg.userId)) u = u.copy(localMuted = true)
         if (ignoredUserIds.contains(msg.userId)) u = u.copy(localIgnored = true)
+        volumesDb[msg.userId]?.let { u = u.copy(localVolumeDb = it) }
     }
     if (msg.hasHash()) {
         u = u.copy(certHash = msg.hash)

@@ -17,7 +17,9 @@
 
 package se.lublin.humla.client
 
+import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.PersistentSet
+import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.persistentSetOf
 
 /**
@@ -26,11 +28,12 @@ import kotlinx.collections.immutable.persistentSetOf
  *
  * Lists are keyed by registered user ID, as in today's database. When a
  * UserState arrives for a registered user, the transition sets
- * localMuted/localIgnored from these sets, so session IDs are never stored.
+ * localMuted/localIgnored/localVolumeDb from these, so session IDs are never stored.
  */
 data class LocalFacts(
     val mutedUserIds: PersistentSet<Int>,
     val ignoredUserIds: PersistentSet<Int>,
+    val volumesDb: PersistentMap<Int, Int>,
     val selfMuted: Boolean,
     val selfDeafened: Boolean,
 ) {
@@ -38,6 +41,7 @@ data class LocalFacts(
         fun empty(): LocalFacts = LocalFacts(
             mutedUserIds = persistentSetOf(),
             ignoredUserIds = persistentSetOf(),
+            volumesDb = persistentMapOf(),
             selfMuted = false,
             selfDeafened = false,
         )
@@ -48,12 +52,13 @@ data class LocalFacts(
  * Database/settings backing for [LocalFacts]. Writes run on the I/O
  * dispatcher in the session scope; the state update never waits for them.
  *
- * Mute/ignore lists are keyed by registered user ID per server; self
- * mute/deafen is a global persisted setting, hence no serverId.
+ * Mute/ignore lists and volumes are keyed by registered user ID per
+ * server; self mute/deafen is a global persisted setting, hence no serverId.
  */
 interface LocalFactsStore {
     suspend fun load(serverId: Long): LocalFacts
     suspend fun setLocalMute(serverId: Long, userId: Int, muted: Boolean)
     suspend fun setLocalIgnore(serverId: Long, userId: Int, ignored: Boolean)
+    suspend fun setLocalVolume(serverId: Long, userId: Int, db: Int)
     suspend fun setSelfMuteDeaf(muted: Boolean, deafened: Boolean)
 }

@@ -50,33 +50,37 @@ struct VoiceControls {
 
 /**
  * Drops voice from locally muted senders and from sessions the call does
- * not know. Written by the call thread, read by the receive thread and the
- * tunnel path; never touched by a realtime callback, so a mutex is fine.
+ * not know, and holds the listener's volume for the rest. Written by the
+ * call thread, read by the receive thread and the tunnel path; never
+ * touched by a realtime callback, so a mutex is fine.
  */
 class SenderFilter {
 public:
     void set(const int32_t* muted, size_t mutedCount, const int32_t* known,
-             size_t knownCount) {
+             const float* gains, size_t knownCount) {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_muted.assign(muted, muted + mutedCount);
         m_known.assign(known, known + knownCount);
+        m_gains.assign(gains, gains + knownCount);
     }
 
-    bool shouldDrop(int32_t session) const {
+    // The sender's local volume factor, or 0 when its voice is dropped.
+    float gain(int32_t session) const {
         std::lock_guard<std::mutex> lock(m_mutex);
         for (int32_t s : m_muted) {
-            if (s == session) return true;
+            if (s == session) return 0.0f;
         }
-        for (int32_t s : m_known) {
-            if (s == session) return false;
+        for (size_t i = 0; i < m_known.size(); ++i) {
+            if (m_known[i] == session) return m_gains[i];
         }
-        return true;
+        return 0.0f;
     }
 
 private:
     mutable std::mutex m_mutex;
     std::vector<int32_t> m_muted;
     std::vector<int32_t> m_known;
+    std::vector<float> m_gains; // parallel to m_known
 };
 
 } // namespace voice_io

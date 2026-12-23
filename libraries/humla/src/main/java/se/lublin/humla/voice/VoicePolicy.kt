@@ -17,14 +17,17 @@
 
 package se.lublin.humla.voice
 
+import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.PersistentSet
 import kotlinx.collections.immutable.persistentSetOf
+import kotlinx.collections.immutable.toPersistentMap
 import kotlinx.collections.immutable.toPersistentSet
 import se.lublin.humla.Constants
 import se.lublin.humla.net.ProtobufMessages
 import se.lublin.humla.state.SessionState
 import se.lublin.humla.state.SyncPhase
 import se.lublin.humla.state.effectiveSelfMute
+import kotlin.math.pow
 
 /**
  * Target-architecture voice policy and settings. See
@@ -81,6 +84,8 @@ data class VoicePolicy(
      * voice.md sender filter).
      */
     val knownSessions: PersistentSet<Int>,
+    /** Local volume factor by session; absent means unchanged. */
+    val userGains: PersistentMap<Int, Float>,
 )
 
 fun voicePolicy(s: SessionState, v: VoiceSettings): VoicePolicy {
@@ -101,6 +106,9 @@ fun voicePolicy(s: SessionState, v: VoiceSettings): VoicePolicy {
         locallyMuted = s.server.users.values.filter { it.localMuted }
             .map { it.session }.toPersistentSet(),
         knownSessions = s.server.users.keys.toPersistentSet(),
+        // +6 dB doubles, upstream's VolumeAdjustment::toFactor.
+        userGains = s.server.users.values.filter { it.localVolumeDb != 0 }
+            .associate { it.session to 2f.pow(it.localVolumeDb / 6f) }.toPersistentMap(),
     )
 }
 

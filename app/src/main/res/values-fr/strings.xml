@@ -19,6 +19,7 @@
     <string name="user_menu_move">Déplacer</string>
     <string name="user_menu_priority_speaker">Priorité du haut-parleur</string>
     <string name="user_menu_local_mute">Ne plus l\'écouter</string>
+    <string name="user_menu_local_volume">Volume local</string>
     <string name="user_menu_ignore_messages">Ignorer les messages</string>
     <string name="user_menu_change_comment">Changer le commentaire</string>
     <string name="user_menu_view_comment">Voir le commentaire</string>

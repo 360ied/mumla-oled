@@ -132,6 +132,17 @@ class VoicePolicyTest {
     }
 
     @Test
+    fun localVolumeBecomesAGain() {
+        val s = syncedSelf(
+            extraUsers = mapOf(
+                2 to selfUser(session = 2).copy(localVolumeDb = 6),
+                3 to selfUser(session = 3).copy(localVolumeDb = -6),
+            ),
+        )
+        assertEquals(mapOf(2 to 2f, 3 to 0.5f), voicePolicy(s, VoiceSettings.initial()).userGains)
+    }
+
+    @Test
     fun pttAndVoiceTargetPassThrough() {
         val s = syncedSelf(pttPressed = true, voiceTargetId = 7)
         val policy = voicePolicy(s, VoiceSettings.initial())

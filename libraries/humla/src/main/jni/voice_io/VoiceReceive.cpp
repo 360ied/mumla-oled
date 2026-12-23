@@ -108,9 +108,14 @@ bool VoiceReceive::handlePlaintext(const uint8_t* data, size_t length) {
         return true;
     }
     for (size_t i = 0; i < parsed.frameCount; ++i) {
-        const auto& frame = parsed.frames[i];
-        if (m_filter != nullptr && m_filter->shouldDrop(frame.session)) {
-            continue;
+        auto& frame = parsed.frames[i];
+        if (m_filter != nullptr) {
+            const float gain = m_filter->gain(frame.session);
+            if (gain == 0.0f) {
+                continue;
+            }
+            // On top of the server's factor, as upstream multiplies both.
+            frame.volumeAdjustment *= gain;
         }
         if (m_io != nullptr) {
             m_io->queue(frame);

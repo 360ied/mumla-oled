@@ -130,6 +130,15 @@ class MumlaDatabaseTest {
     }
 
     @Test
+    fun testLocalVolume(): Unit = runBlocking {
+        db.setLocalVolume(7L, 11, -6)
+        db.setLocalVolume(7L, 11, 4)
+        assertEquals(mapOf(11 to 4), db.userVolumes(7L))
+        db.setLocalVolume(7L, 11, 0)
+        assertTrue(db.userVolumes(7L).isEmpty())
+    }
+
+    @Test
     fun testDuplicateMuteIgnored(): Unit = runBlocking {
         db.setLocalMute(7L, 11, true)
         // Mirrors the old insert(): conflict returns without throwing.
@@ -168,6 +177,7 @@ class MumlaDatabaseTest {
         db.addAccessToken(id, "t")
         db.setLocalMute(id, 9, true)
         db.setLocalIgnore(id, 10, true)
+        db.setLocalVolume(id, 11, 3)
 
         db.removeServer(server)
 
@@ -175,6 +185,7 @@ class MumlaDatabaseTest {
         assertTrue(db.getAccessTokens(id).isEmpty())
         assertTrue(db.mutedUsers(id).isEmpty())
         assertTrue(db.ignoredUsers(id).isEmpty())
+        assertTrue(db.userVolumes(id).isEmpty())
     }
 
     @Test
@@ -213,6 +224,7 @@ class MumlaDatabaseTest {
             .addMigrations(
                 MumlaRoomDatabase.MIGRATION_9_10,
                 MumlaRoomDatabase.MIGRATION_10_11,
+                MumlaRoomDatabase.MIGRATION_11_12,
             )
             .allowMainThreadQueries()
             .build()
@@ -271,6 +283,7 @@ class MumlaDatabaseTest {
                 MumlaRoomDatabase.MIGRATION_8_10,
                 MumlaRoomDatabase.MIGRATION_9_10,
                 MumlaRoomDatabase.MIGRATION_10_11,
+                MumlaRoomDatabase.MIGRATION_11_12,
             )
             .allowMainThreadQueries()
             .build()
@@ -338,7 +351,7 @@ class MumlaDatabaseTest {
         v10.close()
 
         val migrated = Room.databaseBuilder(context, MumlaRoomDatabase::class.java, "migrate-test-10.db")
-            .addMigrations(MumlaRoomDatabase.MIGRATION_10_11)
+            .addMigrations(MumlaRoomDatabase.MIGRATION_10_11, MumlaRoomDatabase.MIGRATION_11_12)
             .allowMainThreadQueries()
             .build()
         try {

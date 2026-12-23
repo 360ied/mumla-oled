@@ -27,7 +27,7 @@ import se.lublin.humla.HumlaNative
  */
 interface EngineNative {
     fun setFormat(udpFormat: Int)
-    fun setPolicy(muted: IntArray?, known: IntArray?, transmitAllowed: Boolean, pttPressed: Boolean, voiceTarget: Int, bitrate: Int, framesPerPacket: Int)
+    fun setPolicy(muted: IntArray?, known: IntArray?, gains: FloatArray?, transmitAllowed: Boolean, pttPressed: Boolean, voiceTarget: Int, bitrate: Int, framesPerPacket: Int)
     fun setSettings(inputMode: Int, vadMax: Float, vadMin: Float, amplitudeBoost: Float, adaptiveLeveler: Boolean, halfDuplex: Boolean)
     fun setVoiceRoute(udp: Boolean)
     fun setRnnoiseModel(model: ByteArray?): Boolean
@@ -57,7 +57,7 @@ class NativeVoiceEngine(listener: Listener) : EngineNative {
         @JvmStatic private external fun nativeCreate(listener: Any): Long
         @JvmStatic private external fun nativeDestroy(handle: Long)
         @JvmStatic private external fun nativeSetFormat(handle: Long, udpFormat: Int)
-        @JvmStatic private external fun nativeSetPolicy(handle: Long, muted: IntArray?, known: IntArray?, transmitAllowed: Boolean, pttPressed: Boolean, voiceTarget: Int, bitrate: Int, framesPerPacket: Int)
+        @JvmStatic private external fun nativeSetPolicy(handle: Long, muted: IntArray?, known: IntArray?, gains: FloatArray?, transmitAllowed: Boolean, pttPressed: Boolean, voiceTarget: Int, bitrate: Int, framesPerPacket: Int)
         @JvmStatic private external fun nativeSetSettings(handle: Long, inputMode: Int, vadMax: Float, vadMin: Float, amplitudeBoost: Float, adaptiveLeveler: Boolean, halfDuplex: Boolean)
         @JvmStatic private external fun nativeSetVoiceRoute(handle: Long, udp: Boolean)
         @JvmStatic private external fun nativeSetRnnoiseModel(handle: Long, model: ByteArray?): Boolean
@@ -91,8 +91,8 @@ class NativeVoiceEngine(listener: Listener) : EngineNative {
         if (handle != 0L) nativeSetFormat(handle, udpFormat)
     }
 
-    override fun setPolicy(muted: IntArray?, known: IntArray?, transmitAllowed: Boolean, pttPressed: Boolean, voiceTarget: Int, bitrate: Int, framesPerPacket: Int) {
-        if (handle != 0L) nativeSetPolicy(handle, muted, known, transmitAllowed, pttPressed, voiceTarget, bitrate, framesPerPacket)
+    override fun setPolicy(muted: IntArray?, known: IntArray?, gains: FloatArray?, transmitAllowed: Boolean, pttPressed: Boolean, voiceTarget: Int, bitrate: Int, framesPerPacket: Int) {
+        if (handle != 0L) nativeSetPolicy(handle, muted, known, gains, transmitAllowed, pttPressed, voiceTarget, bitrate, framesPerPacket)
     }
 
     override fun setSettings(inputMode: Int, vadMax: Float, vadMin: Float, amplitudeBoost: Float, adaptiveLeveler: Boolean, halfDuplex: Boolean) {

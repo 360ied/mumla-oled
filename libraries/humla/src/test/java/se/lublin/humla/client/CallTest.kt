@@ -19,6 +19,7 @@ package se.lublin.humla.client
 import com.google.protobuf.ByteString
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -50,13 +51,16 @@ import java.time.ZoneOffset
 /** Feeds server messages, intents, and timers into the call; checks what comes out. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CallTest {
-    private class Rig(val test: TestScope, facts: LocalFacts = LocalFacts.empty()) {
+    private class Rig(
+        val test: TestScope,
+        facts: LocalFacts = LocalFacts.empty(),
+        val store: LocalFactsStore = InMemoryLocalFactsStore(facts),
+    ) {
         val order = ArrayList<String>()
         val voice = FakeVoice(order)
         val route = FakeRoute(order)
         val connector = FakeConnector()
         val network = MutableSharedFlow<Unit>(extraBufferCapacity = 4)
-        val store = InMemoryLocalFactsStore(facts)
         val events = ArrayList<SessionEventRecord>()
         private val dispatcher = StandardTestDispatcher(test.testScheduler)
         val call = Call(
@@ -296,6 +300,54 @@ class CallTest {
         assertEquals(listOf(3), rig.voice.removedUsers)
         rig.deliver(HumlaTCPMessageType.UserState, userState(4, "carol", 0).toBuilder().setUserId(42).build())
         assertTrue(rig.call.sessionState.value.server.users.getValue(4).localMuted)
+    }
+
+    @Test fun localVolumeFollowsTheRegisteredUserAcrossRejoin() = runTest {
+        val rig = Rig(this)
+        rig.connect()
+        rig.sync()
+        rig.deliver(HumlaTCPMessageType.UserState, userState(3, "carol", 0).toBuilder().setUserId(42).build())
+        rig.call.setLocalVolume(3, -6)
+        runCurrent()
+        assertEquals(mapOf(42 to -6), rig.store.load(1).volumesDb)
+
+        rig.deliver(HumlaTCPMessageType.UserRemove, userRemove(3))
+        rig.deliver(HumlaTCPMessageType.UserState, userState(4, "carol", 0).toBuilder().setUserId(42).build())
+        assertEquals(-6, rig.call.sessionState.value.server.users.getValue(4).localVolumeDb)
+    }
+
+    @Test fun aSlowWriteCannotOverwriteANewerOne() = runTest {
+        val memory = InMemoryLocalFactsStore()
+        val slowFirst = object : LocalFactsStore by memory {
+            override suspend fun setLocalVolume(serverId: Long, userId: Int, db: Int) {
+                if (db == 12) delay(100)
+                memory.setLocalVolume(serverId, userId, db)
+            }
+        }
+        val rig = Rig(this, store = slowFirst)
+        rig.connect()
+        rig.sync()
+        rig.deliver(HumlaTCPMessageType.UserState, userState(3, "carol", 0).toBuilder().setUserId(42).build())
+        rig.call.setLocalVolume(3, 12)
+        rig.call.setLocalVolume(3, 3)
+        // She leaves before either write is done.
+        rig.deliver(HumlaTCPMessageType.UserRemove, userRemove(3))
+        advanceTimeBy(200)
+        assertEquals(mapOf(42 to 3), memory.load(1).volumesDb)
+    }
+
+    @Test fun localVolumeOfAnUnregisteredUserStaysWithThem() = runTest {
+        val rig = Rig(this)
+        rig.connect()
+        rig.sync()
+        rig.deliver(HumlaTCPMessageType.UserState, userState(3, "carol", 0).toBuilder().setUserId(-1).build())
+        rig.call.setLocalVolume(3, -30)
+        runCurrent()
+        rig.deliver(HumlaTCPMessageType.UserState, userState(4, "dave", 0).toBuilder().setUserId(-1).build())
+        val users = rig.call.sessionState.value.server.users
+        assertEquals(-30, users.getValue(3).localVolumeDb)
+        assertEquals(0, users.getValue(4).localVolumeDb)
+        assertTrue(rig.store.load(1).volumesDb.isEmpty())
     }
 
     @Test fun shoutReplacesTheWhisperTarget() = runTest {

@@ -85,6 +85,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -94,6 +95,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -426,6 +428,7 @@ private sealed interface ListDialog {
     data class KickBan(val session: Int, val ban: Boolean) : ListDialog
     data class ResetComment(val user: UserInfo) : ListDialog
     data class Move(val session: Int) : ListDialog
+    data class Volume(val session: Int) : ListDialog
     data class Comment(val target: CommentViewModel.Target, val editing: Boolean) : ListDialog
     data class Shout(val channelId: Int) : ListDialog
 }
@@ -536,6 +539,7 @@ private fun ChannelList(
                 confirmButton = {},
             )
         }
+        is ListDialog.Volume -> VolumeDialog(d.session, vm) { dialog = null }
         is ListDialog.Shout -> {
             val context = LocalContext.current
             var subchannels by remember { mutableStateOf(false) }
@@ -826,6 +830,7 @@ private fun UserMenu(session: Int, vm: ChannelListViewModel, onDialog: (ListDial
             MenuItem(stringResource(R.string.user_menu_local_mute), user.localMuted, act {
                 vm.intents.setLocalMute(session, !user.localMuted)
             })
+            MenuItem(stringResource(R.string.user_menu_local_volume), onClick = act { onDialog(ListDialog.Volume(session)) })
             MenuItem(stringResource(R.string.user_menu_ignore_messages), user.localIgnored, act {
                 vm.intents.setLocalIgnore(session, !user.localIgnored)
             })
@@ -852,6 +857,41 @@ private fun UserMenu(session: Int, vm: ChannelListViewModel, onDialog: (ListDial
             MenuItem(stringResource(R.string.user_menu_register), onClick = act { vm.intents.registerUser(session) })
         }
     }
+}
+
+/** Turns one user up or down for us alone, heard while the slider moves. */
+@Composable
+private fun VolumeDialog(session: Int, vm: ChannelListViewModel, onDismiss: () -> Unit) {
+    val state by vm.state.collectAsStateWithLifecycle()
+    val user = state.server.users[session]
+    if (user == null) {
+        LaunchedEffect(Unit) { onDismiss() }
+        return
+    }
+    var db by remember { mutableIntStateOf(user.localVolumeDb) }
+    fun set(value: Int) {
+        db = value
+        vm.intents.setLocalVolume(session, value)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(user.name ?: "") },
+        text = {
+            Column {
+                Text(stringResource(R.string.local_volume_db, db))
+                Slider(
+                    value = db.toFloat(),
+                    onValueChange = { if (it.roundToInt() != db) set(it.roundToInt()) },
+                    // Upstream's slider range.
+                    valueRange = -30f..30f,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } },
+        dismissButton = {
+            TextButton(onClick = { set(0) }) { Text(stringResource(R.string.local_volume_reset)) }
+        },
+    )
 }
 
 /** A user comment or channel description: rendered HTML, and its source. */

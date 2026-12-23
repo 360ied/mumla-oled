@@ -108,6 +108,8 @@ data class UserInfo(
     val listeningChannels: PersistentSet<Int>,
     val localMuted: Boolean,
     val localIgnored: Boolean,
+    /** Playback volume we picked for this user, in dB; 0 leaves it alone. */
+    val localVolumeDb: Int = 0,
 )
 
 data class LocalState(

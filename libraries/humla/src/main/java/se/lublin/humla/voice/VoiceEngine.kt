@@ -424,9 +424,11 @@ class VoiceEngine @JvmOverloads constructor(
 
     private fun pushPolicy() {
         val p = policy ?: return
+        val known = p.knownSessions.toIntArray()
         native?.setPolicy(
             p.locallyMuted.toIntArray(),
-            p.knownSessions.toIntArray(),
+            known,
+            FloatArray(known.size) { p.userGains[known[it]] ?: 1f },
             p.transmitAllowed,
             p.pttPressed,
             p.voiceTarget,
