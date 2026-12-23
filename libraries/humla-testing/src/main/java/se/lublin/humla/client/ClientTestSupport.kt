@@ -280,6 +280,10 @@ class InMemoryLocalFactsStore(
         }
     }
 
+    override suspend fun setLocalVolume(serverId: Long, userId: Int, db: Int) {
+        mutex.withLock { current = current.copy(volumesDb = current.volumesDb.put(userId, db)) }
+    }
+
     override suspend fun setSelfMuteDeaf(muted: Boolean, deafened: Boolean) {
         mutex.withLock {
             current = current.copy(selfMuted = muted, selfDeafened = deafened)

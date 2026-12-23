@@ -23,6 +23,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toPersistentSet
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -47,6 +48,7 @@ class VoiceEngineTest {
         var formatUdp = -1
         var muted: IntArray? = null
         var known: IntArray? = null
+        var gains: FloatArray? = null
         var gateTransmit = false
         var gatePtt = false
         var gateTarget = -1
@@ -83,9 +85,10 @@ class VoiceEngineTest {
             formatUdp = udpFormat
         }
 
-        override fun setPolicy(muted: IntArray?, known: IntArray?, transmitAllowed: Boolean, pttPressed: Boolean, voiceTarget: Int, bitrate: Int, framesPerPacket: Int) {
+        override fun setPolicy(muted: IntArray?, known: IntArray?, gains: FloatArray?, transmitAllowed: Boolean, pttPressed: Boolean, voiceTarget: Int, bitrate: Int, framesPerPacket: Int) {
             this.muted = muted
             this.known = known
+            this.gains = gains
             gateTransmit = transmitAllowed
             gatePtt = pttPressed
             gateTarget = voiceTarget
@@ -204,6 +207,7 @@ class VoiceEngineTest {
         framesPerPacket = fpp,
         locallyMuted = setOf(7).toPersistentSet(),
         knownSessions = setOf(7, 8).toPersistentSet(),
+        userGains = persistentMapOf(8 to 2f),
     )
 
     @Test
@@ -290,6 +294,7 @@ class VoiceEngineTest {
         engine.setPolicy(policy(bitrate = 16000, fpp = 4, transmit = false))
         assertArrayEquals(intArrayOf(7), fake.muted)
         assertArrayEquals(intArrayOf(7, 8), fake.known!!.sortedArray())
+        assertEquals(mapOf(7 to 1f, 8 to 2f), fake.known!!.zip(fake.gains!!.asIterable()).toMap())
         assertFalse(fake.gateTransmit)
         assertEquals(16000, fake.gateBitrate)
         assertEquals(4, fake.gateFpp)

@@ -274,19 +274,21 @@ void testSenderFilterDropsMutedAndUnknown() {
     g_testCount++;
     SenderFilter filter;
     // Before the first policy nobody is known.
-    TEST_ASSERT_TRUE(filter.shouldDrop(8));
+    TEST_ASSERT_TRUE(filter.gain(8) == 0.0f);
     const int32_t muted[] = {7};
     const int32_t known[] = {7, 8};
-    filter.set(muted, 1, known, 2);
-    TEST_ASSERT_TRUE(filter.shouldDrop(7));
-    TEST_ASSERT_FALSE(filter.shouldDrop(8));
-    TEST_ASSERT_TRUE(filter.shouldDrop(99));
+    const float gains[] = {1.0f, 0.5f};
+    filter.set(muted, 1, known, gains, 2);
+    TEST_ASSERT_TRUE(filter.gain(7) == 0.0f);
+    TEST_ASSERT_TRUE(filter.gain(8) == 0.5f);
+    TEST_ASSERT_TRUE(filter.gain(99) == 0.0f);
     // No list cap: a large server keeps every known session.
     std::vector<int32_t> many(1000);
     for (int i = 0; i < 1000; ++i) many[i] = 1000 + i;
-    filter.set(nullptr, 0, many.data(), many.size());
-    TEST_ASSERT_FALSE(filter.shouldDrop(1999));
-    TEST_ASSERT_TRUE(filter.shouldDrop(7));
+    const std::vector<float> manyGains(1000, 2.0f);
+    filter.set(nullptr, 0, many.data(), manyGains.data(), many.size());
+    TEST_ASSERT_TRUE(filter.gain(1999) == 2.0f);
+    TEST_ASSERT_TRUE(filter.gain(7) == 0.0f);
     std::cout << "  [PASS] testSenderFilterDropsMutedAndUnknown" << std::endl;
 }
 
@@ -323,6 +325,29 @@ size_t buildLegacy(int32_t session, uint32_t seq, uint8_t* out) {
     return pos;
 }
 
+void testReceiveAppliesTheLocalVolume() {
+    g_testCount++;
+    const int32_t known[] = {8};
+    uint8_t dg[16];
+    int peaks[2] = {};
+    const float factors[] = {1.0f, 0.5f};
+    for (int run = 0; run < 2; ++run) {
+        VoiceIo io(fakeFactory(0.4f)); // below the mixer's soft knee
+        SenderFilter filter;
+        VoiceReceive rx(&io, &filter);
+        filter.set(nullptr, 0, known, &factors[run], 1);
+        for (uint32_t seq = 0; seq < 8; ++seq) {
+            TEST_ASSERT_TRUE(rx.handlePlaintext(dg, buildLegacy(8, seq, dg)));
+        }
+        std::vector<int16_t> pcm(kFrame * 2);
+        TEST_ASSERT_TRUE(io.render(pcm.data(), pcm.size()));
+        peaks[run] = *std::max_element(pcm.begin(), pcm.end());
+    }
+    TEST_ASSERT_TRUE(peaks[0] > 13000);
+    TEST_ASSERT_TRUE(std::abs(peaks[0] - 2 * peaks[1]) <= 2);
+    std::cout << "  [PASS] testReceiveAppliesTheLocalVolume" << std::endl;
+}
+
 void testReceiveQueuesOnlyAllowedSenders() {
     g_testCount++;
     VoiceIo io(fakeFactory());
@@ -331,7 +356,8 @@ void testReceiveQueuesOnlyAllowedSenders() {
     VoiceReceive rx(&io, &filter);
     const int32_t muted[] = {7};
     const int32_t known[] = {7, 8};
-    filter.set(muted, 1, known, 2);
+    const float gains[] = {1.0f, 0.5f};
+    filter.set(muted, 1, known, gains, 2);
     uint8_t dg[16];
     for (uint32_t seq = 0; seq < 8; ++seq) {
         for (int32_t session : {7, 8, 9999}) {
@@ -614,7 +640,8 @@ void testEmptyProtobufTerminatorQueuesNothing() {
     VoiceReceive rx(&io, &filter);
     rx.setFormat(mumla::voice_codec::UdpFormat::PROTOBUF);
     const int32_t known[] = {42};
-    filter.set(nullptr, 0, known, 1);
+    const float gains[] = {1.0f};
+    filter.set(nullptr, 0, known, gains, 1);
     // MumbleUDP.Audio { sender_session = 42, frame_number = 999,
     // is_terminator = true } with no opus_data. Upstream rejects it.
     const uint8_t empty[] = {0x00, 0x18, 0x2A, 0x20, 0xE7, 0x07, 0x80, 0x01, 0x01};
@@ -639,6 +666,7 @@ void run_voice_io_tests() {
     testQueueFromAnotherThreadWhileRendering();
     testSenderFilterDropsMutedAndUnknown();
     testReceiveQueuesOnlyAllowedSenders();
+    testReceiveAppliesTheLocalVolume();
     testReceiveResyncGateRateLimited();
     testReceiveCryptCountsMatchKotlin();
     testReceiveResyncFiresExactlyOnce();

@@ -35,6 +35,7 @@ import se.lublin.humla.client.TrustStoreRef
 import se.lublin.humla.net.Connection
 import se.lublin.humla.net.CryptKeys
 import se.lublin.humla.net.UdpFormat
+import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toPersistentSet
 import se.lublin.humla.voice.InputMode
@@ -392,6 +393,7 @@ class CallHandle(
         framesPerPacket = 2,
         locallyMuted = muted,
         knownSessions = known,
+        userGains = persistentMapOf(),
     )
 
     /**

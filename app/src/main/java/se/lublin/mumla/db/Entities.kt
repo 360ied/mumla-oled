@@ -96,6 +96,19 @@ data class LocalIgnoreEntity(
     val userId: Int,
 )
 
+@Entity(
+    tableName = "local_volume",
+    primaryKeys = ["server", "user"],
+)
+data class LocalVolumeEntity(
+    @ColumnInfo(name = "server")
+    val serverId: Long,
+    @ColumnInfo(name = "user")
+    val userId: Int,
+    @ColumnInfo(name = "db")
+    val db: Int,
+)
+
 @Entity(tableName = "certificates")
 data class CertificateEntity(
     @PrimaryKey(autoGenerate = true)

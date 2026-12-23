@@ -94,7 +94,7 @@ class AppContainerLifecycleTest {
     private class FakeEngineNative : EngineNative {
         override fun setFormat(udpFormat: Int) = Unit
         override fun setPolicy(
-            muted: IntArray?, known: IntArray?, transmitAllowed: Boolean,
+            muted: IntArray?, known: IntArray?, gains: FloatArray?, transmitAllowed: Boolean,
             pttPressed: Boolean, voiceTarget: Int, bitrate: Int, framesPerPacket: Int,
         ) = Unit
         override fun setSettings(

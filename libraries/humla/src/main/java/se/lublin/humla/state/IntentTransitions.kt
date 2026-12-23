@@ -67,7 +67,7 @@ fun applyPttIntent(state: SessionState, pressed: Boolean): IntentResult {
 fun applyTogglePttIntent(state: SessionState): IntentResult =
     IntentResult(state.copy(local = state.local.copy(pttPressed = !state.local.pttPressed)))
 
-/** setLocalMute / setLocalIgnore: device-local, persisted by caller for registered users. */
+/** setLocalMute / setLocalIgnore / setLocalVolume: device-local, persisted by caller for registered users. */
 fun applyLocalMuteIntent(state: SessionState, session: Int, muted: Boolean): IntentResult {
     val user = state.server.users[session] ?: return IntentResult(state)
     if (user.localMuted == muted) return IntentResult(state)
@@ -87,6 +87,18 @@ fun applyLocalIgnoreIntent(state: SessionState, session: Int, ignored: Boolean):
         state.copy(
             server = state.server.copy(
                 users = state.server.users.putting(session, user.copy(localIgnored = ignored)),
+            ),
+        ),
+    )
+}
+
+fun applyLocalVolumeIntent(state: SessionState, session: Int, db: Int): IntentResult {
+    val user = state.server.users[session] ?: return IntentResult(state)
+    if (user.localVolumeDb == db) return IntentResult(state)
+    return IntentResult(
+        state.copy(
+            server = state.server.copy(
+                users = state.server.users.putting(session, user.copy(localVolumeDb = db)),
             ),
         ),
     )

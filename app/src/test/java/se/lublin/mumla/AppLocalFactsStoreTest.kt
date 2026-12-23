@@ -39,6 +39,7 @@ class AppLocalFactsStoreTest {
         var loads = 0
         val muted = mutableSetOf<Int>()
         val ignored = mutableSetOf<Int>()
+        val volumes = mutableMapOf<Int, Int>()
 
         override suspend fun mutedUsers(serverId: Long): List<Int> {
             loads++
@@ -48,6 +49,16 @@ class AppLocalFactsStoreTest {
         override suspend fun ignoredUsers(serverId: Long): List<Int> {
             loads++
             return ignored.toList()
+        }
+
+        override suspend fun userVolumes(serverId: Long): Map<Int, Int> {
+            loads++
+            return volumes.toMap()
+        }
+
+        override suspend fun setLocalVolume(serverId: Long, userId: Int, db: Int) {
+            writes++
+            volumes[userId] = db
         }
 
         override suspend fun setLocalMute(serverId: Long, userId: Int, muted: Boolean) {
@@ -84,6 +95,7 @@ class AppLocalFactsStoreTest {
 
         store.setLocalMute(-1, 42, true)
         store.setLocalIgnore(-1, 42, true)
+        store.setLocalVolume(-1, 42, 3)
         val facts = store.load(-1)
 
         assertEquals(0, dao.writes)
@@ -99,6 +111,7 @@ class AppLocalFactsStoreTest {
 
         store.setLocalMute(1, -1, true)
         store.setLocalIgnore(1, -1, true)
+        store.setLocalVolume(1, -1, 3)
         store.setLocalMute(-1, -2, true)
         store.setLocalIgnore(-1, -2, true)
 

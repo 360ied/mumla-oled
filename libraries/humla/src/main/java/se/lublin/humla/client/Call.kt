@@ -58,6 +58,7 @@ import se.lublin.humla.state.applyChannelState
 import se.lublin.humla.state.applyCodecVersion
 import se.lublin.humla.state.applyLocalIgnoreIntent
 import se.lublin.humla.state.applyLocalMuteIntent
+import se.lublin.humla.state.applyLocalVolumeIntent
 import se.lublin.humla.state.applyPermissionDenied
 import se.lublin.humla.state.applyPermissionQuery
 import se.lublin.humla.state.applyPttIntent
@@ -307,6 +308,15 @@ class Call(
         }
     }
 
+    override fun setLocalVolume(session: Int, db: Int, save: Boolean) = withLink {
+        val userId = s.server.users[session]?.userId
+        update(applyLocalVolumeIntent(s, session, db).state)
+        if (userId != null) {
+            volumesDb[userId] = db
+            if (save) persist { localFactsStore.setLocalVolume(target.server.serverId, userId, db) }
+        }
+    }
+
     fun setVoiceTarget(id: Int) = withLink { update(applyVoiceTargetIntent(s, id).state) }
 
     fun unregisterWhisperTarget(id: Int) = withLink { update(applyUnregisterWhisperIntent(s, id).state) }
@@ -420,6 +430,7 @@ class Call(
         var facts = LocalFacts.empty()
         val mutedIds = HashSet<Int>()
         val ignoredIds = HashSet<Int>()
+        val volumesDb = HashMap<Int, Int>()
         var stats = SessionStats.initial(target.server.host, target.server.port, !target.forceTcp)
         var usingUdp = !target.forceTcp
         var udpFormat: UdpFormat? = null
@@ -435,6 +446,7 @@ class Call(
             facts = loaded
             mutedIds.addAll(loaded.mutedUserIds)
             ignoredIds.addAll(loaded.ignoredUserIds)
+            volumesDb.putAll(loaded.volumesDb)
             s = s.copy(local = s.local.copy(selfMuteDesired = loaded.selfMuted, selfDeafDesired = loaded.selfDeafened))
             stats = stats.copy(host = w.host, port = w.port)
             startNanos = nanoTime()
@@ -551,7 +563,7 @@ class Call(
                 }
                 HumlaTCPMessageType.UserState -> {
                     val msg = message as Mumble.UserState
-                    if (msg.hasSession()) apply(applyUserState(s, msg, mutedIds, ignoredIds))
+                    if (msg.hasSession()) apply(applyUserState(s, msg, mutedIds, ignoredIds, volumesDb))
                 }
                 HumlaTCPMessageType.UserRemove -> {
                     val msg = message as Mumble.UserRemove

@@ -285,20 +285,23 @@ Java_se_lublin_humla_voice_NativeVoiceEngine_nativeSetSettings(
 
 JNIEXPORT void JNICALL
 Java_se_lublin_humla_voice_NativeVoiceEngine_nativeSetPolicy(
-    JNIEnv* env, jclass, jlong handle, jintArray muted, jintArray known,
+    JNIEnv* env, jclass, jlong handle, jintArray muted, jintArray known, jfloatArray gains,
     jboolean transmitAllowed, jboolean pttPressed, jint voiceTarget, jint bitrate,
     jint framesPerPacket) {
     VoiceEngineContext* ctx = getContext(handle);
     if (ctx == nullptr) return;
     std::vector<jint> mutedIds(muted != nullptr ? env->GetArrayLength(muted) : 0);
     std::vector<jint> knownIds(known != nullptr ? env->GetArrayLength(known) : 0);
+    std::vector<jfloat> knownGains(knownIds.size());
     if (!mutedIds.empty()) {
         env->GetIntArrayRegion(muted, 0, static_cast<jsize>(mutedIds.size()), mutedIds.data());
     }
     if (!knownIds.empty()) {
         env->GetIntArrayRegion(known, 0, static_cast<jsize>(knownIds.size()), knownIds.data());
+        env->GetFloatArrayRegion(gains, 0, static_cast<jsize>(knownGains.size()), knownGains.data());
     }
-    ctx->filter.set(mutedIds.data(), mutedIds.size(), knownIds.data(), knownIds.size());
+    ctx->filter.set(mutedIds.data(), mutedIds.size(), knownIds.data(), knownGains.data(),
+                    knownIds.size());
     VoiceControls& c = ctx->controls;
     c.transmitAllowed.store(transmitAllowed == JNI_TRUE);
     c.pttPressed.store(pttPressed == JNI_TRUE);

@@ -105,6 +105,21 @@ interface LocalIgnoreDao {
 }
 
 @Dao
+interface LocalVolumeDao {
+    @Query("SELECT * FROM `local_volume` WHERE `server` = :serverId")
+    suspend fun getVolumes(serverId: Long): List<LocalVolumeEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entry: LocalVolumeEntity)
+
+    @Query("DELETE FROM `local_volume` WHERE `server` = :serverId AND `user` = :userId")
+    suspend fun delete(serverId: Long, userId: Int)
+
+    @Query("DELETE FROM `local_volume` WHERE `server` = :serverId")
+    suspend fun deleteByServer(serverId: Long)
+}
+
+@Dao
 interface CertificateDao {
     @Query("SELECT * FROM `certificates`")
     suspend fun getAll(): List<CertificateEntity>

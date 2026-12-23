@@ -298,6 +298,24 @@ class CallTest {
         assertTrue(rig.call.sessionState.value.server.users.getValue(4).localMuted)
     }
 
+    @Test fun localVolumeFollowsTheRegisteredUserAcrossRejoin() = runTest {
+        val rig = Rig(this)
+        rig.connect()
+        rig.sync()
+        rig.deliver(HumlaTCPMessageType.UserState, userState(3, "carol", 0).toBuilder().setUserId(42).build())
+        rig.call.setLocalVolume(3, -5, save = false)
+        runCurrent()
+        assertEquals(-5, rig.call.sessionState.value.server.users.getValue(3).localVolumeDb)
+        assertTrue(rig.store.load(1).volumesDb.isEmpty())
+        rig.call.setLocalVolume(3, -6, save = true)
+        runCurrent()
+        assertEquals(mapOf(42 to -6), rig.store.load(1).volumesDb)
+
+        rig.deliver(HumlaTCPMessageType.UserRemove, userRemove(3))
+        rig.deliver(HumlaTCPMessageType.UserState, userState(4, "carol", 0).toBuilder().setUserId(42).build())
+        assertEquals(-6, rig.call.sessionState.value.server.users.getValue(4).localVolumeDb)
+    }
+
     @Test fun shoutReplacesTheWhisperTarget() = runTest {
         val rig = Rig(this)
         rig.connect()
