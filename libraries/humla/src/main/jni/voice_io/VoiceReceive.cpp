@@ -217,7 +217,20 @@ bool VoiceReceive::start(const char* host, uint16_t port) {
         m_sock.store(sock, std::memory_order_release);
         m_running.store(true, std::memory_order_release);
     }
-    m_thread = std::thread(&VoiceReceive::loop, this, sock);
+    try {
+        m_thread = std::thread(&VoiceReceive::loop, this, sock);
+    } catch (...) {
+        m_running.store(false, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(m_sockMutex);
+            const int toClose = m_sock.exchange(-1, std::memory_order_acq_rel);
+            if (toClose >= 0) {
+                close(toClose);
+            }
+        }
+        if (m_unavailableSink) m_unavailableSink();
+        return false;
+    }
     return true;
 }
 

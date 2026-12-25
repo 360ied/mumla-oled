@@ -21,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 
 #include "AudioOutputEngine.h"
 
@@ -68,7 +69,7 @@ struct VoiceStreamContext {
 };
 
 // Defined in NativeVoiceEngineJni.cpp.
-VoiceStreamContext* streamContextFromHandle(int64_t handle);
+std::shared_ptr<VoiceStreamContext> streamContextFromHandle(int64_t handle);
 // Android-only in AAudioStreams.cpp: stops and closes any open streams.
 void stopAndCloseVoiceStreams(VoiceStreamContext* ctx);
 

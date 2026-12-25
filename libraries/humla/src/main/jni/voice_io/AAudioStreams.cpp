@@ -260,10 +260,14 @@ extern "C" {
 JNIEXPORT jlongArray JNICALL
 Java_se_lublin_humla_voice_NativeVoiceEngine_nativeOpenStreams(
     JNIEnv* env, jclass /*clazz*/, jlong handle, jint inputPreset, jint usage) {
-    auto* ctx = mumla::voice_io::streamContextFromHandle(handle);
-    if (ctx == nullptr || env == nullptr) {
+    if (env == nullptr) {
         return nullptr;
     }
+    auto ctxHandle = mumla::voice_io::streamContextFromHandle(handle);
+    if (!ctxHandle) {
+        return nullptr;
+    }
+    auto* ctx = ctxHandle.get();
     // Kotlin closes before reopening; clean up defensively so a failure in
     // the previous teardown cannot leak a stream.
     if (ctx->inputStream != nullptr || ctx->outputStream != nullptr) {
@@ -313,9 +317,12 @@ Java_se_lublin_humla_voice_NativeVoiceEngine_nativeOpenStreams(
 JNIEXPORT jboolean JNICALL
 Java_se_lublin_humla_voice_NativeVoiceEngine_nativeStartStreams(
     JNIEnv* /*env*/, jclass /*clazz*/, jlong handle) {
-    auto* ctx = mumla::voice_io::streamContextFromHandle(handle);
-    if (ctx == nullptr || ctx->inputStream == nullptr ||
-        ctx->outputStream == nullptr) {
+    auto ctxHandle = mumla::voice_io::streamContextFromHandle(handle);
+    if (!ctxHandle) {
+        return JNI_FALSE;
+    }
+    auto* ctx = ctxHandle.get();
+    if (ctx->inputStream == nullptr || ctx->outputStream == nullptr) {
         return JNI_FALSE;
     }
     const aaudio_result_t input = AAudioStream_requestStart(
@@ -356,10 +363,11 @@ Java_se_lublin_humla_voice_NativeVoiceEngine_nativeStartStreams(
 JNIEXPORT void JNICALL
 Java_se_lublin_humla_voice_NativeVoiceEngine_nativeStopStreams(
     JNIEnv* /*env*/, jclass /*clazz*/, jlong handle) {
-    auto* ctx = mumla::voice_io::streamContextFromHandle(handle);
-    if (ctx == nullptr) {
+    auto ctxHandle = mumla::voice_io::streamContextFromHandle(handle);
+    if (!ctxHandle) {
         return;
     }
+    auto* ctx = ctxHandle.get();
     if (ctx->inputStream != nullptr) {
         stopStream(static_cast<AAudioStream*>(ctx->inputStream), "input");
     }
@@ -371,9 +379,9 @@ Java_se_lublin_humla_voice_NativeVoiceEngine_nativeStopStreams(
 JNIEXPORT void JNICALL
 Java_se_lublin_humla_voice_NativeVoiceEngine_nativeCloseStreams(
     JNIEnv* /*env*/, jclass /*clazz*/, jlong handle) {
-    auto* ctx = mumla::voice_io::streamContextFromHandle(handle);
-    if (ctx != nullptr) {
-            closeBoth(ctx);
+    auto ctxHandle = mumla::voice_io::streamContextFromHandle(handle);
+    if (ctxHandle) {
+        closeBoth(ctxHandle.get());
     }
 }
 
