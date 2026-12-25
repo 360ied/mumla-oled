@@ -295,29 +295,19 @@ class Call(
     override fun setLocalMute(session: Int, muted: Boolean) = withLink {
         val userId = s.server.users[session]?.userId
         update(applyLocalMuteIntent(s, session, muted).state)
-        if (userId != null) {
-            if (muted) mutedIds.add(userId) else mutedIds.remove(userId)
-            persist { localFactsStore.setLocalMute(target.server.serverId, userId, muted) }
-        }
+        storeMute(userId, muted)
     }
 
     override fun setLocalIgnore(session: Int, ignored: Boolean) = withLink {
         val userId = s.server.users[session]?.userId
         update(applyLocalIgnoreIntent(s, session, ignored).state)
-        if (userId != null) {
-            if (ignored) ignoredIds.add(userId) else ignoredIds.remove(userId)
-            persist { localFactsStore.setLocalIgnore(target.server.serverId, userId, ignored) }
-        }
+        storeIgnore(userId, ignored)
     }
 
     override fun setLocalVolume(session: Int, db: Int) = withLink {
         val userId = s.server.users[session]?.userId
         update(applyLocalVolumeIntent(s, session, db).state)
-        // An unregistered user can carry -1, which names nobody.
-        if (userId != null && userId >= 0) {
-            volumesDb[userId] = db
-            persist { localFactsStore.setLocalVolume(target.server.serverId, userId, db) }
-        }
+        storeVolume(userId, db)
     }
 
     fun setVoiceTarget(id: Int) = withLink { update(applyVoiceTargetIntent(s, id).state) }
@@ -544,6 +534,34 @@ class Call(
             }
         }
 
+        // An unregistered user has no ID, or -1, which names nobody.
+        fun storeMute(userId: Int?, muted: Boolean) {
+            if (userId == null || userId < 0) return
+            if (muted) mutedIds.add(userId) else mutedIds.remove(userId)
+            persist { localFactsStore.setLocalMute(target.server.serverId, userId, muted) }
+        }
+
+        fun storeIgnore(userId: Int?, ignored: Boolean) {
+            if (userId == null || userId < 0) return
+            if (ignored) ignoredIds.add(userId) else ignoredIds.remove(userId)
+            persist { localFactsStore.setLocalIgnore(target.server.serverId, userId, ignored) }
+        }
+
+        fun storeVolume(userId: Int?, db: Int) {
+            if (userId == null || userId < 0) return
+            volumesDb[userId] = db
+            persist { localFactsStore.setLocalVolume(target.server.serverId, userId, db) }
+        }
+
+        /** A user who registers mid-call keeps the settings already in effect, over any stored ones. */
+        fun storeSettingsOnRegistration(msg: Mumble.UserState) {
+            val user = s.server.users[msg.session] ?: return
+            if ((user.userId ?: -1) >= 0 || !msg.hasUserId()) return
+            if (user.localMuted) storeMute(msg.userId, true)
+            if (user.localIgnored) storeIgnore(msg.userId, true)
+            if (user.localVolumeDb != 0) storeVolume(msg.userId, user.localVolumeDb)
+        }
+
         fun handle(type: HumlaTCPMessageType, message: MessageLite) {
             when (type) {
                 HumlaTCPMessageType.Version -> {
@@ -571,7 +589,10 @@ class Call(
                 }
                 HumlaTCPMessageType.UserState -> {
                     val msg = message as Mumble.UserState
-                    if (msg.hasSession()) apply(applyUserState(s, msg, mutedIds, ignoredIds, volumesDb))
+                    if (msg.hasSession()) {
+                        storeSettingsOnRegistration(msg)
+                        apply(applyUserState(s, msg, mutedIds, ignoredIds, volumesDb))
+                    }
                 }
                 HumlaTCPMessageType.UserRemove -> {
                     val msg = message as Mumble.UserRemove

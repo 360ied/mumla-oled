@@ -17,6 +17,7 @@
 package se.lublin.humla.client
 
 import com.google.protobuf.ByteString
+import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -357,6 +358,51 @@ class CallTest {
         assertEquals(-30, users.getValue(3).localVolumeDb)
         assertEquals(0, users.getValue(4).localVolumeDb)
         assertTrue(rig.store.load(1).volumesDb.isEmpty())
+    }
+
+    @Test fun settingsAreKeptWhenAUserRegistersMidCall() = runTest {
+        for (before in listOf(null, -1)) {
+            // The ID already has a stored volume; the one in effect wins.
+            val rig = Rig(this, LocalFacts.empty().copy(volumesDb = persistentMapOf(42 to 3)))
+            rig.connect()
+            rig.sync()
+            val joined = userState(3, "carol", 0).toBuilder()
+            if (before != null) joined.setUserId(before)
+            rig.deliver(HumlaTCPMessageType.UserState, joined.build())
+            rig.call.setLocalMute(3, true)
+            rig.call.setLocalIgnore(3, true)
+            rig.call.setLocalVolume(3, -6)
+            runCurrent()
+
+            rig.deliver(
+                HumlaTCPMessageType.UserState,
+                Mumble.UserState.newBuilder().setSession(3).setUserId(42).build(),
+            )
+            val stored = rig.store.load(1)
+            assertEquals(persistentSetOf(42), stored.mutedUserIds)
+            assertEquals(persistentSetOf(42), stored.ignoredUserIds)
+            assertEquals(mapOf(42 to -6), stored.volumesDb)
+
+            rig.deliver(HumlaTCPMessageType.UserRemove, userRemove(3))
+            rig.deliver(HumlaTCPMessageType.UserState, userState(4, "carol", 0).toBuilder().setUserId(42).build())
+            val carol = rig.call.sessionState.value.server.users.getValue(4)
+            assertTrue(carol.localMuted)
+            assertTrue(carol.localIgnored)
+            assertEquals(-6, carol.localVolumeDb)
+        }
+    }
+
+    @Test fun registeringKeepsStoredSettingsWhenNoneAreInEffect() = runTest {
+        val rig = Rig(this, LocalFacts.empty().copy(volumesDb = persistentMapOf(42 to 3)))
+        rig.connect()
+        rig.sync()
+        rig.deliver(HumlaTCPMessageType.UserState, userState(3, "carol", 0))
+        rig.deliver(
+            HumlaTCPMessageType.UserState,
+            Mumble.UserState.newBuilder().setSession(3).setUserId(42).build(),
+        )
+        assertEquals(3, rig.call.sessionState.value.server.users.getValue(3).localVolumeDb)
+        assertEquals(mapOf(42 to 3), rig.store.load(1).volumesDb)
     }
 
     @Test fun shoutReplacesTheWhisperTarget() = runTest {
