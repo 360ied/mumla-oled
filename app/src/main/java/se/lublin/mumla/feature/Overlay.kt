@@ -60,6 +60,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -106,15 +107,15 @@ class Overlay(
 
     val isShown: Boolean get() = view != null
 
-    /** The notification's toggle: asks for the permission before turning the setting on. */
+    /** Set by the UI while the channel list is on screen. */
+    val channelListVisible = MutableStateFlow(false)
+
+    /** Changes the setting; turning it on without the permission asks for that instead. */
     fun setShown(show: Boolean) {
         if (show && !android.provider.Settings.canDrawOverlays(context)) {
             requestOverlayPermission(context)
-            prefs.edit { it.copy(overlayShown = false) }
-        } else if (settings.value.overlayShown != show) {
-            prefs.edit { it.copy(overlayShown = show) }
         } else {
-            refresh()
+            prefs.edit { it.copy(overlayShown = show) }
         }
     }
 
@@ -122,7 +123,7 @@ class Overlay(
         scope.launch {
             // Granting the overlay permission emits nothing, so session and talk
             // updates recheck it.
-            combine(clientState, settings, sessionState, talkActivity) { _, _, _, _ -> }
+            combine(clientState, settings, sessionState, talkActivity, channelListVisible) { _, _, _, _, _ -> }
                 .collect { refresh() }
         }
         scope.launch { configuration.collect { updatePosition() } }
@@ -133,7 +134,8 @@ class Overlay(
 
     private fun refresh() {
         val wanted = clientState.value is ClientState.Connected && settings.value.overlayShown &&
-            android.provider.Settings.canDrawOverlays(context)
+            android.provider.Settings.canDrawOverlays(context) &&
+            !(settings.value.overlayHiddenInChannels && channelListVisible.value)
         if (!wanted) hide() else if (!isShown) show()
     }
 

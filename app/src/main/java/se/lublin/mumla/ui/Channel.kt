@@ -128,6 +128,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.text.HtmlCompat
 import androidx.exifinterface.media.ExifInterface
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -177,6 +178,10 @@ fun ChannelScreen(
     val pager = rememberPagerState { 2 }
     val scope = rememberCoroutineScope()
     LaunchedEffect(pager.currentPage) { onChatPage(pager.currentPage == 1) }
+    LifecycleStartEffect(pager.currentPage) {
+        container.overlay.channelListVisible.value = pager.currentPage == 0
+        onStopOrDispose { container.overlay.channelListVisible.value = false }
+    }
 
     Column(Modifier.fillMaxSize()) {
         PagerStrip(

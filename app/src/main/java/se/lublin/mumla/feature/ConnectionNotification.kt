@@ -63,7 +63,6 @@ class ConnectionNotification(
     private val sessionState: StateFlow<SessionState>,
     private val events: SharedFlow<SessionEventRecord>,
     private val settings: StateFlow<PrefSnapshot>,
-    private val overlayShown: () -> Boolean,
     private val onAction: (String) -> Unit,
 ) {
     private var mediaSession: MediaSessionCompat? = null
@@ -134,7 +133,7 @@ class ConnectionNotification(
         val channelName = self?.channelId?.let { server.channels[it]?.name }
         val muted = self?.selfMuted ?: false
         val deafened = self?.selfDeafened ?: false
-        val overlay = overlayShown()
+        val overlay = settings.value.overlayShown
         val status = context.getString(
             when {
                 muted && deafened -> R.string.status_notify_muted_and_deafened

@@ -65,7 +65,7 @@ class ConnectionNotificationTest {
         val settings = MutableStateFlow(snapshot)
         val actions = ArrayList<String>()
         val feature = ConnectionNotification(
-            RuntimeEnvironment.getApplication(), state, session, events, settings, { false },
+            RuntimeEnvironment.getApplication(), state, session, events, settings,
         ) { actions.add(it) }
 
         fun current(): Notification = feature.notification.value
@@ -149,6 +149,15 @@ class ConnectionNotificationTest {
             NotificationActionReceiver.ACTION_CANCEL_RECONNECT,
             Shadows.shadowOf(f.current().actions.single().actionIntent).savedIntent.action,
         )
+    }
+
+    @Test fun overlayIconFollowsTheSetting() = runFeature { scope ->
+        val f = Fixture()
+        f.feature.start(scope)
+        f.state.value = connectedState()
+        assertEquals(R.drawable.ic_action_overlay_off, f.current().actions[2].getIcon().resId)
+        f.settings.value = testSnapshot(overlayShown = true)
+        assertEquals(R.drawable.ic_action_overlay_on, f.current().actions[2].getIcon().resId)
     }
 
     @Test fun permissionDeniedRepostsUnlessSuppressed() = runFeature { scope ->
