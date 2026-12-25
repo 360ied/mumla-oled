@@ -107,23 +107,15 @@ class Overlay(
 
     val isShown: Boolean get() = view != null
 
-    /** Turned on and able to show, even while hidden over the channel list. */
-    val isOn: Boolean
-        get() = clientState.value is ClientState.Connected && settings.value.overlayShown &&
-            android.provider.Settings.canDrawOverlays(context)
-
     /** Set by the UI while the channel list is on screen. */
     val channelListVisible = MutableStateFlow(false)
 
-    /** The notification's toggle: asks for the permission before turning the setting on. */
+    /** Changes the setting; turning it on without the permission asks for that instead. */
     fun setShown(show: Boolean) {
         if (show && !android.provider.Settings.canDrawOverlays(context)) {
             requestOverlayPermission(context)
-            prefs.edit { it.copy(overlayShown = false) }
-        } else if (settings.value.overlayShown != show) {
-            prefs.edit { it.copy(overlayShown = show) }
         } else {
-            refresh()
+            prefs.edit { it.copy(overlayShown = show) }
         }
     }
 
@@ -141,7 +133,9 @@ class Overlay(
     }
 
     private fun refresh() {
-        val wanted = isOn && !(settings.value.overlayHiddenInChannels && channelListVisible.value)
+        val wanted = clientState.value is ClientState.Connected && settings.value.overlayShown &&
+            android.provider.Settings.canDrawOverlays(context) &&
+            !(settings.value.overlayHiddenInChannels && channelListVisible.value)
         if (!wanted) hide() else if (!isShown) show()
     }
 
