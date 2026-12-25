@@ -23,6 +23,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -148,11 +149,12 @@ bool VoiceReceive::handleCrypted(const uint8_t* data, size_t length) {
 }
 
 bool VoiceReceive::sendDatagram(const uint8_t* plain, size_t length) {
-    const int sock = m_sock.load(std::memory_order_acquire);
-    if (sock < 0 || !m_running.load(std::memory_order_acquire)) {
+    if (plain == nullptr || length == 0 || length > kMaxDatagram) {
         return false;
     }
-    if (plain == nullptr || length == 0 || length > kMaxDatagram) {
+    std::lock_guard<std::mutex> lock(m_sockMutex);
+    const int sock = m_sock.load(std::memory_order_acquire);
+    if (sock < 0 || !m_running.load(std::memory_order_acquire)) {
         return false;
     }
     uint8_t crypted[kMaxDatagram + 4];
@@ -170,6 +172,22 @@ bool VoiceReceive::start(const char* host, uint16_t port) {
     }
     if (host == nullptr || port == 0) {
         return false;
+    }
+    // Reap a thread left behind by the socket-error exit before replacing
+    // the socket: that path marks the receiver dead without joining (a
+    // thread cannot join itself), so the finished-but-joinable thread is
+    // still here on restart. Move-assigning over it would terminate;
+    // joining a finished thread returns at once. Close the stale fd here
+    // and in stop() so an error-restart never leaks it.
+    if (m_thread.joinable()) {
+        m_thread.join();
+    }
+    {
+        std::lock_guard<std::mutex> lock(m_sockMutex);
+        const int stale = m_sock.exchange(-1, std::memory_order_acq_rel);
+        if (stale >= 0) {
+            close(stale);
+        }
     }
     struct addrinfo hints = {};
     hints.ai_family = AF_UNSPEC;
@@ -194,17 +212,25 @@ bool VoiceReceive::start(const char* host, uint16_t port) {
         if (m_unavailableSink) m_unavailableSink();
         return false;
     }
-    m_sock.store(sock, std::memory_order_release);
-    m_running.store(true, std::memory_order_release);
-    // Reap a thread left behind by the socket-error exit: that path marks
-    // the receiver dead without joining (a thread cannot join itself), so
-    // the finished-but-joinable thread is still here on restart.
-    // Move-assigning over it would terminate; joining a finished thread
-    // returns at once. stop() stays the only closer of the old fd.
-    if (m_thread.joinable()) {
-        m_thread.join();
+    {
+        std::lock_guard<std::mutex> lock(m_sockMutex);
+        m_sock.store(sock, std::memory_order_release);
+        m_running.store(true, std::memory_order_release);
     }
-    m_thread = std::thread(&VoiceReceive::loop, this, sock);
+    try {
+        m_thread = std::thread(&VoiceReceive::loop, this, sock);
+    } catch (...) {
+        m_running.store(false, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(m_sockMutex);
+            const int toClose = m_sock.exchange(-1, std::memory_order_acq_rel);
+            if (toClose >= 0) {
+                close(toClose);
+            }
+        }
+        if (m_unavailableSink) m_unavailableSink();
+        return false;
+    }
     return true;
 }
 
@@ -219,14 +245,18 @@ void VoiceReceive::stop() {
     // on running false; closing only after the join keeps the fd number
     // from being recycled while the receiver still holds its copy.
     // Single writer (control thread only); exchange makes it idempotent.
-    int sock = m_sock.load(std::memory_order_acquire);
-    if (sock >= 0) {
-        shutdown(sock, SHUT_RDWR);
+    {
+        std::lock_guard<std::mutex> lock(m_sockMutex);
+        const int sock = m_sock.load(std::memory_order_acquire);
+        if (sock >= 0) {
+            shutdown(sock, SHUT_RDWR);
+        }
     }
     if (m_thread.joinable()) {
         m_thread.join();
     }
-    int toClose = m_sock.exchange(-1, std::memory_order_acq_rel);
+    std::lock_guard<std::mutex> lock(m_sockMutex);
+    const int toClose = m_sock.exchange(-1, std::memory_order_acq_rel);
     if (toClose >= 0) {
         close(toClose);
     }
@@ -237,17 +267,22 @@ void VoiceReceive::loop(int sock) {
     uint8_t plain[kMaxDatagram + 4];
     while (m_running.load(std::memory_order_acquire)) {
         const ssize_t got = recv(sock, reinterpret_cast<char*>(crypted), sizeof(crypted), 0);
-        if (got <= 0) {
+        if (got == 0) {
+            // A zero-length UDP datagram is valid input, not a socket error.
+            continue;
+        }
+        if (got < 0) {
+            if (errno == EINTR) continue;
             if (!m_running.load(std::memory_order_acquire)) break;
-            // Socket error while running: report once and mark the
-            // receiver dead so a later start() recreates it (a switchback
-            // to UDP re-enters start(); returning early on a stranded
-            // running flag would leave UDP silently dead). Only shutdown
-            // here — close() stays in stop() on the control thread, so a
-            // loop-thread close can never race it and recycle the fd.
-            if (m_unavailableSink) m_unavailableSink();
+            // Socket error while running: clear running and shut down before
+            // reporting so a switchback start() cannot see running still set
+            // while this loop is about to exit. Only shutdown here — close()
+            // stays on the control thread (stop() or the next start() after
+            // this thread is joined), so a loop-thread close can never race
+            // it and recycle the fd.
             m_running.store(false, std::memory_order_release);
             shutdown(sock, SHUT_RDWR);
+            if (m_unavailableSink) m_unavailableSink();
             break;
         }
         if (!m_crypt.isValid() || got < 5) {

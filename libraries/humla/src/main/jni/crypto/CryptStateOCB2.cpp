@@ -139,6 +139,7 @@ void CryptStateOCB2::clear() {
     secure_zero(encrypt_iv, sizeof(encrypt_iv));
     secure_zero(decrypt_iv, sizeof(decrypt_iv));
     secure_zero(decrypt_history, sizeof(decrypt_history));
+    aesKey.clear();
     bInit = false;
     m_hasLastGood.store(false);
     m_statGood.store(0);

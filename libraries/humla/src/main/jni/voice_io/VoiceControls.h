@@ -59,9 +59,18 @@ public:
     void set(const int32_t* muted, size_t mutedCount, const int32_t* known,
              const float* gains, size_t knownCount) {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_muted.assign(muted, muted + mutedCount);
-        m_known.assign(known, known + knownCount);
-        m_gains.assign(gains, gains + knownCount);
+        if (muted != nullptr && mutedCount > 0) {
+            m_muted.assign(muted, muted + mutedCount);
+        } else {
+            m_muted.clear();
+        }
+        if (known != nullptr && gains != nullptr && knownCount > 0) {
+            m_known.assign(known, known + knownCount);
+            m_gains.assign(gains, gains + knownCount);
+        } else {
+            m_known.clear();
+            m_gains.clear();
+        }
     }
 
     // The sender's local volume factor, or 0 when its voice is dropped.

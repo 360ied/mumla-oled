@@ -115,62 +115,69 @@ bool writeVarint(int64_t value, uint8_t* out, size_t capacity, size_t* written) 
 }
 
 // Returns false on truncation (BufferUnderflow parity: the caller drops).
+// The 0xF8 prefix bitwise-inverts the following value. Handle chains
+// iteratively so crafted nested prefixes cannot recurse the stack away.
 bool readVarint(const uint8_t* data, size_t length, size_t* offset, int64_t* value) {
-    if (*offset >= length) {
-        return false;
+    if (data == nullptr || offset == nullptr || value == nullptr) return false;
+    size_t pos = *offset;
+    int negations = 0;
+    while (pos < length && (data[pos] & 0xFCU) == 0xF8U) {
+        ++negations;
+        ++pos;
     }
-    uint64_t v = data[(*offset)++];
+    if (pos >= length) return false;
+    const uint8_t v = data[pos++];
     int64_t i = 0;
-    if ((v & 0x80ULL) == 0x00ULL) {
-        i = static_cast<int64_t>(v & 0x7FULL);
-    } else if ((v & 0xC0ULL) == 0x80ULL) {
-        if (*offset >= length) return false;
-        uint64_t n = data[(*offset)++];
-        i = static_cast<int64_t>(((v & 0x3FULL) << 8) | n);
-    } else if ((v & 0xF0ULL) == 0xF0ULL) {
-        uint64_t tmp = v & 0xFCULL;
-        if (tmp == 0xF0) {
-            if (*offset + 4 > length) return false;
-            uint64_t b0 = data[(*offset)++];
-            uint64_t b1 = data[(*offset)++];
-            uint64_t b2 = data[(*offset)++];
-            uint64_t b3 = data[(*offset)++];
+    if ((v & 0x80U) == 0x00U) {
+        i = static_cast<int64_t>(v & 0x7FU);
+    } else if ((v & 0xC0U) == 0x80U) {
+        if (pos >= length) return false;
+        const uint64_t n = data[pos++];
+        i = static_cast<int64_t>(((v & 0x3FU) << 8) | n);
+    } else if ((v & 0xF0U) == 0xF0U) {
+        const uint64_t tmp = v & 0xFCU;
+        if (tmp == 0xF0U) {
+            if (pos + 4 > length) return false;
+            const uint64_t b0 = data[pos++];
+            const uint64_t b1 = data[pos++];
+            const uint64_t b2 = data[pos++];
+            const uint64_t b3 = data[pos++];
             i = static_cast<int64_t>((b0 << 24) | (b1 << 16) | (b2 << 8) | b3);
-        } else if (tmp == 0xF4) {
-            if (*offset + 8 > length) return false;
-            uint64_t b0 = data[(*offset)++];
-            uint64_t b1 = data[(*offset)++];
-            uint64_t b2 = data[(*offset)++];
-            uint64_t b3 = data[(*offset)++];
-            uint64_t b4 = data[(*offset)++];
-            uint64_t b5 = data[(*offset)++];
-            uint64_t b6 = data[(*offset)++];
-            uint64_t b7 = data[(*offset)++];
+        } else if (tmp == 0xF4U) {
+            if (pos + 8 > length) return false;
+            const uint64_t b0 = data[pos++];
+            const uint64_t b1 = data[pos++];
+            const uint64_t b2 = data[pos++];
+            const uint64_t b3 = data[pos++];
+            const uint64_t b4 = data[pos++];
+            const uint64_t b5 = data[pos++];
+            const uint64_t b6 = data[pos++];
+            const uint64_t b7 = data[pos++];
             i = static_cast<int64_t>((b0 << 56) | (b1 << 48) | (b2 << 40) | (b3 << 32) |
                                      (b4 << 24) | (b5 << 16) | (b6 << 8) | b7);
-        } else if (tmp == 0xF8) {
-            int64_t inner = 0;
-            if (!readVarint(data, length, offset, &inner)) return false;
-            i = ~inner;
-        } else if (tmp == 0xFC) {
-            i = ~(static_cast<int64_t>(v & 0x03ULL));
+        } else if (tmp == 0xFCU) {
+            i = ~(static_cast<int64_t>(v & 0x03U));
         } else {
             return false;
         }
-    } else if ((v & 0xF0ULL) == 0xE0ULL) {
-        if (*offset + 3 > length) return false;
-        uint64_t b1 = data[(*offset)++];
-        uint64_t b2 = data[(*offset)++];
-        uint64_t b3 = data[(*offset)++];
-        i = static_cast<int64_t>(((v & 0x0FULL) << 24) | (b1 << 16) | (b2 << 8) | b3);
-    } else if ((v & 0xE0ULL) == 0xC0ULL) {
-        if (*offset + 2 > length) return false;
-        uint64_t b1 = data[(*offset)++];
-        uint64_t b2 = data[(*offset)++];
-        i = static_cast<int64_t>(((v & 0x1FULL) << 16) | (b1 << 8) | b2);
+    } else if ((v & 0xF0U) == 0xE0U) {
+        if (pos + 3 > length) return false;
+        const uint64_t b1 = data[pos++];
+        const uint64_t b2 = data[pos++];
+        const uint64_t b3 = data[pos++];
+        i = static_cast<int64_t>(((v & 0x0FU) << 24) | (b1 << 16) | (b2 << 8) | b3);
+    } else if ((v & 0xE0U) == 0xC0U) {
+        if (pos + 2 > length) return false;
+        const uint64_t b1 = data[pos++];
+        const uint64_t b2 = data[pos++];
+        i = static_cast<int64_t>(((v & 0x1FU) << 16) | (b1 << 8) | b2);
     } else {
         return false;
     }
+    if ((negations & 1) != 0) {
+        i = ~i;
+    }
+    *offset = pos;
     *value = i;
     return true;
 }
