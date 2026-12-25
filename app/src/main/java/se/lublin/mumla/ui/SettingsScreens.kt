@@ -415,6 +415,12 @@ private fun AppearancePage(container: AppContainer, s: PrefSnapshot) {
         repo.edit { it.copy(showUserCount = v) }
     }
     SwitchPref(R.string.pref_overlay, R.string.pref_overlay_summary, s.overlayShown) { v -> repo.edit { it.copy(overlayShown = v) } }
+    SwitchPref(
+        R.string.pref_overlay_hide_in_channels,
+        R.string.pref_overlay_hide_in_channels_summary,
+        s.overlayHiddenInChannels,
+        enabled = s.overlayShown,
+    ) { v -> repo.edit { it.copy(overlayHiddenInChannels = v) } }
     ListPref(
         R.string.pref_overlay_placement,
         R.array.overlayPlacementNames,

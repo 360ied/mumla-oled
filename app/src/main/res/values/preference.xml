@@ -127,6 +127,8 @@
     <string name="pref_start_upIn_pinned_mode_sum">Enables \"Pinned channels\" mode after connecting (hides channels that are not pinned).</string>
     <string name="pref_overlay">Channel overlay</string>
     <string name="pref_overlay_summary">Display a floating voice HUD showing active channel members.</string>
+    <string name="pref_overlay_hide_in_channels">Hide overlay in channel list</string>
+    <string name="pref_overlay_hide_in_channels_summary">Hide the overlay while the channel list is on screen.</string>
     <string name="pref_overlay_placement">Overlay placement</string>
     <string name="overlay_placement_floating">Floating (draggable)</string>
     <string name="overlay_placement_top_left">↖ Top left (pinned, touch-through)</string>

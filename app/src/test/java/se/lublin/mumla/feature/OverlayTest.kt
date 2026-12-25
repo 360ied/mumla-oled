@@ -94,6 +94,22 @@ class OverlayTest {
         assertFalse(f.overlay.isShown)
     }
 
+    @Test fun hidesOverTheChannelListOnlyWithTheSetting() = runFeature { scope ->
+        ShadowSettings.setCanDrawOverlays(true)
+        val f = Fixture(scope)
+        f.overlay.start(scope)
+        f.state.value = connectedState()
+        f.prefs.edit { it.copy(overlayShown = true) }
+        f.overlay.channelListVisible.value = true
+        assertTrue(f.overlay.isShown)
+        f.prefs.edit { it.copy(overlayHiddenInChannels = true) }
+        assertFalse(f.overlay.isShown)
+        // The notification's toggle still reads as on, so it can turn it off.
+        assertTrue(f.overlay.isOn)
+        f.overlay.channelListVisible.value = false
+        assertTrue(f.overlay.isShown)
+    }
+
     @Test fun theWindowFitsTheMembersAndComposesAgainAfterHiding() = runFeature { scope ->
         ShadowSettings.setCanDrawOverlays(true)
         val f = Fixture(scope)

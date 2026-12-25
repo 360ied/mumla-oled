@@ -100,6 +100,7 @@ class SettingsTest {
             showUserCount = true,
             startUpInPinnedMode = true,
             overlayShown = true,
+            overlayHiddenInChannels = true,
             overlayPlacement = Settings.OVERLAY_PLACEMENT_TOP_LEFT,
             overlayPosX = 11,
             overlayPosY = 22,
@@ -141,6 +142,7 @@ class SettingsTest {
             booleanPreferencesKey("show_user_count") to expected.showUserCount,
             booleanPreferencesKey("startUpInPinnedMode") to expected.startUpInPinnedMode,
             booleanPreferencesKey("overlay_shown") to expected.overlayShown,
+            booleanPreferencesKey("overlay_hidden_in_channels") to expected.overlayHiddenInChannels,
             stringPreferencesKey("overlay_placement") to expected.overlayPlacement,
             intPreferencesKey("overlay_hud_pos_x") to 11,
             intPreferencesKey("overlay_hud_pos_y") to 22,
@@ -155,7 +157,7 @@ class SettingsTest {
             "certificateId", "defaultUsername", "forceTcp", "muted", "deafened", "firstRun",
             "audio_per_packet", "half_duplex", "handset_mode", "bluetooth_headset",
             "ptt_sound", "adaptive_leveler", "stay_awake", "show_user_count",
-            "startUpInPinnedMode", "overlay_shown", "overlay_placement",
+            "startUpInPinnedMode", "overlay_shown", "overlay_hidden_in_channels", "overlay_placement",
             "overlay_hud_pos_x", "overlay_hud_pos_y",
         )
         val written = repository()

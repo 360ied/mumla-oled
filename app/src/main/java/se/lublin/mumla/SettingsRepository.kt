@@ -78,6 +78,7 @@ data class PrefSnapshot(
     val showUserCount: Boolean = false,
     val startUpInPinnedMode: Boolean = false,
     val overlayShown: Boolean = false,
+    val overlayHiddenInChannels: Boolean = false,
     val overlayPlacement: String = Settings.OVERLAY_PLACEMENT_FLOATING,
     /** The floating overlay's saved position; null until first dragged. */
     val overlayPosX: Int? = null,
@@ -184,6 +185,7 @@ class SettingsRepository(
         val SHOW_USER_COUNT = booleanPreferencesKey("show_user_count")
         val START_UP_IN_PINNED_MODE = booleanPreferencesKey("startUpInPinnedMode")
         val OVERLAY_SHOWN = booleanPreferencesKey("overlay_shown")
+        val OVERLAY_HIDDEN_IN_CHANNELS = booleanPreferencesKey("overlay_hidden_in_channels")
         val OVERLAY_PLACEMENT = stringPreferencesKey("overlay_placement")
         val OVERLAY_POS_X = intPreferencesKey("overlay_hud_pos_x")
         val OVERLAY_POS_Y = intPreferencesKey("overlay_hud_pos_y")
@@ -232,6 +234,7 @@ class SettingsRepository(
             showUserCount = this[Keys.SHOW_USER_COUNT] ?: DEFAULTS.showUserCount,
             startUpInPinnedMode = this[Keys.START_UP_IN_PINNED_MODE] ?: DEFAULTS.startUpInPinnedMode,
             overlayShown = this[Keys.OVERLAY_SHOWN] ?: DEFAULTS.overlayShown,
+            overlayHiddenInChannels = this[Keys.OVERLAY_HIDDEN_IN_CHANNELS] ?: DEFAULTS.overlayHiddenInChannels,
             overlayPlacement = this[Keys.OVERLAY_PLACEMENT] ?: DEFAULTS.overlayPlacement,
             overlayPosX = this[Keys.OVERLAY_POS_X],
             overlayPosY = this[Keys.OVERLAY_POS_Y],
@@ -278,6 +281,7 @@ class SettingsRepository(
             put(Keys.SHOW_USER_COUNT, old.showUserCount, new.showUserCount)
             put(Keys.START_UP_IN_PINNED_MODE, old.startUpInPinnedMode, new.startUpInPinnedMode)
             put(Keys.OVERLAY_SHOWN, old.overlayShown, new.overlayShown)
+            put(Keys.OVERLAY_HIDDEN_IN_CHANNELS, old.overlayHiddenInChannels, new.overlayHiddenInChannels)
             put(Keys.OVERLAY_PLACEMENT, old.overlayPlacement, new.overlayPlacement)
             put(Keys.OVERLAY_POS_X, old.overlayPosX, new.overlayPosX)
             put(Keys.OVERLAY_POS_Y, old.overlayPosY, new.overlayPosY)

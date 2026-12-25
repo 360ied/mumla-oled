@@ -191,7 +191,7 @@ class AppContainer(
         when (action) {
             NotificationActionReceiver.ACTION_MUTE -> toggleSelfMute()
             NotificationActionReceiver.ACTION_DEAFEN -> toggleDeafen()
-            NotificationActionReceiver.ACTION_TOGGLE_OVERLAY -> overlay.setShown(!overlay.isShown)
+            NotificationActionReceiver.ACTION_TOGGLE_OVERLAY -> overlay.setShown(!overlay.isOn)
             NotificationActionReceiver.ACTION_DISCONNECT -> call.disconnect()
             NotificationActionReceiver.ACTION_CANCEL_RECONNECT -> call.cancelReconnect()
             ConnectionNotification.ACTION_MEDIA_KEY_MUTE -> {
@@ -215,7 +215,7 @@ class AppContainer(
 
     val connectionNotification = ConnectionNotification(
         context, runtime.call.state, runtime.sessionState, runtime.events, settingsSnapshot,
-        overlayShown = { overlay.isShown },
+        overlayShown = { overlay.isOn },
         onAction = ::onNotificationAction,
     )
 

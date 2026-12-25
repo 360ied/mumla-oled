@@ -88,6 +88,8 @@
     <string name="pref_start_up_in_pinned_mode">Mode salons épinglés</string>
     <string name="pref_overlay">Superposition de salon</string>
     <string name="pref_overlay_summary">Afficher un HUD vocal flottant montrant les membres actifs du salon.</string>
+    <string name="pref_overlay_hide_in_channels">Masquer dans la liste des salons</string>
+    <string name="pref_overlay_hide_in_channels_summary">Masquer la superposition lorsque la liste des salons est affichée.</string>
     <string name="pref_overlay_placement">Disposition de la superposition</string>
     <string name="overlay_placement_floating">Flottant (déplaçable)</string>
     <string name="overlay_placement_top_left">↖ En haut à gauche (épinglé, tactile transparent)</string>
