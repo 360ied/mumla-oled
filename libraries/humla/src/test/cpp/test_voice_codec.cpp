@@ -371,6 +371,26 @@ void run_voice_codec_tests() {
             &truncatedParsed));
     }
 
+    // Odd negation chains apply the inversion (0xF8 0x04 -> ~4 = -5), both
+    // at a single prefix and at maximal chain depth.
+    {
+        const uint8_t oddPing[] = {0x20, 0xF8, 0x04};
+        ParsedDatagram parsed;
+        TEST_ASSERT_TRUE(mumla::voice_codec::parseDatagram(
+            UdpFormat::LEGACY, oddPing, sizeof(oddPing), &parsed));
+        TEST_ASSERT_TRUE(parsed.kind == ParsedDatagram::PING);
+        TEST_ASSERT_EQ(parsed.pingTimestamp, static_cast<uint64_t>(-5LL));
+
+        std::vector<uint8_t> deepOddPing(2047, 0xF8);
+        deepOddPing[0] = 0x20;
+        deepOddPing.back() = 0x04;
+        ParsedDatagram deepParsed;
+        TEST_ASSERT_TRUE(mumla::voice_codec::parseDatagram(
+            UdpFormat::LEGACY, deepOddPing.data(), deepOddPing.size(), &deepParsed));
+        TEST_ASSERT_TRUE(deepParsed.kind == ParsedDatagram::PING);
+        TEST_ASSERT_EQ(deepParsed.pingTimestamp, static_cast<uint64_t>(-5LL));
+    }
+
     // Twelve-frame bound: frames past the twelfth drop and count. Twenty
     // 4-byte frames keep the 12-byte positional-trailer check from tripping
     // (5-byte frames never land the remainder on exactly 12), so the bound
