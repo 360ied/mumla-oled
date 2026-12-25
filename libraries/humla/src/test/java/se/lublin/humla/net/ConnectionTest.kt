@@ -40,7 +40,7 @@ class ConnectionTest {
     private val listener = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
     private val client = Socket(listener.inetAddress, listener.localPort)
     private val server = listener.accept()
-    private val connection = Connection(client, "127.0.0.1", listener.localPort)
+    private val connection = Connection(client, "voice.example.org", listener.localPort)
 
     /** Every sink callback, in arrival order. */
     private val received = LinkedBlockingQueue<Any>()
@@ -65,6 +65,10 @@ class ConnectionTest {
     }
 
     private fun next(): Any = received.poll(5, TimeUnit.SECONDS) ?: error("no callback")
+
+    @Test fun addressIsTheNumericPeer() {
+        assertEquals(listener.inetAddress.hostAddress, connection.address)
+    }
 
     @Test fun sendsFramesInOrder() {
         connection.start(sink)

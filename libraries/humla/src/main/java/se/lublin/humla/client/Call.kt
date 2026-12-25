@@ -635,7 +635,7 @@ class Call(
             val format = udpFormat ?: UdpFormat.DEFAULT
             udpFormat = format
             runCatching { route.sessionStarted() }
-            runCatching { voice.start(w.host, w.port, format, cryptKeys) }
+            runCatching { voice.start(w.address, w.port, format, cryptKeys) }
             voice.setUdp(usingUdp)
             if (target.forceTcp) send(HumlaTCPMessageType.UDPTunnel, Connection.tunnelRequest())
             if (link !== this) return

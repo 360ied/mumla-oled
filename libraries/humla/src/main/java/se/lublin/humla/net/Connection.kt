@@ -37,9 +37,12 @@ import javax.net.ssl.SSLHandshakeException
  * Sends only queue the frame and never block; a full queue throws.
  */
 interface Wire {
-    /** SRV-resolved address, where voice goes. */
+    /** SRV-resolved server name. */
     val host: String
     val port: Int
+
+    /** The connected peer's numeric IP, where voice goes without another DNS lookup. */
+    val address: String
 
     fun start(sink: Sink)
     fun send(type: HumlaTCPMessageType, message: MessageLite)
@@ -80,6 +83,7 @@ class Connection internal constructor(
     override val host: String,
     override val port: Int,
 ) : Wire {
+    override val address: String = socket.inetAddress.hostAddress!!
     private val outbound = ArrayBlockingQueue<ByteArray>(OUTBOUND_CAPACITY)
     private var writer: Thread? = null
 

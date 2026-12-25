@@ -56,10 +56,12 @@ class FakeVoice(
     var lastKeys: CryptKeys? = null
     @Volatile var crypt: CryptCounts = CryptCounts.zero()
     val startFormats: MutableList<UdpFormat> = Collections.synchronizedList(ArrayList())
+    val startHosts: MutableList<String> = Collections.synchronizedList(ArrayList())
 
     override fun start(host: String, port: Int, format: UdpFormat, keys: CryptKeys?) {
         startsCount.incrementAndGet()
         startFormats.add(format)
+        startHosts.add(host)
         order.add("voice-start")
     }
 
@@ -116,6 +118,7 @@ class FakeRoute(val order: MutableList<String>) : RouteLifecycle {
 class FakeWire(
     override val host: String = "127.0.0.1",
     override val port: Int = 64738,
+    override val address: String = "127.0.0.1",
 ) : Wire {
     private var sink: Wire.Sink? = null
     private val held = ArrayList<(Wire.Sink) -> Unit>()

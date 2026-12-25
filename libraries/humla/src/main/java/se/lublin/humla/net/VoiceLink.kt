@@ -52,7 +52,8 @@ interface VoiceLink {
     var listener: Listener?
 
     /**
-     * Start network voice with the session's UDP address, the UDP format
+     * Start network voice with the server's numeric IP (a name would block
+     * the call thread on DNS) and port, the UDP format
      * fixed by the server's Version, and the keys if CryptSetup already
      * arrived. Voice starts on the TCP tunnel; [setUdp] moves it.
      */

@@ -125,6 +125,15 @@ class CallTest {
         assertEquals("127.0.0.1", rig.call.stats.value?.host)
     }
 
+    @Test fun voiceGoesToTheConnectedAddressNotTheName() = runTest {
+        val rig = Rig(this)
+        rig.connector.wires.add(FakeWire(host = "voice.example.org", address = "192.0.2.7"))
+        rig.connect()
+        rig.sync()
+        assertEquals(listOf("192.0.2.7"), rig.voice.startHosts)
+        assertEquals("voice.example.org", rig.call.stats.value?.host)
+    }
+
     @Test fun forcedTcpAsksTheServerToTunnel() = runTest {
         val rig = Rig(this)
         rig.connect(testTarget(forceTcp = true))
