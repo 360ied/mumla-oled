@@ -122,9 +122,8 @@ app/src/main/java/se/lublin/mumla/AppContainer.kt
 
 The planned list above also named `HumlaTCP.kt` and `VoiceEngine.kt`.
 Step 3 moved the TCP reader into `TransportImpl` and left `HumlaTCP`
-without a caller, so step 8 deletes it. Since 5a.4 the `VoiceEngine`
-control thread has been `Dispatchers.IO.limitedParallelism(1)`, which
-matches no pattern.
+without a caller, so step 8 deletes it. `VoiceEngine` runs on the call
+thread through the scope `HumlaRuntime` gives it.
 
 From step 8, `check_architecture.py` holds this state:
 
