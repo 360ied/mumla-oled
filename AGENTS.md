@@ -46,12 +46,8 @@
 - **Third-Party Submodules**: Registered directly in the root
   `.gitmodules` (not nested inside another submodule):
   `libraries/humla/src/main/jni/{opus, rnnoise, nanopb}`.
-- **Vision**: [`docs/vision/`](docs/vision/README.md) sets the
-  direction: one thread owns the call, only the outside world gets a
-  boundary, lean on the platform, match upstream. Prefer deleting and
-  collapsing code over adding layers. `docs/target-architecture/`
-  describes the structure being taken apart; it is history, not a
-  guide. Until the gate is cut down, `scripts/check_architecture.py`
+- **Architecture Gate**: `docs/target-architecture/` is history, not
+  a guide. `scripts/check_architecture.py`
   enforces concurrency, Android-free package, and native-layer
   checks, plus the boundary-only rule (the
   allowlist and `BOUNDARY_FILES` must list the same paths), the R8
