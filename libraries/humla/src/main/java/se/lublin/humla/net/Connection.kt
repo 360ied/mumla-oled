@@ -89,15 +89,15 @@ class Connection internal constructor(
 
     override fun start(sink: Wire.Sink) {
         // Writer first: the reader's close() must see it to interrupt it.
-        writer = spawn("connection-writer") { write(sink) }
-        spawn("connection-reader") { read(sink) }
-    }
-
-    private fun spawn(name: String, body: () -> Unit): Thread =
-        Thread(body, name).apply {
+        writer = Thread({ write(sink) }, "connection-writer").apply {
             isDaemon = true
             start()
         }
+        Thread({ read(sink) }, "connection-reader").apply {
+            isDaemon = true
+            start()
+        }
+    }
 
     private fun write(sink: Wire.Sink) {
         val output = socket.outputStream.buffered()

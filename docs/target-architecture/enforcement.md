@@ -104,7 +104,7 @@ gaps.
 
 ### End state
 
-Step 8 reduces the allowlist and `BOUNDARY_FILES` to the same five files,
+Step 8 reduces the allowlist and `BOUNDARY_FILES` to the same few files,
 all at real boundaries:
 
 ```text
@@ -114,14 +114,15 @@ libraries/humla/src/main/java/se/lublin/humla/HumlaRuntime.kt
 app/src/main/java/se/lublin/mumla/AppContainer.kt
 ```
 
-- `TransportImpl`: the reader thread's blocking socket read.
+- `Connection`: the reader thread's blocking socket read, and the writer
+  thread that keeps a slow uplink from blocking the call thread.
 - `HumlaSSLSocketFactory`: TLS callbacks on the socket thread.
-- `RouteControl`: owns its `HandlerThread` and the handler for platform
-  callbacks.
+- `HumlaRuntime`: owns the call thread's `HandlerThread` and the handler
+  for platform callbacks.
 - `AppContainer`: the startup settings read.
 
 The planned list above also named `HumlaTCP.kt` and `VoiceEngine.kt`.
-Step 3 moved the TCP reader into `TransportImpl` and left `HumlaTCP`
+Step 3 moved the TCP reader into `TransportImpl` (now `Connection`) and left `HumlaTCP`
 without a caller, so step 8 deletes it. `VoiceEngine` runs on the call
 thread through the scope `HumlaRuntime` gives it.
 

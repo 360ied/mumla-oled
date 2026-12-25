@@ -56,7 +56,8 @@ SINGLE_THREADED_ENGINE = True
 # block) is a deliberate, reviewed change; from step 8 the allowlist must
 # list exactly these paths.
 BOUNDARY_FILES = (
-    # The reader thread's blocking socket read.
+    # The reader thread's blocking socket read, and the writer thread that
+    # keeps a slow uplink from blocking the call thread.
     "libraries/humla/src/main/java/se/lublin/humla/net/Connection.kt",
     # TLS callbacks on the socket thread.
     "libraries/humla/src/main/java/se/lublin/humla/net/HumlaSSLSocketFactory.kt",
