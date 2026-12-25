@@ -23,6 +23,7 @@
 #include <new>
 #include <vector>
 
+#include "Aes128.h"
 #include "OpusVoiceDecoder.h"
 #include "OpusVoiceEncoder.h"
 #include "RnnoiseProcessor.h"
@@ -359,7 +360,11 @@ Java_se_lublin_humla_voice_NativeVoiceEngine_nativeSetKeys(JNIEnv* env, jclass, 
     env->GetByteArrayRegion(key, 0, 16, reinterpret_cast<jbyte*>(k));
     env->GetByteArrayRegion(eiv, 0, 16, reinterpret_cast<jbyte*>(e));
     env->GetByteArrayRegion(div, 0, 16, reinterpret_cast<jbyte*>(d));
-    return ctx->receive.setKeys(k, e, d) ? JNI_TRUE : JNI_FALSE;
+    const bool ok = ctx->receive.setKeys(k, e, d);
+    humla::crypto::secure_zero(k, sizeof(k));
+    humla::crypto::secure_zero(e, sizeof(e));
+    humla::crypto::secure_zero(d, sizeof(d));
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL
@@ -371,7 +376,9 @@ Java_se_lublin_humla_voice_NativeVoiceEngine_nativeSetDecryptIv(JNIEnv* env, jcl
     }
     uint8_t d[16];
     env->GetByteArrayRegion(div, 0, 16, reinterpret_cast<jbyte*>(d));
-    return ctx->receive.setDecryptIv(d) ? JNI_TRUE : JNI_FALSE;
+    const bool ok = ctx->receive.setDecryptIv(d);
+    humla::crypto::secure_zero(d, sizeof(d));
+    return ok ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jbyteArray JNICALL
@@ -385,6 +392,7 @@ Java_se_lublin_humla_voice_NativeVoiceEngine_nativeGetEncryptIv(JNIEnv* env, jcl
     if (arr != nullptr) {
         env->SetByteArrayRegion(arr, 0, 16, reinterpret_cast<jbyte*>(out));
     }
+    humla::crypto::secure_zero(out, sizeof(out));
     return arr;
 }
 
