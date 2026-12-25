@@ -26,6 +26,11 @@
 #include "VoiceIo.h"
 #include "VoiceReceive.h"
 
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -596,9 +601,13 @@ void testReceiveSocketErrorClearsRunning() {
         rx.sendDatagram(plain, sizeof(plain));
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
+    for (int i = 0; i < 50 && !unavailableFired; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
     TEST_ASSERT_TRUE(unavailableFired);
     TEST_ASSERT_FALSE(rx.running());
-    // The loop never closes: single-close ownership stays in stop().
+    // The loop never closes: start/stop own the close, and start closes
+    // the stale fd before rebinding so the error-restart path cannot leak it.
     TEST_ASSERT_TRUE(rx.socketFd() >= 0);
     // Recreate after the error: Start-after-error rebinds fresh (the
     // switchback path depends on exactly this).
@@ -609,6 +618,53 @@ void testReceiveSocketErrorClearsRunning() {
     TEST_ASSERT_FALSE(rx.running());
     TEST_ASSERT_EQ(rx.socketFd(), -1);
     std::cout << "  [PASS] testReceiveSocketErrorClearsRunning" << std::endl;
+}
+
+void testReceiveZeroLengthDatagramIsNotAnError() {
+    g_testCount++;
+    VoiceIo io(fakeFactory());
+    SenderFilter filter;
+    VoiceReceive rx(&io, &filter);
+    const uint8_t key[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+    TEST_ASSERT_TRUE(rx.setKeys(key, key, key));
+
+    // Bind a loopback UDP server so the receiver's connected socket accepts
+    // datagrams from a known source address and port.
+    const int server = socket(AF_INET, SOCK_DGRAM, 0);
+    TEST_ASSERT_TRUE(server >= 0);
+    sockaddr_in serverAddr{};
+    serverAddr.sin_family = AF_INET;
+    serverAddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    serverAddr.sin_port = 0;
+    TEST_ASSERT_TRUE(bind(server, reinterpret_cast<sockaddr*>(&serverAddr),
+                          sizeof(serverAddr)) == 0);
+    socklen_t serverLen = sizeof(serverAddr);
+    TEST_ASSERT_TRUE(getsockname(server, reinterpret_cast<sockaddr*>(&serverAddr),
+                                 &serverLen) == 0);
+    const uint16_t port = ntohs(serverAddr.sin_port);
+
+    bool unavailableFired = false;
+    rx.setUnavailableSink([&]() { unavailableFired = true; });
+    TEST_ASSERT_TRUE(rx.start("127.0.0.1", port));
+
+    sockaddr_in localAddr{};
+    socklen_t localLen = sizeof(localAddr);
+    TEST_ASSERT_TRUE(getsockname(rx.socketFd(), reinterpret_cast<sockaddr*>(&localAddr),
+                                 &localLen) == 0);
+    char empty = 0;
+    for (int i = 0; i < 5 && rx.running(); ++i) {
+        const ssize_t sent = sendto(server, &empty, 0, 0,
+                                    reinterpret_cast<sockaddr*>(&localAddr),
+                                    sizeof(localAddr));
+        TEST_ASSERT_TRUE(sent == 0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    TEST_ASSERT_TRUE(rx.running());
+    TEST_ASSERT_FALSE(unavailableFired);
+    rx.stop();
+    TEST_ASSERT_FALSE(rx.running());
+    close(server);
+    std::cout << "  [PASS] testReceiveZeroLengthDatagramIsNotAnError" << std::endl;
 }
 
 void testReceiveStopLeavesNothing() {
@@ -672,6 +728,7 @@ void run_voice_io_tests() {
     testReceiveResyncFiresExactlyOnce();
     testReceiveLoopbackPingFiresSink();
     testReceiveSocketErrorClearsRunning();
+    testReceiveZeroLengthDatagramIsNotAnError();
     testReceiveStopLeavesNothing();
     testEmptyProtobufTerminatorQueuesNothing();
 }

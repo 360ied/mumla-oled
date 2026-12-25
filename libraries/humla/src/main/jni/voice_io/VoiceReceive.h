@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <thread>
 
 #include "CryptStateOCB2.h"
@@ -107,7 +108,9 @@ private:
     humla::crypto::CryptStateOCB2 m_crypt;
     voice_codec::UdpFormat m_format = voice_codec::UdpFormat::LEGACY;
     std::atomic<bool> m_running{false};
-    // Control owns the fd's lifetime; capture reads it to send.
+    // Control owns the fd's lifetime; capture reads it to send under
+    // m_sockMutex so close()/replacement cannot race an in-flight send.
+    mutable std::mutex m_sockMutex;
     std::atomic<int> m_sock{-1};
     std::thread m_thread;
     PingSink m_pingSink;
