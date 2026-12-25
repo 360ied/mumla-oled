@@ -116,12 +116,15 @@ struct Aes128Key {
     bool has_hw_aes = false;
 
     Aes128Key() = default;
-    ~Aes128Key() {
-        secure_zero(round_keys, sizeof(round_keys));
-        secure_zero(inv_round_keys, sizeof(inv_round_keys));
-    }
+    ~Aes128Key() { clear(); }
 
     void set_key(const uint8_t key[16]);
+    void clear() {
+        secure_zero(round_keys, sizeof(round_keys));
+        secure_zero(inv_round_keys, sizeof(inv_round_keys));
+        is_initialized = false;
+        has_hw_aes = false;
+    }
 };
 
 inline void aes128_key_expansion(const uint8_t key[16], Aes128Key *k) {

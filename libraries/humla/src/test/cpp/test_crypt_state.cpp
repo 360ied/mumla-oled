@@ -63,6 +63,41 @@ static void test_aes128_fips197() {
     printf("  [PASS] AES-128 FIPS-197 Appendix C.1 (SW and HW SIMD)\n");
 }
 
+static void test_aes128_key_clear() {
+    printf("Testing AES-128 key schedule wipe and CryptStateOCB2::clear...\n");
+
+    const uint8_t key[AES_KEY_SIZE_BYTES] = {
+        0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+        0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f
+    };
+    Aes128Key k;
+    k.set_key(key);
+    assert(k.round_keys[0] == 0x00 && k.round_keys[1] == 0x01);
+    k.clear();
+    for (size_t i = 0; i < sizeof(k.round_keys); ++i) {
+        assert(k.round_keys[i] == 0);
+        assert(k.inv_round_keys[i] == 0);
+    }
+    assert(!k.is_initialized && !k.has_hw_aes);
+
+    CryptStateOCB2 cs;
+    cs.setKey(key, key, key);
+    assert(cs.isValid());
+    cs.clear();
+    assert(!cs.isValid());
+    const uint8_t plain[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    uint8_t out[12];
+    assert(!cs.encrypt(plain, out, sizeof(plain)));
+    assert(!cs.decrypt(out, out, sizeof(out)));
+    // A fresh setKey after clear works normally (no latched invalid state).
+    assert(cs.setKey(key, key, key));
+    assert(cs.encrypt(plain, out, sizeof(plain)));
+    uint8_t decoded[sizeof(plain)];
+    assert(cs.decrypt(out, decoded, sizeof(out)));
+    assert(memcmp(plain, decoded, sizeof(plain)) == 0);
+    printf("  [PASS] AES-128 key schedule wiped by Aes128Key::clear and CryptStateOCB2::clear\n");
+}
+
 static void test_ocb2_krovetz_vectors() {
     printf("Testing OCB2 draft-krovetz-ocb-00.txt reference test vectors...\n");
 
@@ -419,6 +454,7 @@ static void test_concurrency_stress() {
 int main() {
     printf("=== Starting Native CryptStateOCB2 Test Suite ===\n");
     test_aes128_fips197();
+    test_aes128_key_clear();
     test_ocb2_krovetz_vectors();
     test_authcrypt_roundtrip_and_inplace();
     test_xex_star_attack_mitigation();
