@@ -350,6 +350,27 @@ void run_voice_codec_tests() {
             UdpFormat::PROTOBUF, badProtobuf, sizeof(badProtobuf), &parsed));
     }
 
+    // Deeply nested 0xF8 varint prefixes must decode iteratively instead of
+    // recursing the stack away. A maximum-size legacy ping encodes 5 through
+    // an even negation chain; a truncated chain fails cleanly.
+    {
+        std::vector<uint8_t> deepPing(2048, 0xF8);
+        deepPing[0] = 0x20;
+        deepPing.back() = 0x05;
+        ParsedDatagram parsed;
+        TEST_ASSERT_TRUE(mumla::voice_codec::parseDatagram(
+            UdpFormat::LEGACY, deepPing.data(), deepPing.size(), &parsed));
+        TEST_ASSERT_TRUE(parsed.kind == ParsedDatagram::PING);
+        TEST_ASSERT_EQ(parsed.pingTimestamp, static_cast<uint64_t>(5));
+
+        std::vector<uint8_t> deepTruncated(2048, 0xF8);
+        deepTruncated[0] = 0x80;
+        ParsedDatagram truncatedParsed;
+        TEST_ASSERT_FALSE(mumla::voice_codec::parseDatagram(
+            UdpFormat::LEGACY, deepTruncated.data(), deepTruncated.size(),
+            &truncatedParsed));
+    }
+
     // Twelve-frame bound: frames past the twelfth drop and count. Twenty
     // 4-byte frames keep the 12-byte positional-trailer check from tripping
     // (5-byte frames never land the remainder on exactly 12), so the bound
