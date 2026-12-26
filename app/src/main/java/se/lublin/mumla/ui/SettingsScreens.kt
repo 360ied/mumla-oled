@@ -329,6 +329,10 @@ private fun AudioPage(container: AppContainer, s: PrefSnapshot) {
         repo.edit { it.copy(audioInputMethod = v) }
     }
     SwitchPref(R.string.handsetMode, R.string.handsetModeSum, s.handsetMode) { v -> repo.edit { it.copy(handsetMode = v) } }
+    // Handset mode plays on the earpiece, which needs call mode.
+    SwitchPref(R.string.speakerCallMode, R.string.speakerCallModeSum, s.speakerCallMode, !s.handsetMode) { v ->
+        repo.edit { it.copy(speakerCallMode = v) }
+    }
     SwitchPref(R.string.bluetoothHeadset, R.string.bluetoothHeadsetSum, s.bluetoothHeadset) { v -> repo.edit { it.copy(bluetoothHeadset = v) } }
     SliderPref(R.string.audioInputVolume, R.string.audioInputVolumeSum, s.inputVolume, 0..200, "%") { v -> repo.edit { it.copy(inputVolume = v) } }
     Category(stringResource(R.string.voiceActivitySettings))
