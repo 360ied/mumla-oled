@@ -40,6 +40,7 @@ import se.lublin.humla.net.VoiceEvent
 import se.lublin.humla.net.VoiceLink
 import se.lublin.humla.net.ProtobufMessages
 import se.lublin.humla.route.AppliedRoute
+import se.lublin.humla.route.RouteEvent
 import se.lublin.humla.route.RoutePreferences
 import se.lublin.humla.route.RouteState
 import se.lublin.humla.route.StreamProfile
@@ -60,6 +61,7 @@ class VoiceEngine @JvmOverloads constructor(
     private val context: Context? = null,
     private val routeStates: StateFlow<RouteState>? = null,
     private val prefs: StateFlow<RoutePreferences>? = null,
+    private val routeEvents: SharedFlow<RouteEvent>? = null,
     // Unit tests run with a frozen SystemClock, so they inject their own.
     internal var clock: () -> Long = { SystemClock.elapsedRealtime() },
 ) : VoiceLink, NativeVoiceEngine.Listener {
@@ -117,6 +119,14 @@ class VoiceEngine @JvmOverloads constructor(
         // changes, stop them on Idle. Null in tests without AAudio.
         if (routeStates != null) {
             scope.launch { listOfNotNull(routeStates, prefs).merge().collect { ensurePipeline() } }
+        }
+        // A headset swap can break the streams without changing the route.
+        // As a route change does, this reopens streams that were given up
+        // on and lets live ones reopen again.
+        if (routeEvents != null) {
+            scope.launch {
+                routeEvents.collect { if (it is RouteEvent.DevicesChanged) ensurePipeline() }
+            }
         }
     }
 
@@ -345,7 +355,7 @@ class VoiceEngine @JvmOverloads constructor(
             failPipeline("capture open failed")
             return false
         }
-        val effects = attachCaptureEffects(opened[0])
+        val effects = attachCaptureEffects(opened[0], echoCancel = route != AppliedRoute.MEDIA)
         if (!engine.startStreams()) {
             failPipeline("playback open failed")
             return false
@@ -368,8 +378,8 @@ class VoiceEngine @JvmOverloads constructor(
     }
 
     /**
-     * Leaves voice without streams until the next route or preference
-     * change, and tells the chat log. The session stays connected.
+     * Leaves voice without streams until the next route, device, or
+     * preference change, and tells the chat log. The session stays connected.
      */
     private fun failPipeline(message: String) {
         pipeline = null
@@ -381,8 +391,9 @@ class VoiceEngine @JvmOverloads constructor(
     }
 
     // Echo cancellation only: native capture already runs RNNoise and the
-    // leveler, and the platform suppressor and AGC fight them.
-    private fun attachCaptureEffects(sessionId: Long): List<String> {
+    // leveler, and the platform suppressor and AGC fight them. Outside call
+    // mode it is held off, since a device may insert one by default.
+    private fun attachCaptureEffects(sessionId: Long, echoCancel: Boolean): List<String> {
         if (sessionId <= AAUDIO_SESSION_ID_NONE || !AcousticEchoCanceler.isAvailable()) return emptyList()
         val aec = try {
             AcousticEchoCanceler.create(sessionId.toInt())
@@ -390,12 +401,12 @@ class VoiceEngine @JvmOverloads constructor(
             Log.w(TAG, "Echo canceler unavailable: $e")
             null
         } ?: return emptyList()
-        if (aec.setEnabled(true) != AudioEffect.SUCCESS) {
+        if (aec.setEnabled(echoCancel) != AudioEffect.SUCCESS) {
             aec.release()
             return emptyList()
         }
         attachedEffects.add(aec)
-        return listOf("AEC")
+        return if (echoCancel) listOf("AEC") else emptyList()
     }
 
     /** One reopen per disconnect; a quick second failure gives up. */

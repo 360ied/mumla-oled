@@ -94,11 +94,14 @@ internal class RouteControl(
 
     private var hasSession = false
     private var scoRequested = false
+    private var speakerMedia = false
     // No cached "SCO route active" flag: the decision samples the link (see
     // updateRoute), because a callback-fed copy goes stale on every stop this
     // controller performs itself (ScoLink.stop() reports nothing back).
     private var appliedRoute = AppliedRoute.VOICE_HANDSET
     private val _mediaRouteActive = MutableStateFlow(false)
+    /** Also follows preferences without a session, while [state] stays Idle. */
+    val mediaRouteActive: StateFlow<Boolean> = _mediaRouteActive.asStateFlow()
     private var modeHold: ModeHold = ModeHold.Released
 
     private var settleAttempts: Int = 0
@@ -135,11 +138,10 @@ internal class RouteControl(
     /** Starts listening for devices and preferences; called once. */
     fun start() {
         scope.launch {
-            setApplied(if (queryMediaDevicesPresent()) AppliedRoute.MEDIA else AppliedRoute.VOICE_HANDSET)
             registerDeviceListener()
             try {
                 prefs.collect { p ->
-                    onPrefsChanged(p.bluetoothSco)
+                    onPrefsChanged(p.bluetoothSco, p.speakerMedia)
                 }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -186,7 +188,7 @@ internal class RouteControl(
         // see the settle; recompute below resolves to Ready/Fallback.
         val target = when {
             scoRequested -> AppliedRoute.VOICE_SCO
-            !queryMediaDevicesPresent() -> AppliedRoute.VOICE_HANDSET
+            !useMediaRoute() -> AppliedRoute.VOICE_HANDSET
             else -> AppliedRoute.MEDIA
         }
         _state.value = RouteState.Settling(target)
@@ -205,18 +207,24 @@ internal class RouteControl(
         cancelRouteSettle()
         settleAttempts = 0
         sco?.let { stopScoLink(it) }
-        val liveMedia = queryMediaDevicesPresent()
+        val liveMedia = useMediaRoute()
         setApplied(if (liveMedia) AppliedRoute.MEDIA else AppliedRoute.VOICE_HANDSET)
         releaseVoiceMode()
         _state.value = RouteState.Idle
     }
 
-    // Only the SCO request decides the route; the earpiece preference is
+    // SCO and speaker-as-media decide the route; the earpiece preference is
     // VoiceEngine's (speakerphone), so an earpiece-only change is a no-op.
-    private fun onPrefsChanged(requested: Boolean) {
+    private fun onPrefsChanged(requested: Boolean, media: Boolean) {
         val changed = requested != scoRequested
+        val mediaChanged = media != speakerMedia
         scoRequested = requested
-        if (!hasSession) return
+        speakerMedia = media
+        if (!hasSession) {
+            // The volume keys follow the applied route before a call too.
+            setApplied(if (useMediaRoute()) AppliedRoute.MEDIA else AppliedRoute.VOICE_HANDSET)
+            return
+        }
         if (changed) {
             // Apply the request to the link first, then decide from what it
             // now reports. Deciding first publishes the route being left:
@@ -224,6 +232,8 @@ internal class RouteControl(
             // below would report VOICE_SCO for a route already released.
             updateScoRoute()
             recompute("settings changed", forceReload = true, isRecheck = false, firstCreate = false)
+        } else if (mediaChanged) {
+            recompute("settings changed", forceReload = false, isRecheck = false, firstCreate = false)
         }
     }
 
@@ -236,7 +246,11 @@ internal class RouteControl(
         debounceJob = scope.launch {
             delay(ROUTE_RECOMPUTE_DEBOUNCE_MS)
             if (hasSession) {
+                val before = _state.value
                 recompute("devices changed", forceReload = false, isRecheck = false, firstCreate = false)
+                if (_state.value == before && !_events.tryEmit(RouteEvent.DevicesChanged)) {
+                    Log.w(TAG, "Route event buffer full; dropped DevicesChanged")
+                }
             }
         }
     }
@@ -347,9 +361,9 @@ internal class RouteControl(
      * event-driven and live reads agree wherever both exist.
      */
     private fun updateRoute(): RouteUpdate {
-        val mediaPresent = queryMediaDevicesPresent()
+        val media = useMediaRoute()
         val scoActive = sco?.isActive() == true
-        val voice = scoActive || !mediaPresent
+        val voice = scoActive || !media
         val next = when {
             scoActive -> AppliedRoute.VOICE_SCO
             voice -> AppliedRoute.VOICE_HANDSET
@@ -478,7 +492,9 @@ internal class RouteControl(
         debounceJob = null
     }
 
-    private fun queryMediaDevicesPresent(): Boolean {
+    /** Without SCO: a media sink is attached, or the speaker plays as media. */
+    private fun useMediaRoute(): Boolean {
+        if (speakerMedia) return true
         if (!platform.hasManager) return false
         return try {
             platform.getOutputDevices()?.any { it.type in MEDIA_SINKS } == true
@@ -487,8 +503,6 @@ internal class RouteControl(
             false
         }
     }
-
-    val isMediaRouteActive: Boolean get() = _mediaRouteActive.value
 }
 
 /**

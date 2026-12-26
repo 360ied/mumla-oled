@@ -72,6 +72,8 @@ data class PrefSnapshot(
     val halfDuplex: Boolean = false,
     val handsetMode: Boolean = false,
     val bluetoothHeadset: Boolean = false,
+    /** Off plays the phone speaker as media, without echo cancellation. */
+    val speakerCallMode: Boolean = true,
     val pttSound: Boolean = false,
     val adaptiveLeveler: Boolean = true,
     val stayAwake: Boolean = true,
@@ -179,6 +181,7 @@ class SettingsRepository(
         val HALF_DUPLEX = booleanPreferencesKey("half_duplex")
         val HANDSET_MODE = booleanPreferencesKey("handset_mode")
         val BLUETOOTH_HEADSET = booleanPreferencesKey("bluetooth_headset")
+        val SPEAKER_CALL_MODE = booleanPreferencesKey("speaker_call_mode")
         val PTT_SOUND = booleanPreferencesKey("ptt_sound")
         val ADAPTIVE_LEVELER = booleanPreferencesKey("adaptive_leveler")
         val STAY_AWAKE = booleanPreferencesKey("stay_awake")
@@ -228,6 +231,7 @@ class SettingsRepository(
             halfDuplex = this[Keys.HALF_DUPLEX] ?: DEFAULTS.halfDuplex,
             handsetMode = this[Keys.HANDSET_MODE] ?: DEFAULTS.handsetMode,
             bluetoothHeadset = this[Keys.BLUETOOTH_HEADSET] ?: DEFAULTS.bluetoothHeadset,
+            speakerCallMode = this[Keys.SPEAKER_CALL_MODE] ?: DEFAULTS.speakerCallMode,
             pttSound = this[Keys.PTT_SOUND] ?: DEFAULTS.pttSound,
             adaptiveLeveler = this[Keys.ADAPTIVE_LEVELER] ?: DEFAULTS.adaptiveLeveler,
             stayAwake = this[Keys.STAY_AWAKE] ?: DEFAULTS.stayAwake,
@@ -275,6 +279,7 @@ class SettingsRepository(
             put(Keys.HALF_DUPLEX, old.halfDuplex, new.halfDuplex)
             put(Keys.HANDSET_MODE, old.handsetMode, new.handsetMode)
             put(Keys.BLUETOOTH_HEADSET, old.bluetoothHeadset, new.bluetoothHeadset)
+            put(Keys.SPEAKER_CALL_MODE, old.speakerCallMode, new.speakerCallMode)
             put(Keys.PTT_SOUND, old.pttSound, new.pttSound)
             put(Keys.ADAPTIVE_LEVELER, old.adaptiveLeveler, new.adaptiveLeveler)
             put(Keys.STAY_AWAKE, old.stayAwake, new.stayAwake)

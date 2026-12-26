@@ -17,9 +17,11 @@
 
 package se.lublin.humla.voice
 
+import android.media.audiofx.AcousticEchoCanceler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,8 +29,14 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.ArgumentMatchers.anyInt
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.mockStatic
+import org.mockito.Mockito.times
+import org.mockito.Mockito.verify
 import se.lublin.humla.net.UdpFormat
 import se.lublin.humla.route.AppliedRoute
+import se.lublin.humla.route.RouteEvent
 import se.lublin.humla.route.RoutePreferences
 import se.lublin.humla.route.RouteState
 import se.lublin.humla.route.StreamProfile
@@ -49,6 +57,7 @@ class VoiceEnginePipelineTest {
         val prefs: MutableStateFlow<RoutePreferences> = MutableStateFlow(
             RoutePreferences(bluetoothSco = false, earpiece = false),
         )
+        val routeEvents = MutableSharedFlow<RouteEvent>(extraBufferCapacity = 8)
         val engine = VoiceEngine(
             talkPublisher = TalkActivityPublisher(),
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
@@ -56,6 +65,7 @@ class VoiceEnginePipelineTest {
             context = null,
             routeStates = routeStates,
             prefs = prefs,
+            routeEvents = routeEvents,
         )
 
         fun start() {
@@ -199,6 +209,57 @@ class VoiceEnginePipelineTest {
         assertNull(h.engine.pipelineForTests())
         assertEquals(1, h.fake.streamStops)
         assertEquals(1, h.fake.streamCloses)
+    }
+
+    @Test
+    fun `device change lets live streams reopen again`() {
+        val h = Harness()
+        h.start()
+        h.ready(AppliedRoute.MEDIA, StreamProfile.MEDIA)
+        h.engine.onStreamDisconnect(1L, -899)
+        h.routeEvents.tryEmit(RouteEvent.DevicesChanged)
+        assertEquals(2, h.fake.streamOpens.size)
+        // Within the failure window, but the outputs changed in between.
+        h.engine.onStreamDisconnect(2L, -899)
+        assertNotNull(h.engine.pipelineForTests())
+        assertEquals(3, h.fake.streamOpens.size)
+    }
+
+    @Test
+    fun `echo canceler is on in call mode and held off on media`() {
+        mockStatic(AcousticEchoCanceler::class.java).use { statics ->
+            val aec = mock(AcousticEchoCanceler::class.java)
+            statics.`when`<Boolean> { AcousticEchoCanceler.isAvailable() }.thenReturn(true)
+            statics.`when`<AcousticEchoCanceler> { AcousticEchoCanceler.create(anyInt()) }.thenReturn(aec)
+            val h = Harness()
+            h.fake.sessionId = 5L
+            h.start()
+            h.ready()
+            verify(aec).setEnabled(true)
+            assertEquals(listOf("AEC"), h.engine.pipelineForTests()!!.attachedEffects)
+            h.ready(AppliedRoute.MEDIA, StreamProfile.MEDIA)
+            verify(aec).setEnabled(false)
+            assertTrue(h.engine.pipelineForTests()!!.attachedEffects.isEmpty())
+            // Released with the call pair only: the media one is still held.
+            verify(aec, times(1)).release()
+        }
+    }
+
+    @Test
+    fun `device change on the same route reopens given-up streams`() {
+        val h = Harness()
+        h.start()
+        h.ready(AppliedRoute.MEDIA, StreamProfile.MEDIA)
+        // Live streams are left alone.
+        h.routeEvents.tryEmit(RouteEvent.DevicesChanged)
+        assertEquals(1, h.fake.streamOpens.size)
+        // Two quick disconnects give up on the pair.
+        h.engine.onStreamDisconnect(1L, -899)
+        h.engine.onStreamDisconnect(2L, -899)
+        assertNull(h.engine.pipelineForTests())
+        h.routeEvents.tryEmit(RouteEvent.DevicesChanged)
+        assertNotNull(h.engine.pipelineForTests())
+        assertEquals(3, h.fake.streamOpens.size)
     }
 
     @Test

@@ -99,6 +99,7 @@ class HumlaRuntime(
         context = appContext,
         routeStates = routeControl.state,
         prefs = routePreferences,
+        routeEvents = routeControl.events,
     )
 
     private val networkAvailable = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
@@ -122,7 +123,7 @@ class HumlaRuntime(
     val routeEvents: SharedFlow<RouteEvent> get() = routeControl.events
     val voiceEvents: SharedFlow<VoiceEvent> get() = voice.events
     val talkActivity: StateFlow<TalkActivity> get() = talkPublisher.talkActivity
-    val isMediaRouteActive: Boolean get() = routeControl.isMediaRouteActive
+    val mediaRouteActive: StateFlow<Boolean> get() = routeControl.mediaRouteActive
 
     fun retrySco() = routeControl.retrySco()
 
