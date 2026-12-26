@@ -50,6 +50,8 @@ sealed interface RouteState {
 data class RoutePreferences(
     val bluetoothSco: Boolean,
     val earpiece: Boolean,
+    /** Plays the phone speaker as media: no call mode, so no echo cancellation. */
+    val speakerMedia: Boolean = false,
 )
 
 sealed interface RouteEvent {

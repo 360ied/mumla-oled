@@ -321,6 +321,8 @@ class AppContainer(
     private fun PrefSnapshot.toRoutePreferences(): RoutePreferences = RoutePreferences(
         bluetoothSco = bluetoothHeadset && hasBluetoothConnectGrant(),
         earpiece = handsetMode,
+        // The earpiece only plays in call mode.
+        speakerMedia = !speakerCallMode && !handsetMode,
     )
 
     private fun hasBluetoothConnectGrant(): Boolean =

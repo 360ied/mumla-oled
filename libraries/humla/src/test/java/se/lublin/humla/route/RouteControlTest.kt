@@ -409,6 +409,47 @@ class RouteControlTest {
     }
 
     @Test
+    fun speakerMediaLeavesAndRestoresCallMode() = runTest {
+        val platform = FakePlatform()
+        val prefs = MutableStateFlow(RoutePreferences(bluetoothSco = false, earpiece = false))
+        val control = newControl(platform = platform, prefs = prefs, scope = this)
+        control.start()
+        control.sessionStarted()
+        runCurrent()
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, platform.mode)
+
+        prefs.value = prefs.value.copy(speakerMedia = true)
+        runCurrent()
+        assertEquals(RouteState.Ready(AppliedRoute.MEDIA, StreamProfile.MEDIA), control.state.value)
+        assertTrue(control.isMediaRouteActive)
+        assertEquals(AudioManager.MODE_NORMAL, platform.mode)
+
+        prefs.value = prefs.value.copy(speakerMedia = false)
+        runCurrent()
+        assertEquals(RouteState.Ready(AppliedRoute.VOICE_HANDSET, StreamProfile.VOICE), control.state.value)
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, platform.mode)
+    }
+
+    @Test
+    fun scoWinsOverSpeakerMedia() = runTest {
+        val sco = FakeSco()
+        val prefs = MutableStateFlow(
+            RoutePreferences(bluetoothSco = true, earpiece = false, speakerMedia = true),
+        )
+        val control = newControl(sco = sco, prefs = prefs, scope = this)
+        control.start()
+        runCurrent()
+        control.sessionStarted()
+        runCurrent()
+        assertEquals(AppliedRoute.MEDIA, (control.state.value as RouteState.Ready).route)
+
+        sco.activeValue = true
+        control.scoListener.onScoConnected()
+        runCurrent()
+        assertEquals(AppliedRoute.VOICE_SCO, (control.state.value as RouteState.Ready).route)
+    }
+
+    @Test
     fun duplicateScoConnectedEventPublishesNothing() = runTest {
         val platform = FakePlatform()
         platform.devices = arrayOf(device(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))

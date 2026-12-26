@@ -487,6 +487,13 @@ private fun Overflow(
                     close()
                 }
             }
+            // Handset mode plays on the earpiece, which needs call mode.
+            if (!prefs.snapshot.handsetMode) {
+                MumlaMenuItem(stringResource(R.string.speakerCallMode), MenuMark.CHECK, prefs.snapshot.speakerCallMode) {
+                    container.settingsRepository.edit { it.copy(speakerCallMode = !it.speakerCallMode) }
+                    close()
+                }
+            }
         }
         MumlaMenuItem(stringResource(R.string.disconnect)) {
             main.disconnect()
