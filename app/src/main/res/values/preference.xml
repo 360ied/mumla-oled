@@ -90,6 +90,8 @@
     <string name="ttsEngineDefaultSuffix">(default)</string>
     <string name="shortTtsMessages">Shortened text-to-speech messages</string>
     <string name="shortTtsMessagesSum">Shorten the messages by only reading the domain names of links.</string>
+    <string name="ttsJoinLeave">Announce joins and leaves</string>
+    <string name="ttsJoinLeaveSum">Speak when someone connects to or disconnects from the server, or enters or leaves your channel.</string>
     <string name="togglePtt">Sticky Push-to-talk button</string>
     <string name="togglePttSum">Push-to-talk button toggles transmission on/off. No need to hold it.</string>
     <string name="inputQuality">Microphone input quality</string>

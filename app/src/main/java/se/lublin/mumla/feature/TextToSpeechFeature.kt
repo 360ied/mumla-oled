@@ -35,8 +35,8 @@ import se.lublin.mumla.R
 import se.lublin.mumla.util.NotificationSanitizer
 
 /**
- * Speaks received messages and connection announcements, and whatever else
- * calls [speak]. The engine starts at the first connection attempt.
+ * Speaks received messages, connection announcements, optionally other users'
+ * joins and leaves, and whatever else calls [speak]. The engine starts at the first connection attempt.
  */
 class TextToSpeechFeature(
     private val context: Context,
@@ -44,6 +44,7 @@ class TextToSpeechFeature(
     private val clientState: StateFlow<ClientState>,
     private val sessionState: StateFlow<SessionState>,
     private val settings: StateFlow<PrefSnapshot>,
+    private val formatter: ChatEventFormatter,
     /** Puts an engine failure in the chat log. */
     private val log: (String) -> Unit,
 ) {
@@ -55,8 +56,14 @@ class TextToSpeechFeature(
     fun start(scope: CoroutineScope) {
         scope.launch {
             events.collect { record ->
-                val event = record.event
-                if (event is SessionEvent.TextMessageReceived) format(event)?.let { speak(it) }
+                when (val event = record.event) {
+                    is SessionEvent.TextMessageReceived -> format(event)?.let { speak(it) }
+                    is SessionEvent.UserJoinedServer,
+                    is SessionEvent.UserLeft,
+                    is SessionEvent.UserMoved,
+                    -> joinLeaveLine(record)?.let { speak(it) }
+                    else -> Unit
+                }
             }
         }
         scope.launch { settings.collect { if (built != null) buildEngine() } }
@@ -125,10 +132,18 @@ class TextToSpeechFeature(
         }
     }
 
+    /** The chat log's line for a join, leave or move, as plain text. */
+    private fun joinLeaveLine(record: SessionEventRecord): String? {
+        if (!settings.value.ttsJoinLeave || !canHear()) return null
+        val line = formatter.line(record) ?: return null
+        return NotificationSanitizer.sanitizeBody(line).takeIf { it.length <= TTS_THRESHOLD }
+    }
+
+    private fun canHear(): Boolean = sessionState.value.server.self?.selfDeafened == false
+
     /** HTML stripped, bare links shortened, sanitized, capped at 250 characters. */
     private fun format(event: SessionEvent.TextMessageReceived): String? {
-        val self = sessionState.value.server.self
-        if (self == null || self.selfDeafened) return null
+        if (!canHear()) return null
         val parsed = Jsoup.parseBodyFragment(event.message)
         if (settings.value.shortTtsMessages) {
             for (anchor in parsed.getElementsByTag("A")) {

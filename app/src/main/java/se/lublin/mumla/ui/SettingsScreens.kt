@@ -306,6 +306,7 @@ private fun GeneralPage(container: AppContainer, s: PrefSnapshot) {
         }
     }
     SwitchPref(R.string.shortTtsMessages, R.string.shortTtsMessagesSum, s.shortTtsMessages) { v -> repo.edit { it.copy(shortTtsMessages = v) } }
+    SwitchPref(R.string.ttsJoinLeave, R.string.ttsJoinLeaveSum, s.ttsJoinLeave, s.useTts) { v -> repo.edit { it.copy(ttsJoinLeave = v) } }
     SwitchPref(R.string.forceTcp, R.string.forceTcpSum, s.forceTcp) { v -> repo.edit { it.copy(forceTcp = v) } }
     SwitchPref(R.string.pref_start_up_in_pinned_mode, R.string.pref_start_upIn_pinned_mode_sum, s.startUpInPinnedMode) { v ->
         repo.edit { it.copy(startUpInPinnedMode = v) }

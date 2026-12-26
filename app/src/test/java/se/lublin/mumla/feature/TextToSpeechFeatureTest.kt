@@ -49,6 +49,7 @@ class TextToSpeechFeatureTest {
         val warnings = ArrayList<String>()
         val feature = TextToSpeechFeature(
             RuntimeEnvironment.getApplication(), events, state, session, settings,
+            ChatEventFormatter(RuntimeEnvironment.getApplication()),
         ) { warnings.add(it) }
 
         fun engine(): TextToSpeech = ShadowTextToSpeech.getLastTextToSpeechInstance()
@@ -100,6 +101,52 @@ class TextToSpeechFeatureTest {
         f.session.value = goldenState()
         f.state.value = ClientState.Connecting(emptyConnectTarget(), 0)
         f.events.emit(textRecord("x".repeat(300)))
+        assertTrue(f.spoken().isEmpty())
+    }
+
+    private suspend fun Fixture.emitJoinsAndLeaves() {
+        state.value = ClientState.Connecting(emptyConnectTarget(), 0)
+        for (event in listOf(
+            SessionEvent.UserJoinedServer(2, "Alice"),
+            SessionEvent.UserLeft(2, "Alice", null, null, null, false),
+            SessionEvent.UserMoved(2, 1, 0, 2),
+            SessionEvent.UserMoved(2, 0, 1, 2),
+            // Not spoken: a move between other channels, and a mute.
+            SessionEvent.UserMoved(4, 1, 2, 4),
+            SessionEvent.UserSelfMuteChanged(2, "Alice", true, false),
+        )) {
+            events.emit(SessionEventRecord(event, goldenState()))
+        }
+    }
+
+    @Test fun joinsAndLeavesAreSpokenAsPlainText() = runFeature { scope ->
+        val f = Fixture()
+        f.settings.value = testSnapshot(ttsJoinLeave = true)
+        f.feature.start(scope)
+        f.session.value = goldenState()
+        f.emitJoinsAndLeaves()
+        assertEquals(
+            listOf("Alice connected.", "Alice disconnected.", "Alice entered channel.", "Alice moved to Away."),
+            f.spoken(),
+        )
+    }
+
+    @Test fun joinsAndLeavesAreSilentByDefault() = runFeature { scope ->
+        val f = Fixture()
+        f.feature.start(scope)
+        f.session.value = goldenState()
+        f.emitJoinsAndLeaves()
+        assertTrue(f.spoken().isEmpty())
+    }
+
+    @Test fun joinsAndLeavesAreSilentWhileDeafened() = runFeature { scope ->
+        val f = Fixture()
+        f.settings.value = testSnapshot(ttsJoinLeave = true)
+        f.feature.start(scope)
+        val server = goldenState().server
+        val self = server.users.getValue(1).copy(selfDeafened = true)
+        f.session.value = goldenState().copy(server = server.copy(users = server.users.putting(1, self)))
+        f.emitJoinsAndLeaves()
         assertTrue(f.spoken().isEmpty())
     }
 

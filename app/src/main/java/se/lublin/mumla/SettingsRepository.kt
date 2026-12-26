@@ -57,6 +57,7 @@ data class PrefSnapshot(
     /** Engine package, or null for the system default. */
     val ttsEngine: String? = null,
     val shortTtsMessages: Boolean = true,
+    val ttsJoinLeave: Boolean = false,
     val theme: String = Settings.DEFAULT_THEME,
     val language: String = Settings.DEFAULT_LANGUAGE,
     val pttButtonHeight: Int = Settings.DEFAULT_PTT_BUTTON_HEIGHT,
@@ -168,6 +169,7 @@ class SettingsRepository(
         val USE_TTS = booleanPreferencesKey("useTts")
         val TTS_ENGINE = stringPreferencesKey("ttsEngine")
         val SHORT_TTS_MESSAGES = booleanPreferencesKey("shortTtsMessages")
+        val TTS_JOIN_LEAVE = booleanPreferencesKey("ttsJoinLeave")
         val THEME = stringPreferencesKey("theme")
         val LANGUAGE = stringPreferencesKey("language")
         val PTT_BUTTON_HEIGHT = intPreferencesKey("pttButtonHeight")
@@ -218,6 +220,7 @@ class SettingsRepository(
             // "" (the old system-default entry) reads as null too.
             ttsEngine = this[Keys.TTS_ENGINE]?.ifEmpty { null },
             shortTtsMessages = this[Keys.SHORT_TTS_MESSAGES] ?: DEFAULTS.shortTtsMessages,
+            ttsJoinLeave = this[Keys.TTS_JOIN_LEAVE] ?: DEFAULTS.ttsJoinLeave,
             theme = this[Keys.THEME] ?: DEFAULTS.theme,
             language = this[Keys.LANGUAGE] ?: DEFAULTS.language,
             pttButtonHeight = this[Keys.PTT_BUTTON_HEIGHT] ?: DEFAULTS.pttButtonHeight,
@@ -266,6 +269,7 @@ class SettingsRepository(
             put(Keys.USE_TTS, old.useTts, new.useTts)
             put(Keys.TTS_ENGINE, old.ttsEngine, new.ttsEngine?.ifEmpty { null })
             put(Keys.SHORT_TTS_MESSAGES, old.shortTtsMessages, new.shortTtsMessages)
+            put(Keys.TTS_JOIN_LEAVE, old.ttsJoinLeave, new.ttsJoinLeave)
             put(Keys.THEME, old.theme, new.theme)
             put(Keys.LANGUAGE, old.language, new.language)
             put(Keys.PTT_BUTTON_HEIGHT, old.pttButtonHeight, new.pttButtonHeight)
