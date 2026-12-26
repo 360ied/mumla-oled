@@ -104,6 +104,20 @@ class CallAudioScenarioTest {
         phone.disconnectHeadset(); settled()
     }
 
+    @Test fun scoReturnsAfterTheHeadsetClosedIt() = scenario(sco) {
+        phone.connectHeadset(); settle()
+        startCall(); settled()
+        phone.dropScoLink(); settled()
+        phone.disconnectHeadset(); settled()
+        phone.connectHeadset(); settled()
+        phone.dropScoLink(); settled()
+        endCall(); settle()
+        startCall(); settled()
+        phone.dropScoLink(); settled()
+        setPrefs { it.copy(bluetoothSco = false) }; settled()
+        setPrefs { it.copy(bluetoothSco = true) }; settled()
+    }
+
     @Test fun hungUpDuringScoBringUp() {
         for (works in listOf(true, false)) scenario(sco) {
             phone.scoWorks = works
