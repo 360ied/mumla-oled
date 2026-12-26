@@ -103,6 +103,7 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
     fun startCall() {
         if (inCall) return
         phone.note("start call")
+        refusalsForgiven = phone.scoRefusals
         val opened = connector.opened.size
         runtime.call.connect(testTarget())
         // The connector runs on real IO threads; only this part waits in real time.
@@ -122,7 +123,11 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         phone.note("connection lost")
         val opened = connector.opened.size
         connector.last.fail(ClientError.Connection("reset", null))
-        await("reconnect", stepMs = 100) { connector.opened.size > opened }
+        await("connection loss") { runtime.call.state.value is ClientState.Reconnecting }
+        // Time passes only for the retry timer. The connector then runs on
+        // real threads, so waiting for it must not cost simulated time.
+        await("retry", stepMs = 100) { runtime.call.state.value !is ClientState.Reconnecting }
+        await("reconnect") { connector.opened.size > opened }
         phone.note("reconnected")
         sync()
     }
@@ -145,7 +150,9 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
     }
 
     fun setPrefs(change: (RoutePreferences) -> RoutePreferences) {
-        prefs.value = change(prefs.value)
+        val before = prefs.value
+        prefs.value = change(before)
+        if (!before.bluetoothSco && prefs.value.bluetoothSco) refusalsForgiven = phone.scoRefusals
         phone.note("prefs ${prefs.value}")
         advance(0)
     }
@@ -155,14 +162,27 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         scope.cancel()
     }
 
+    // A headset that closed SCO excuses the app from it for the rest of the
+    // call, until the headset reconnects or the user turns SCO on again.
+    private var refusalsForgiven = 0
+    private fun scoExcused() = phone.scoRefused && phone.scoRefusals > refusalsForgiven
+
     /** Where the user expects to hear the call, from settings and devices alone. */
-    fun expectedOutput(): Output = when {
-        !inCall -> Output.NONE
-        prefs.value.bluetoothSco && phone.headsetConnected && phone.scoWorks && !phone.scoRefused -> Output.SCO
+    fun expectedOutput(): Output = if (inCall) outputOfCall(scoExcused()) else Output.NONE
+
+    private fun outputOfCall(scoExcused: Boolean): Output = when {
+        prefs.value.bluetoothSco && phone.headsetConnected && phone.scoWorks && !scoExcused -> Output.SCO
         phone.wiredConnected -> Output.WIRED
         phone.headsetConnected -> Output.A2DP
         prefs.value.earpiece -> Output.EARPIECE
         else -> Output.SPEAKER
+    }
+
+    /** Whether a call heard on [output] should play as media. */
+    private fun playsAsMedia(output: Output) = when (output) {
+        Output.WIRED, Output.A2DP -> true
+        Output.SPEAKER -> prefs.value.speakerMedia
+        else -> false
     }
 
     /** Every settled-state rule that does not hold now; empty when all do. */
@@ -177,17 +197,22 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
             // After the headset closed SCO, asking for it again is fine too.
             val scoAgain = heard == Output.SCO && prefs.value.bluetoothSco
             check(heard == expectedOutput() || scoAgain) { "heard on $heard, expected ${expectedOutput()}" }
+            if (heard == Output.SPEAKER && expectedOutput() == Output.SPEAKER) {
+                check(voiceUsage != prefs.value.speakerMedia) { "speaker call mode setting not followed" }
+            }
             check(callMode == voiceUsage) { "call mode held=$callMode but voice usage=$voiceUsage" }
             check((phone.preset == SimPhone.PRESET_VOICE) == voiceUsage) { "capture and playback disagree" }
             check(runtime.mediaRouteActive.value == !voiceUsage) { "volume keys follow the other stream" }
             check(!phone.scoUp || prefs.value.bluetoothSco) { "SCO is up without two-way Bluetooth" }
         } else {
             check(phone.usage == null) { "voice streams open without a call" }
-            val nextCallIsMedia = prefs.value.speakerMedia || phone.wiredConnected || phone.headsetConnected
-            check(runtime.mediaRouteActive.value == nextCallIsMedia) { "volume keys wrong for the next call" }
+            val next = playsAsMedia(outputOfCall(scoExcused = false))
+            check(runtime.mediaRouteActive.value == next) {
+                if (next) "volume keys on call, next call is media" else "volume keys on media, next call is voice"
+            }
             check(phone.appMode != AudioManager.MODE_RINGTONE) { "the app keeps the phone in ringtone mode" }
             check(phone.appMode != AudioManager.MODE_IN_COMMUNICATION) { "audio mode still held after the call" }
-            check(phone.appRequest == null) { "output request still held after the call" }
+            check(phone.appRequest == null) { "${phone.requestName} request still held after the call" }
             check(phone.deviceListenerCount == 0) { "SCO listener leaked" }
             check(!phone.scoUp) { "SCO still up after the call" }
         }

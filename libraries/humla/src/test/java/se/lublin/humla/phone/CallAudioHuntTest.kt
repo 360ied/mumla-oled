@@ -29,8 +29,9 @@ import kotlin.random.Random
 /**
  * Looks for unknown call-audio bugs: random sessions of everyday events on
  * a [PhoneRig], each failure cut down to the fewest events that still show
- * it. A defect is a problem plus the events needed to cause it, so one known
- * bug does not hide another with the same symptom.
+ * it. A defect is a problem plus the events needed to cause it. A problem
+ * counts as known only if it goes away without the event that triggers the
+ * known defect, so that one bug does not hide another with the same symptom.
  *
  * The gate runs fixed seeds and fails on any defect not in [KNOWN].
  * scripts/hunt_call_audio.sh runs fresh seeds for as many sessions as asked
@@ -42,6 +43,7 @@ class CallAudioHuntTest {
     private enum class Event(val run: PhoneRig.(Long) -> Unit) {
         START({ startCall() }),
         END({ endCall() }),
+        QUICK_CALL({ endCall(); startCall(); advance(it / 8); endCall() }),
         RECONNECT({ loseConnection() }),
         SCO_PREF_ON({ setPrefs { it.copy(bluetoothSco = true) } }),
         SCO_PREF_OFF({ setPrefs { it.copy(bluetoothSco = false) } }),
@@ -65,13 +67,17 @@ class CallAudioHuntTest {
         SLOW_DISCONNECTS({ phone.disconnectDelayMs = it / 8 }),
         ;
 
-        /** The defect-relevant part: starting during a ring is a ring. */
+        /** The defect-relevant part: starting during a ring is a ring, a quick call is an end. */
         val cause get() = when (this) {
+            QUICK_CALL -> END
             RING_WITH_START -> RING
             PHONE_CALL_WITH_START -> PHONE_CALL
             VOIP_CALL_WITH_START -> VOIP_CALL
             else -> this
         }
+
+        /** Sets the scene for a defect and does not trigger one alone. */
+        val isSetup get() = this in setOf(SCO_PREF_ON, EARPIECE_ON, EARPIECE_OFF, SPEAKER_MEDIA_ON, SPEAKER_MEDIA_OFF, HEADSET_ON, WIRED_IN)
     }
 
     /** [wait] after the event; null settles and checks. */
@@ -99,9 +105,10 @@ class CallAudioHuntTest {
     }
 
     /** Plays [steps] and returns every problem seen at a settled point. */
-    private fun play(steps: List<Step>): Map<String, String> {
+    private fun play(steps: List<Step>, silentOwnerLosesMode: Boolean = true): Map<String, String> {
         val found = linkedMapOf<String, String>()
         val rig = PhoneRig()
+        rig.phone.silentOwnerLosesMode = silentOwnerLosesMode
         try {
             var opens = 0
             var events = 0
@@ -125,10 +132,19 @@ class CallAudioHuntTest {
         return found
     }
 
+    /**
+     * The trace of [problem] in [steps], or null. The known mode leak happens
+     * after any call, so no event can be left out to rule it out; its cause in
+     * the phone is switched off instead.
+     */
+    private fun traceOf(problem: String, steps: List<Step>): String? =
+        play(steps, silentOwnerLosesMode = problem != MODE_LEAK)[problem]
+
     /** Drops steps, then waits, while [problem] still shows. */
-    private fun shrink(problem: String, from: List<Step>): Failure {
+    private fun shrink(problem: String, from: List<Step>, fromTrace: String): Failure {
         var steps = from
-        fun shows(candidate: List<Step>) = problem in play(candidate)
+        var trace = fromTrace
+        fun shows(candidate: List<Step>) = traceOf(problem, candidate)?.also { trace = it } != null
         do {
             val before = steps
             for (i in steps.indices.reversed()) {
@@ -140,26 +156,39 @@ class CallAudioHuntTest {
             val settled = steps.mapIndexed { j, s -> if (j == i) s.copy(wait = null) else s }
             if (settled != steps && shows(settled)) steps = settled
         }
-        return Failure(problem, steps, play(steps).getValue(problem))
+        return Failure(problem, steps, trace)
     }
 
     /**
-     * [steps] without the events of each defect that could explain
-     * [problem], or null once the problem is gone with them.
+     * [steps] without what triggers each defect that could explain [problem],
+     * and the trace that still shows it; null once the problem is gone. The
+     * setup stays, since other defects may need it too.
      */
-    private fun unexplained(problem: String, steps: List<Step>, defects: List<Pair<String, Set<Event>>>): List<Step>? {
+    private fun unexplained(problem: String, steps: List<Step>, trace: String, defects: List<Failure>): Pair<List<Step>, String>? {
         var left = steps
-        for ((p, causes) in defects) {
-            if (p != problem || !left.map { it.event.cause }.containsAll(causes)) continue
-            if (causes.isEmpty()) return null
-            left = left.filterNot { it.event.cause in causes }
-            if (problem !in play(left)) return null
+        var shown = if (problem == MODE_LEAK) traceOf(problem, left) ?: return null else trace
+        for (defect in defects) {
+            if (defect.problem != problem || !left.map { it.event.cause }.containsAll(defect.causes)) continue
+            if (defect.causes.isEmpty()) {
+                if (problem == MODE_LEAK) continue
+                return null
+            }
+            val triggers = defect.causes.filterNot { it.isSetup }.ifEmpty { defect.causes }
+            left = left.mapNotNull {
+                when {
+                    it.event.cause !in triggers -> it
+                    it.event.cause != it.event -> it.copy(event = Event.START)
+                    else -> null
+                }
+            }
+            shown = traceOf(problem, left) ?: return null
         }
-        return left
+        return left to shown
     }
 
     @Test fun knownDefectsStillShow() {
-        val fixed = KNOWN.filter { it.problem !in play(it.steps) }.map { "${it.name}: fixed, remove it from KNOWN" }
+        fun shows(it: Failure) = if (it.causes.isEmpty()) it.problem in play(it.steps) else traceOf(it.problem, it.steps) != null
+        val fixed = KNOWN.filterNot(::shows).map { "${it.name}: fixed, remove it from KNOWN" }
         assertEquals(emptyList<String>(), fixed)
     }
 
@@ -167,25 +196,29 @@ class CallAudioHuntTest {
         val runs = System.getenv("CALL_AUDIO_HUNT_RUNS")?.toInt()
         val firstSeed = System.getenv("CALL_AUDIO_HUNT_SEED")?.toInt() ?: 1
         val smallest = sortedMapOf<String, Failure>()
+        val crashed = mutableListOf<String>()
+        fun report() = (crashed + smallest.values.map { "## ${it.name}\nsteps: ${it.steps}\n${it.trace}" }).joinToString("\n\n")
+        fun save() {
+            if (runs != null) File("build/call-audio-hunt.txt").writeText("seeds from $firstSeed, $runs sessions\n\n${report()}\n")
+        }
         for (seed in firstSeed until firstSeed + (runs ?: GATE_RUNS)) {
             val steps = session(seed)
-            for (problem in play(steps).keys) {
-                val left = unexplained(problem, steps, KNOWN.map { it.problem to it.causes } + smallest.values.map { it.problem to it.causes })
-                if (left == null) continue
-                val failure = shrink(problem, left)
-                val old = smallest[failure.name]
-                if (old == null || failure.steps.size < old.steps.size) smallest[failure.name] = failure
+            try {
+                for ((problem, trace) in play(steps)) {
+                    val (left, shown) = unexplained(problem, steps, trace, KNOWN + smallest.values) ?: continue
+                    val failure = shrink(problem, left, shown)
+                    val old = smallest[failure.name]
+                    if (old == null || failure.steps.size < old.steps.size) smallest[failure.name] = failure
+                    save()
+                }
+            } catch (e: Exception) {
+                // One broken session must not lose what the others found.
+                crashed += "## session $seed crashed: $e\nsteps: $steps"
+                save()
             }
         }
-        val report = smallest.values.joinToString("\n\n") {
-            "## ${it.name}\n" +
-                "steps: ${it.steps}\n${it.trace}"
-        }
-        if (runs != null) {
-            File("build/call-audio-hunt.txt").writeText("seeds from $firstSeed, $runs sessions\n\n$report\n")
-            return
-        }
-        assertEquals("", report)
+        save()
+        if (runs == null) assertEquals("", report())
     }
 
     private companion object {
@@ -195,18 +228,25 @@ class CallAudioHuntTest {
         fun known(problem: String, vararg events: Event, arg: Long = 2_000, wait: Long? = null) =
             Failure(problem, events.mapIndexed { i, e -> Step(e, arg, wait.takeIf { i < events.lastIndex }) }, "")
 
+        const val MODE_LEAK = "audio mode still held after the call"
         const val NO_STREAMS = "in a call without voice streams"
         const val NO_CALL_MODE = "call mode held=false but voice usage=true"
         const val RINGTONE_MODE = "the app keeps the phone in ringtone mode"
-        const val WRONG_KEYS = "volume keys wrong for the next call"
+        const val KEYS_ON_CALL = "volume keys on call, next call is media"
+        const val KEYS_ON_MEDIA = "volume keys on media, next call is voice"
 
         /** Open defects as their smallest repro. Remove an entry with its fix. */
         val KNOWN = listOf(
             // RouteControl.releaseVoiceMode skips the release when getMode
             // already reads NORMAL because the streams closed first.
-            known("audio mode still held after the call"),
+            known(MODE_LEAK),
+            // It also skips it while the phone rings, and ensureVoiceMode
+            // forgets the hold during a phone call without giving it back.
+            known(MODE_LEAK, START, HEADSET_ON, RING, wait = 180),
+            known(MODE_LEAK, START, WIRED_IN, RING, wait = 200),
+            known(MODE_LEAK, START, PHONE_CALL, wait = 1_000),
             // VoiceEngine never takes back speakerphone at the end of a call.
-            known("output request still held after the call"),
+            known("speaker request still held after the call"),
             // Two stream disconnects within 5 s give up, and an open that
             // fails is not tried again, until the route or a device changes.
             known(NO_STREAMS, START, PHONE_CALL),
@@ -227,8 +267,12 @@ class CallAudioHuntTest {
             known(RINGTONE_MODE, RING_WITH_START, WIRED_IN),
             known(RINGTONE_MODE, RING_WITH_START, SPEAKER_MEDIA_ON),
             // Device changes outside a call do not update the media route.
-            known(WRONG_KEYS, HEADSET_ON),
-            known(WRONG_KEYS, WIRED_IN),
+            known(KEYS_ON_CALL, HEADSET_ON),
+            known(KEYS_ON_CALL, WIRED_IN),
+            known(KEYS_ON_MEDIA, START, HEADSET_ON, END, HEADSET_OFF),
+            known(KEYS_ON_MEDIA, START, WIRED_IN, END, WIRED_OUT),
+            // useMediaRoute ignores that the next call will use SCO.
+            known(KEYS_ON_MEDIA, SCO_PREF_ON, HEADSET_ON),
         )
     }
 }

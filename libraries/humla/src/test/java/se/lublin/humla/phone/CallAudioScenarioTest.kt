@@ -79,7 +79,7 @@ class CallAudioScenarioTest {
     @Test fun twoWayBluetoothFromTheStart() = scenario(sco) {
         phone.connectHeadset(); settle()
         startCall(); settled()
-        endCall(); settled(MODE_LEAK)
+        endCall(); settled(WRONG_KEYS, MODE_LEAK)
     }
 
     @Test fun twoWayBluetoothToggledRepeatedly() = scenario {
@@ -102,6 +102,16 @@ class CallAudioScenarioTest {
         phone.connectHeadset(); settle()
         startCall(); advance(300)
         phone.disconnectHeadset(); settled()
+    }
+
+    @Test fun hungUpDuringScoBringUp() {
+        for (works in listOf(true, false)) scenario(sco) {
+            phone.scoWorks = works
+            phone.connectHeadset(); settle()
+            startCall(); advance(300); endCall()
+            if (works) settled(WRONG_KEYS) else settled()
+            close()
+        }
     }
 
     @Test fun wiredSwapOnTheMediaRoute() {
@@ -149,7 +159,8 @@ class CallAudioScenarioTest {
     private companion object {
         // Open defects this suite found; see the scenarios that name them.
         const val MODE_LEAK = "audio mode still held after the call"
-        const val REQUEST_LEAK = "output request still held after the call"
+        const val WRONG_KEYS = "volume keys on media, next call is voice"
+        const val REQUEST_LEAK = "speaker request still held after the call"
         const val SCO_NOT_RESTORED = "heard on A2DP, expected SCO"
         const val MODE_NOT_CLAIMED = "call mode held=false but voice usage=true"
         const val VOICE_LOST = "in a call without voice streams"

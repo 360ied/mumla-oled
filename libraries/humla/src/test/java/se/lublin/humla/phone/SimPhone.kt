@@ -101,13 +101,20 @@ class SimPhone {
     // Of two unprivileged owners the one that set its mode last wins.
     private fun otherAppFirst() = otherAppCall && otherAppModeSetAt >= appModeSetAt
 
+    /**
+     * False: an IN_COMMUNICATION owner without voice streams still counts. No
+     * phone does this; it hides the known mode leak, which comes from exactly
+     * that, so that a leak with another cause can be seen.
+     */
+    var silentOwnerLosesMode = true
+
     // An unprivileged IN_COMMUNICATION owner counts only while it plays or
     // records voice communication, after a 6 s grace period
     // (SetModeDeathHandler.isActive, CHECK_MODE_FOR_UID_PERIOD_MS).
     private fun appOwnsMode(): Boolean = !cellCall && !otherAppFirst() && when (appMode) {
         AudioManager.MODE_NORMAL -> false
         AudioManager.MODE_IN_COMMUNICATION ->
-            usage == USAGE_VOICE || preset == PRESET_VOICE || now - appModeSetAt < 6_000
+            usage == USAGE_VOICE || preset == PRESET_VOICE || now - appModeSetAt < 6_000 || !silentOwnerLosesMode
         else -> true
     }
 
@@ -150,6 +157,7 @@ class SimPhone {
      */
     var appRequest: Int? = null
         private set
+    val requestName get() = appRequest?.let(::name)
 
     // topCommunicationRouteClient: the mode owner's request, or ours when
     // nobody owns the mode.
@@ -252,25 +260,35 @@ class SimPhone {
     /** The headset closed the link; it stays down until the app asks again. */
     var scoRefused = false
         private set
+
+    /** How often the headset has closed the link. */
+    var scoRefusals = 0
+        private set
     private var a2dpHeldOff = false
+
+    // Counts headset connections, so that what one connection still had
+    // coming does not happen to the next.
+    private var connection = 0
+    private fun afterIfStillConnected(ms: Long, run: () -> Unit) {
+        val current = connection
+        after(ms) { if (current == connection) run() }
+    }
 
     val scoUp get() = synchronized(lock) { sco == Sco.ON }
 
     // ActiveDeviceManager.handleHfpConnected: outside MODE_NORMAL, HFP goes
     // active at once instead of waiting for A2DP.
     private fun hfpArrives() {
-        if (!headsetOn) return
         hfpConnected = true
         log("headset: HFP connected")
         if (a2dpConnected || mode != AudioManager.MODE_NORMAL) activateHfp()
-        else after(5_000) { if (hfpConnected) activateHfp() }
+        else afterIfStillConnected(5_000) { activateHfp() }
         if (a2dpConnected) a2dpActive = true
     }
 
     // ActiveDeviceManager.handleA2dpConnected. A headset holds A2DP off while
     // SCO runs (observed: docs/.../hfp-sco-capture).
     private fun a2dpArrives() {
-        if (!headsetOn) return
         if (sco == Sco.ON) {
             a2dpHeldOff = true
             log("headset: holds A2DP off while SCO is up")
@@ -279,7 +297,7 @@ class SimPhone {
         a2dpConnected = true
         log("headset: A2DP connected")
         if (hfpConnected || mode == AudioManager.MODE_NORMAL) a2dpActive = true
-        else after(5_000) { if (a2dpConnected) a2dpActive = true }
+        else afterIfStillConnected(5_000) { a2dpActive = true }
         if (hfpConnected) activateHfp()
     }
 
@@ -288,8 +306,8 @@ class SimPhone {
         hfpActive = true
         // Observed: in communication mode the system raises SCO itself for a
         // fresh HFP device when there is no A2DP to play to.
-        after(400) {
-            if (hfpActive && !a2dpActive && sco == Sco.OFF && mode == AudioManager.MODE_IN_COMMUNICATION) {
+        afterIfStillConnected(400) {
+            if (!a2dpActive && sco == Sco.OFF && mode == AudioManager.MODE_IN_COMMUNICATION) {
                 scoIsSystem = true
                 sco = Sco.ON
                 log("system: raised SCO on its own")
@@ -330,7 +348,7 @@ class SimPhone {
         log("SCO down")
         if (a2dpHeldOff) {
             a2dpHeldOff = false
-            after(300) { a2dpArrives() }
+            afterIfStillConnected(300) { a2dpArrives() }
         }
     }
 
@@ -449,12 +467,15 @@ class SimPhone {
         act("headset on (${if (hfpFirst) "HFP" else "A2DP"} first, ${gapMs}ms apart)") {
             if (headsetOn) return@act
             headsetOn = true
-            if (hfpFirst) { hfpArrives(); after(gapMs) { a2dpArrives() } }
-            else { a2dpArrives(); after(gapMs) { hfpArrives() } }
+            connection++
+            if (hfpFirst) { hfpArrives(); afterIfStillConnected(gapMs) { a2dpArrives() } }
+            else { a2dpArrives(); afterIfStillConnected(gapMs) { hfpArrives() } }
         }
 
     fun disconnectHeadset() = act("headset off") {
         headsetOn = false
+        connection++
+        scoRefused = false
         hfpConnected = false
         a2dpConnected = false
         hfpActive = false
@@ -489,6 +510,7 @@ class SimPhone {
     fun dropScoLink() = act("headset closes the SCO link") {
         if (sco != Sco.ON || cellCall) return@act
         scoRefused = true
+        scoRefusals++
         dropSco()
     }
 
@@ -502,7 +524,7 @@ class SimPhone {
     val wiredConnected get() = wired
     val callElsewhere get() = cellCall || otherAppCall || ringing
 
-    fun describe() = "mode=$mode appMode=$appMode request=${appRequest?.let(::name)} sco=$sco " +
+    fun describe() = "mode=$mode appMode=$appMode request=$requestName sco=$sco " +
         "outputs=${outputTypes().map(::name)} usage=$usage preset=$preset heardOn=${heardOn()}"
 
     companion object {
