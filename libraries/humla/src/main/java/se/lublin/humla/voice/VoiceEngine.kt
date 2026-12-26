@@ -120,11 +120,12 @@ class VoiceEngine @JvmOverloads constructor(
         if (routeStates != null) {
             scope.launch { listOfNotNull(routeStates, prefs).merge().collect { ensurePipeline() } }
         }
-        // A headset swap can break the streams without changing the route;
-        // reopen them if they were given up on.
+        // A headset swap can break the streams without changing the route.
+        // As a route change does, this reopens streams that were given up
+        // on and lets live ones reopen again.
         if (routeEvents != null) {
             scope.launch {
-                routeEvents.collect { if (it is RouteEvent.DevicesChanged && pipeline == null) ensurePipeline() }
+                routeEvents.collect { if (it is RouteEvent.DevicesChanged) ensurePipeline() }
             }
         }
     }

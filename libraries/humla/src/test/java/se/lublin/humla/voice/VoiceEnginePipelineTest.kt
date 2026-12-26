@@ -212,6 +212,20 @@ class VoiceEnginePipelineTest {
     }
 
     @Test
+    fun `device change lets live streams reopen again`() {
+        val h = Harness()
+        h.start()
+        h.ready(AppliedRoute.MEDIA, StreamProfile.MEDIA)
+        h.engine.onStreamDisconnect(1L, -899)
+        h.routeEvents.tryEmit(RouteEvent.DevicesChanged)
+        assertEquals(2, h.fake.streamOpens.size)
+        // Within the failure window, but the outputs changed in between.
+        h.engine.onStreamDisconnect(2L, -899)
+        assertNotNull(h.engine.pipelineForTests())
+        assertEquals(3, h.fake.streamOpens.size)
+    }
+
+    @Test
     fun `echo canceler is on in call mode and held off on media`() {
         mockStatic(AcousticEchoCanceler::class.java).use { statics ->
             val aec = mock(AcousticEchoCanceler::class.java)
