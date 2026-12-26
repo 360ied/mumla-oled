@@ -453,6 +453,20 @@ class RouteControlTest {
     }
 
     @Test
+    fun speakerMediaAppliesBeforeTheFirstSession() = runTest {
+        val platform = FakePlatform()
+        val prefs = MutableStateFlow(
+            RoutePreferences(bluetoothSco = false, earpiece = false, speakerMedia = true),
+        )
+        val control = newControl(platform = platform, prefs = prefs, scope = this)
+        control.start()
+        runCurrent()
+        assertTrue(control.isMediaRouteActive)
+        assertEquals(RouteState.Idle, control.state.value)
+        assertEquals(AudioManager.MODE_NORMAL, platform.mode)
+    }
+
+    @Test
     fun scoWinsOverSpeakerMedia() = runTest {
         val sco = FakeSco()
         val prefs = MutableStateFlow(

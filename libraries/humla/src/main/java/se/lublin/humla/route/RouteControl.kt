@@ -136,7 +136,6 @@ internal class RouteControl(
     /** Starts listening for devices and preferences; called once. */
     fun start() {
         scope.launch {
-            setApplied(if (useMediaRoute()) AppliedRoute.MEDIA else AppliedRoute.VOICE_HANDSET)
             registerDeviceListener()
             try {
                 prefs.collect { p ->
@@ -219,7 +218,11 @@ internal class RouteControl(
         val mediaChanged = media != speakerMedia
         scoRequested = requested
         speakerMedia = media
-        if (!hasSession) return
+        if (!hasSession) {
+            // The volume keys follow the applied route before a call too.
+            setApplied(if (useMediaRoute()) AppliedRoute.MEDIA else AppliedRoute.VOICE_HANDSET)
+            return
+        }
         if (changed) {
             // Apply the request to the link first, then decide from what it
             // now reports. Deciding first publishes the route being left:
