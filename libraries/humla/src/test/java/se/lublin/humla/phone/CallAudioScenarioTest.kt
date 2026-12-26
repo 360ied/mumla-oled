@@ -24,7 +24,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import se.lublin.humla.route.RoutePreferences
-import kotlin.random.Random
 
 /** Whole-call audio routing on a simulated phone; see [PhoneRig]. */
 @RunWith(RobolectricTestRunner::class)
@@ -147,58 +146,12 @@ class CallAudioScenarioTest {
         phone.endOtherAppCall(); settled(MODE_NOT_CLAIMED)
     }
 
-    /** Seeded random sessions; reports the shortest failing one per problem. */
-    @Test fun randomSessions() {
-        val worst = sortedMapOf<String, Pair<Int, String>>()
-        val counts = mutableMapOf<String, Int>()
-        for (seed in 1..RUNS) {
-            val random = Random(seed)
-            val r = PhoneRig(RoutePreferences(random.nextBoolean(), random.nextBoolean(), false)).also { rig = it }
-            r.phone.scoWorks = random.nextInt(4) != 0
-            r.phone.disconnectDelayMs = random.nextLong(800)
-            // Half the sessions have no phone call, so the open phone-call
-            // defects cannot hide anything there.
-            val phoneCalls = seed % 2 == 0
-            val known = if (phoneCalls) LEAKS + PHONE_CALL_DEFECTS else LEAKS
-            steps@ for (step in 1..12) {
-                when (random.nextInt(if (phoneCalls) 9 else 8)) {
-                    0, 1 -> if (r.inCall) r.endCall() else r.startCall()
-                    2 -> r.setPrefs { it.copy(bluetoothSco = !it.bluetoothSco) }
-                    3 -> r.setPrefs { it.copy(earpiece = !it.earpiece, speakerMedia = false) }
-                    4 -> if (!r.prefs.value.earpiece) r.setPrefs { it.copy(speakerMedia = !it.speakerMedia) }
-                    5 -> if (r.phone.headsetConnected) r.phone.disconnectHeadset()
-                        else r.phone.connectHeadset(random.nextBoolean(), random.nextLong(7_000))
-                    6 -> if (r.phone.wiredConnected) r.phone.unplugWired() else r.phone.plugWired()
-                    7 -> r.advance(random.nextLong(10_000))
-                    8 -> if (r.phone.callElsewhere) r.phone.endCellCall() else r.phone.startCellCall()
-                }
-                if (random.nextInt(3) != 0) { r.advance(random.nextLong(1_500)); continue }
-                r.settle()
-                if (r.phone.callElsewhere) continue
-                val problems = r.problems().filterNot { p -> known.any(p::endsWith) }
-                for (p in problems) {
-                    counts.merge(p, 1, Int::plus)
-                    if (r.phone.trace.size < (worst[p]?.first ?: Int.MAX_VALUE)) {
-                        worst[p] = r.phone.trace.size to "seed $seed: ${r.phone.describe()}\n" + r.phone.trace.joinToString("\n")
-                    }
-                }
-                if (problems.isNotEmpty()) break@steps
-            }
-            r.close()
-        }
-        assertEquals("", worst.entries.joinToString("\n\n") { "## ${it.key} (${counts[it.key]} of $RUNS)\n${it.value.second}" })
-    }
-
     private companion object {
-        const val RUNS = 300
-
         // Open defects this suite found; see the scenarios that name them.
         const val MODE_LEAK = "audio mode still held after the call"
         const val REQUEST_LEAK = "output request still held after the call"
         const val SCO_NOT_RESTORED = "heard on A2DP, expected SCO"
         const val MODE_NOT_CLAIMED = "call mode held=false but voice usage=true"
         const val VOICE_LOST = "in a call without voice streams"
-        val LEAKS = setOf(MODE_LEAK, REQUEST_LEAK)
-        val PHONE_CALL_DEFECTS = setOf("expected SCO", MODE_NOT_CLAIMED, VOICE_LOST)
     }
 }

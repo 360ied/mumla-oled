@@ -94,12 +94,17 @@ class SimPhone {
         private set
     private var appModeSetAt = 0L
     private var cellCall = false
+    private var ringing = false
     private var otherAppCall = false
+    private var otherAppModeSetAt = 0L
+
+    // Of two unprivileged owners the one that set its mode last wins.
+    private fun otherAppFirst() = otherAppCall && otherAppModeSetAt >= appModeSetAt
 
     // An unprivileged IN_COMMUNICATION owner counts only while it plays or
     // records voice communication, after a 6 s grace period
     // (SetModeDeathHandler.isActive, CHECK_MODE_FOR_UID_PERIOD_MS).
-    private fun appOwnsMode(): Boolean = !cellCall && !otherAppCall && when (appMode) {
+    private fun appOwnsMode(): Boolean = !cellCall && !otherAppFirst() && when (appMode) {
         AudioManager.MODE_NORMAL -> false
         AudioManager.MODE_IN_COMMUNICATION ->
             usage == USAGE_VOICE || preset == PRESET_VOICE || now - appModeSetAt < 6_000
@@ -111,7 +116,7 @@ class SimPhone {
     // (dispatchPlaybackConfigChange's delayed MSG_UPDATE_AUDIO_MODE).
     private var voiceClosedAt = Long.MIN_VALUE / 2
     private fun appDrivesRouting(): Boolean = appOwnsMode() ||
-        (!cellCall && !otherAppCall && appMode != AudioManager.MODE_NORMAL && now - voiceClosedAt < 6_000)
+        (!cellCall && !otherAppFirst() && appMode != AudioManager.MODE_NORMAL && now - voiceClosedAt < 6_000)
 
     private fun someoneDrivesRouting() = cellCall || otherAppCall || appDrivesRouting()
 
@@ -120,8 +125,9 @@ class SimPhone {
         get() = synchronized(lock) {
             when {
                 cellCall -> AudioManager.MODE_IN_CALL
-                otherAppCall -> AudioManager.MODE_IN_COMMUNICATION
+                ringing -> AudioManager.MODE_RINGTONE
                 appOwnsMode() -> appMode
+                otherAppCall -> AudioManager.MODE_IN_COMMUNICATION
                 else -> AudioManager.MODE_NORMAL
             }
         }
@@ -166,6 +172,7 @@ class SimPhone {
         // startBluetoothSco with no active HFP device fails, and the previous
         // request comes back, but the call still returns true.
         if (type != SCO || hfpActive) appRequest = type
+        if (type == SCO) scoRefused = false
         changed()
         true
     }
@@ -241,6 +248,10 @@ class SimPhone {
     private var sco = Sco.OFF
     private var scoIsSystem = false
     private var scoAttempt = 0
+
+    /** The headset closed the link; it stays down until the app asks again. */
+    var scoRefused = false
+        private set
     private var a2dpHeldOff = false
 
     val scoUp get() = synchronized(lock) { sco == Sco.ON }
@@ -295,7 +306,7 @@ class SimPhone {
                 scoIsSystem = true
                 log("system: SCO carries the phone call")
             }
-            requested && sco == Sco.OFF -> {
+            requested && sco == Sco.OFF && !scoRefused -> {
                 sco = Sco.CONNECTING
                 scoIsSystem = false
                 val attempt = ++scoAttempt
@@ -341,7 +352,14 @@ class SimPhone {
     /** Set by the fake native engine; reports a disconnect like AAudio does. */
     var onStreamDisconnect: (Long) -> Unit = {}
 
-    fun openStreams(preset: Int, usage: Int): Long = synchronized(lock) {
+    private var streamsBusyUntil = 0L
+
+    /** Returns the new generation, or null while the audio HAL refuses streams. */
+    fun openStreams(preset: Int, usage: Int): Long? = synchronized(lock) {
+        if (now < streamsBusyUntil) {
+            log("app: streams refused")
+            return null
+        }
         this.preset = preset
         this.usage = usage
         streamOpens++
@@ -457,12 +475,32 @@ class SimPhone {
         // connects again for a request that is still there, so there is a gap.
         if (sco == Sco.ON) dropSco()
     }
-    fun startOtherAppCall() = act("another app starts a VoIP call") { otherAppCall = true }
+
+    // Telecom's MODE_RINGTONE leaves routing alone (MSG_I_SET_MODE_OWNER).
+    fun startRinging() = act("phone rings") { ringing = true }
+    fun stopRinging() = act("phone stops ringing") { ringing = false }
+
+    fun startOtherAppCall() = act("another app starts a VoIP call") {
+        otherAppCall = true
+        otherAppModeSetAt = now
+    }
     fun endOtherAppCall() = act("the other VoIP call ends") { otherAppCall = false }
+
+    fun dropScoLink() = act("headset closes the SCO link") {
+        if (sco != Sco.ON || cellCall) return@act
+        scoRefused = true
+        dropSco()
+    }
+
+    fun refuseStreams(ms: Long) = act("streams cannot open for ${ms}ms") {
+        streamsBusyUntil = now + ms
+        // The HAL restart that causes this also kills what is open.
+        if (usage != null) onStreamDisconnect(streamGeneration)
+    }
 
     val headsetConnected get() = headsetOn
     val wiredConnected get() = wired
-    val callElsewhere get() = cellCall || otherAppCall
+    val callElsewhere get() = cellCall || otherAppCall || ringing
 
     fun describe() = "mode=$mode appMode=$appMode request=${appRequest?.let(::name)} sco=$sco " +
         "outputs=${outputTypes().map(::name)} usage=$usage preset=$preset heardOn=${heardOn()}"

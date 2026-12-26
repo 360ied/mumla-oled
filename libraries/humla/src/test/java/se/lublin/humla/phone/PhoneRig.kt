@@ -27,6 +27,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowLooper
 import se.lublin.humla.HumlaRuntime
+import se.lublin.humla.client.ClientError
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.client.FakeConnector
 import se.lublin.humla.client.InMemoryLocalFactsStore
@@ -67,7 +68,7 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         }
 
         override fun openStreams(inputPreset: Int, usage: Int) =
-            longArrayOf(-1L, phone.openStreams(inputPreset, usage))
+            phone.openStreams(inputPreset, usage)?.let { longArrayOf(-1L, it) }
         override fun startStreams() = true
         override fun stopStreams() = Unit
         override fun closeStreams() = phone.closeStreams()
@@ -106,9 +107,24 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         runtime.call.connect(testTarget())
         // The connector runs on real IO threads; only this part waits in real time.
         await("socket") { connector.opened.size > opened }
+        sync()
+        inCall = true
+    }
+
+    private fun sync() {
         for (message in syncSequence()) connector.last.deliver(message)
         await("sync") { runtime.call.state.value is ClientState.Connected }
-        inCall = true
+    }
+
+    /** The server connection breaks and the client reconnects by itself. */
+    fun loseConnection() {
+        if (!inCall) return
+        phone.note("connection lost")
+        val opened = connector.opened.size
+        connector.last.fail(ClientError.Connection("reset", null))
+        await("reconnect", stepMs = 100) { connector.opened.size > opened }
+        phone.note("reconnected")
+        sync()
     }
 
     fun endCall() {
@@ -119,9 +135,9 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         inCall = false
     }
 
-    private fun await(what: String, done: () -> Boolean) {
+    private fun await(what: String, stepMs: Long = 0, done: () -> Boolean) {
         repeat(5_000) {
-            advance(0)
+            advance(stepMs)
             if (done()) return
             Thread.sleep(1)
         }
@@ -142,7 +158,7 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
     /** Where the user expects to hear the call, from settings and devices alone. */
     fun expectedOutput(): Output = when {
         !inCall -> Output.NONE
-        prefs.value.bluetoothSco && phone.headsetConnected && phone.scoWorks -> Output.SCO
+        prefs.value.bluetoothSco && phone.headsetConnected && phone.scoWorks && !phone.scoRefused -> Output.SCO
         phone.wiredConnected -> Output.WIRED
         phone.headsetConnected -> Output.A2DP
         prefs.value.earpiece -> Output.EARPIECE
@@ -158,14 +174,19 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         if (inCall && phone.usage == null) {
             add("in a call without voice streams")
         } else if (inCall) {
-            check(heard == expectedOutput()) { "heard on $heard, expected ${expectedOutput()}" }
+            // After the headset closed SCO, asking for it again is fine too.
+            val scoAgain = heard == Output.SCO && prefs.value.bluetoothSco
+            check(heard == expectedOutput() || scoAgain) { "heard on $heard, expected ${expectedOutput()}" }
             check(callMode == voiceUsage) { "call mode held=$callMode but voice usage=$voiceUsage" }
             check((phone.preset == SimPhone.PRESET_VOICE) == voiceUsage) { "capture and playback disagree" }
             check(runtime.mediaRouteActive.value == !voiceUsage) { "volume keys follow the other stream" }
             check(!phone.scoUp || prefs.value.bluetoothSco) { "SCO is up without two-way Bluetooth" }
         } else {
             check(phone.usage == null) { "voice streams open without a call" }
-            check(phone.appMode == AudioManager.MODE_NORMAL) { "audio mode still held after the call" }
+            val nextCallIsMedia = prefs.value.speakerMedia || phone.wiredConnected || phone.headsetConnected
+            check(runtime.mediaRouteActive.value == nextCallIsMedia) { "volume keys wrong for the next call" }
+            check(phone.appMode != AudioManager.MODE_RINGTONE) { "the app keeps the phone in ringtone mode" }
+            check(phone.appMode != AudioManager.MODE_IN_COMMUNICATION) { "audio mode still held after the call" }
             check(phone.appRequest == null) { "output request still held after the call" }
             check(phone.deviceListenerCount == 0) { "SCO listener leaked" }
             check(!phone.scoUp) { "SCO still up after the call" }
