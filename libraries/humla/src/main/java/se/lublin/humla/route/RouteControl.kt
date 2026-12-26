@@ -100,6 +100,8 @@ internal class RouteControl(
     // controller performs itself (ScoLink.stop() reports nothing back).
     private var appliedRoute = AppliedRoute.VOICE_HANDSET
     private val _mediaRouteActive = MutableStateFlow(false)
+    /** Also follows preferences without a session, while [state] stays Idle. */
+    val mediaRouteActive: StateFlow<Boolean> = _mediaRouteActive.asStateFlow()
     private var modeHold: ModeHold = ModeHold.Released
 
     private var settleAttempts: Int = 0
@@ -501,8 +503,6 @@ internal class RouteControl(
             false
         }
     }
-
-    val isMediaRouteActive: Boolean get() = _mediaRouteActive.value
 }
 
 /**

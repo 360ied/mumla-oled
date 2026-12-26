@@ -151,7 +151,7 @@ class MumlaActivity : AppCompatActivity() {
                     }
                     // Volume keys follow the live route: the voice-call stream
                     // on voice routes, music on media routes.
-                    runtime.routeState.map { runtime.isMediaRouteActive }.distinctUntilChanged().collect { media ->
+                    runtime.mediaRouteActive.collect { media ->
                         volumeControlStream = if (media) AudioManager.STREAM_MUSIC else AudioManager.STREAM_VOICE_CALL
                     }
                 } finally {

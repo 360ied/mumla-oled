@@ -421,7 +421,7 @@ class RouteControlTest {
         prefs.value = prefs.value.copy(speakerMedia = true)
         runCurrent()
         assertEquals(RouteState.Ready(AppliedRoute.MEDIA, StreamProfile.MEDIA), control.state.value)
-        assertTrue(control.isMediaRouteActive)
+        assertTrue(control.mediaRouteActive.value)
         assertEquals(AudioManager.MODE_NORMAL, platform.mode)
 
         prefs.value = prefs.value.copy(speakerMedia = false)
@@ -461,9 +461,19 @@ class RouteControlTest {
         val control = newControl(platform = platform, prefs = prefs, scope = this)
         control.start()
         runCurrent()
-        assertTrue(control.isMediaRouteActive)
+        assertTrue(control.mediaRouteActive.value)
         assertEquals(RouteState.Idle, control.state.value)
         assertEquals(AudioManager.MODE_NORMAL, platform.mode)
+
+        // Observers see a change while the state stays Idle.
+        val seen = mutableListOf<Boolean>()
+        val collector = launch { control.mediaRouteActive.collect { seen.add(it) } }
+        runCurrent()
+        prefs.value = prefs.value.copy(speakerMedia = false)
+        runCurrent()
+        assertEquals(listOf(true, false), seen)
+        assertEquals(RouteState.Idle, control.state.value)
+        collector.cancel()
     }
 
     @Test
