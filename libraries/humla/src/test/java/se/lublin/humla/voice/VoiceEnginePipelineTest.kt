@@ -17,6 +17,7 @@
 
 package se.lublin.humla.voice
 
+import android.media.audiofx.AcousticEchoCanceler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +29,11 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mockito.ArgumentMatchers.anyInt
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.mockStatic
+import org.mockito.Mockito.times
+import org.mockito.Mockito.verify
 import se.lublin.humla.net.UdpFormat
 import se.lublin.humla.route.AppliedRoute
 import se.lublin.humla.route.RouteEvent
@@ -203,6 +209,26 @@ class VoiceEnginePipelineTest {
         assertNull(h.engine.pipelineForTests())
         assertEquals(1, h.fake.streamStops)
         assertEquals(1, h.fake.streamCloses)
+    }
+
+    @Test
+    fun `echo canceler is on in call mode and held off on media`() {
+        mockStatic(AcousticEchoCanceler::class.java).use { statics ->
+            val aec = mock(AcousticEchoCanceler::class.java)
+            statics.`when`<Boolean> { AcousticEchoCanceler.isAvailable() }.thenReturn(true)
+            statics.`when`<AcousticEchoCanceler> { AcousticEchoCanceler.create(anyInt()) }.thenReturn(aec)
+            val h = Harness()
+            h.fake.sessionId = 5L
+            h.start()
+            h.ready()
+            verify(aec).setEnabled(true)
+            assertEquals(listOf("AEC"), h.engine.pipelineForTests()!!.attachedEffects)
+            h.ready(AppliedRoute.MEDIA, StreamProfile.MEDIA)
+            verify(aec).setEnabled(false)
+            assertTrue(h.engine.pipelineForTests()!!.attachedEffects.isEmpty())
+            // Released with the call pair only: the media one is still held.
+            verify(aec, times(1)).release()
+        }
     }
 
     @Test

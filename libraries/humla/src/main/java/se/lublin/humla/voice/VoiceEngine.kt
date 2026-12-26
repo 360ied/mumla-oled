@@ -354,7 +354,7 @@ class VoiceEngine @JvmOverloads constructor(
             failPipeline("capture open failed")
             return false
         }
-        val effects = attachCaptureEffects(opened[0])
+        val effects = attachCaptureEffects(opened[0], echoCancel = route != AppliedRoute.MEDIA)
         if (!engine.startStreams()) {
             failPipeline("playback open failed")
             return false
@@ -390,8 +390,9 @@ class VoiceEngine @JvmOverloads constructor(
     }
 
     // Echo cancellation only: native capture already runs RNNoise and the
-    // leveler, and the platform suppressor and AGC fight them.
-    private fun attachCaptureEffects(sessionId: Long): List<String> {
+    // leveler, and the platform suppressor and AGC fight them. Outside call
+    // mode it is held off, since a device may insert one by default.
+    private fun attachCaptureEffects(sessionId: Long, echoCancel: Boolean): List<String> {
         if (sessionId <= AAUDIO_SESSION_ID_NONE || !AcousticEchoCanceler.isAvailable()) return emptyList()
         val aec = try {
             AcousticEchoCanceler.create(sessionId.toInt())
@@ -399,12 +400,12 @@ class VoiceEngine @JvmOverloads constructor(
             Log.w(TAG, "Echo canceler unavailable: $e")
             null
         } ?: return emptyList()
-        if (aec.setEnabled(true) != AudioEffect.SUCCESS) {
+        if (aec.setEnabled(echoCancel) != AudioEffect.SUCCESS) {
             aec.release()
             return emptyList()
         }
         attachedEffects.add(aec)
-        return listOf("AEC")
+        return if (echoCancel) listOf("AEC") else emptyList()
     }
 
     /** One reopen per disconnect; a quick second failure gives up. */
