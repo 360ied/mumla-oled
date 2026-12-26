@@ -57,4 +57,6 @@ data class RoutePreferences(
 sealed interface RouteEvent {
     data class ScoFailed(val reason: String?) : RouteEvent
     data object RouteChanged : RouteEvent
+    /** Outputs changed but the route did not, so [RouteState] stays silent. */
+    data object DevicesChanged : RouteEvent
 }

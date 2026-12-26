@@ -112,6 +112,7 @@ class StateImmutabilityTest {
         se.lublin.humla.route.RouteEvent::class -> listOf(
             se.lublin.humla.route.RouteEvent.ScoFailed::class,
             se.lublin.humla.route.RouteEvent.RouteChanged::class,
+            se.lublin.humla.route.RouteEvent.DevicesChanged::class,
         )
         else -> cls.java.classes.mapNotNull { nested ->
             // Fallback: nested classes are the only other sealed children in state.

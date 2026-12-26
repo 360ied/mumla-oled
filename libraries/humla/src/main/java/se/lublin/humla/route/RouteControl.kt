@@ -241,7 +241,11 @@ internal class RouteControl(
         debounceJob = scope.launch {
             delay(ROUTE_RECOMPUTE_DEBOUNCE_MS)
             if (hasSession) {
+                val before = _state.value
                 recompute("devices changed", forceReload = false, isRecheck = false, firstCreate = false)
+                if (_state.value == before && !_events.tryEmit(RouteEvent.DevicesChanged)) {
+                    Log.w(TAG, "Route event buffer full; dropped DevicesChanged")
+                }
             }
         }
     }

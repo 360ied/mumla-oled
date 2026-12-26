@@ -431,6 +431,28 @@ class RouteControlTest {
     }
 
     @Test
+    fun deviceChangeOnTheSameRouteIsAnnounced() = runTest {
+        val platform = FakePlatform()
+        val prefs = MutableStateFlow(
+            RoutePreferences(bluetoothSco = false, earpiece = false, speakerMedia = true),
+        )
+        val control = newControl(platform = platform, prefs = prefs, scope = this)
+        val events = mutableListOf<RouteEvent>()
+        val collector = launch { control.events.collect { events.add(it) } }
+        control.start()
+        runCurrent()
+        control.sessionStarted()
+        runCurrent()
+        events.clear()
+
+        platform.capturedCallback!!.onAudioDevicesRemoved(emptyArray())
+        advanceTimeBy(RouteControl.ROUTE_RECOMPUTE_DEBOUNCE_MS + 1)
+        runCurrent()
+        assertEquals(listOf<RouteEvent>(RouteEvent.DevicesChanged), events)
+        collector.cancel()
+    }
+
+    @Test
     fun scoWinsOverSpeakerMedia() = runTest {
         val sco = FakeSco()
         val prefs = MutableStateFlow(

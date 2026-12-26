@@ -40,6 +40,7 @@ import se.lublin.humla.net.VoiceEvent
 import se.lublin.humla.net.VoiceLink
 import se.lublin.humla.net.ProtobufMessages
 import se.lublin.humla.route.AppliedRoute
+import se.lublin.humla.route.RouteEvent
 import se.lublin.humla.route.RoutePreferences
 import se.lublin.humla.route.RouteState
 import se.lublin.humla.route.StreamProfile
@@ -60,6 +61,7 @@ class VoiceEngine @JvmOverloads constructor(
     private val context: Context? = null,
     private val routeStates: StateFlow<RouteState>? = null,
     private val prefs: StateFlow<RoutePreferences>? = null,
+    private val routeEvents: SharedFlow<RouteEvent>? = null,
     // Unit tests run with a frozen SystemClock, so they inject their own.
     internal var clock: () -> Long = { SystemClock.elapsedRealtime() },
 ) : VoiceLink, NativeVoiceEngine.Listener {
@@ -117,6 +119,13 @@ class VoiceEngine @JvmOverloads constructor(
         // changes, stop them on Idle. Null in tests without AAudio.
         if (routeStates != null) {
             scope.launch { listOfNotNull(routeStates, prefs).merge().collect { ensurePipeline() } }
+        }
+        // A headset swap can break the streams without changing the route;
+        // reopen them if they were given up on.
+        if (routeEvents != null) {
+            scope.launch {
+                routeEvents.collect { if (it is RouteEvent.DevicesChanged && pipeline == null) ensurePipeline() }
+            }
         }
     }
 
@@ -368,8 +377,8 @@ class VoiceEngine @JvmOverloads constructor(
     }
 
     /**
-     * Leaves voice without streams until the next route or preference
-     * change, and tells the chat log. The session stays connected.
+     * Leaves voice without streams until the next route, device, or
+     * preference change, and tells the chat log. The session stays connected.
      */
     private fun failPipeline(message: String) {
         pipeline = null

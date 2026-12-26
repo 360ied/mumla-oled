@@ -99,6 +99,7 @@ class HumlaRuntime(
         context = appContext,
         routeStates = routeControl.state,
         prefs = routePreferences,
+        routeEvents = routeControl.events,
     )
 
     private val networkAvailable = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
