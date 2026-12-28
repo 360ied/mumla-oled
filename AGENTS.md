@@ -117,6 +117,10 @@
 - **Murmur interop suite**: `./scripts/test_interop.sh`
   Not run by `check.sh` (>1 min, Linux `mumble-server`); run for
   transport/session/`voice_io` network changes.
+- **Call-audio bug hunt**: `./scripts/hunt_call_audio.sh [sessions]`
+  Not run by `check.sh` (about a minute per 1000 sessions); run after
+  changes to call mode, SCO, routing, or voice streams. Prints unknown
+  defects with their smallest repro on the simulated phone.
 - **Regenerate nanopb**:
   `nix develop --command ./scripts/gen_nanopb.sh`
   Rebuilds `voice_codec/generated/MumbleUDP.pb.{c,h}` from
