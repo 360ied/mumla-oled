@@ -100,7 +100,7 @@ internal class RouteControl(
     // controller performs itself (ScoLink.stop() reports nothing back).
     private var appliedRoute = AppliedRoute.VOICE_HANDSET
     private val _mediaRouteActive = MutableStateFlow(false)
-    /** Also follows preferences without a session, while [state] stays Idle. */
+    /** Also follows preferences and devices without a session, while [state] stays Idle. */
     val mediaRouteActive: StateFlow<Boolean> = _mediaRouteActive.asStateFlow()
     private var modeHeld = false
 
@@ -133,6 +133,12 @@ internal class RouteControl(
     private fun setApplied(route: AppliedRoute) {
         appliedRoute = route
         _mediaRouteActive.value = route == AppliedRoute.MEDIA
+    }
+
+    /** Without a call, the volume keys follow the route the next one will use. */
+    private fun followNextCall() {
+        val nextUsesSco = scoRequested && sco?.isScoDeviceAvailable() == true
+        setApplied(if (useMediaRoute() && !nextUsesSco) AppliedRoute.MEDIA else AppliedRoute.VOICE_HANDSET)
     }
 
     /** Starts listening for devices and preferences; called once. */
@@ -207,8 +213,7 @@ internal class RouteControl(
         cancelRouteSettle()
         settleAttempts = 0
         sco?.let { stopScoLink(it) }
-        val liveMedia = useMediaRoute()
-        setApplied(if (liveMedia) AppliedRoute.MEDIA else AppliedRoute.VOICE_HANDSET)
+        followNextCall()
         setVoiceMode(false)
         _state.value = RouteState.Idle
     }
@@ -221,8 +226,7 @@ internal class RouteControl(
         scoRequested = requested
         speakerMedia = media
         if (!hasSession) {
-            // The volume keys follow the applied route before a call too.
-            setApplied(if (useMediaRoute()) AppliedRoute.MEDIA else AppliedRoute.VOICE_HANDSET)
+            followNextCall()
             return
         }
         if (changed) {
@@ -239,7 +243,10 @@ internal class RouteControl(
 
     // Delivered on the call thread (the device handler is its handler).
     private fun onDevicesChanged(added: Array<AudioDeviceInfo>?, forRemoval: Boolean = false) {
-        if (!hasSession) return
+        if (!hasSession) {
+            followNextCall()
+            return
+        }
         // Only arrivals may trigger SCO bring-up; removals just re-decide.
         if (!forRemoval) maybeStartRequestedSco(added)
         debounceJob?.cancel()

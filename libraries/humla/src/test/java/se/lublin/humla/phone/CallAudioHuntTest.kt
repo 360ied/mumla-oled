@@ -30,11 +30,10 @@ import kotlin.random.Random
  * Looks for unknown call-audio bugs: random sessions of everyday events on
  * a [PhoneRig], each failure cut down to the fewest events that still show
  * it. A defect is a problem plus the events needed to cause it. A problem
- * counts as known only if it goes away without the cause or trigger of the
- * known defect, so that one bug does not hide another with the same symptom.
+ * counts as known only if it goes away without the trigger of the known
+ * defect, so that one bug does not hide another with the same symptom.
  *
- * The gate runs fixed seeds and fails on any defect not in [KNOWN] or
- * [SWITCHED_OFF].
+ * The gate runs fixed seeds and fails on any defect not in [KNOWN].
  * scripts/hunt_call_audio.sh runs fresh seeds for as many sessions as asked
  * and reports everything.
  */
@@ -109,11 +108,10 @@ class CallAudioHuntTest {
         }
     }
 
-    /** Plays [steps], with the known cause of [hidden] switched off, and returns every problem seen at a settled point. */
-    private fun play(steps: List<Step>, hidden: String? = null): Map<String, String> {
+    /** Plays [steps] and returns every problem seen at a settled point. */
+    private fun play(steps: List<Step>): Map<String, String> {
         val found = linkedMapOf<String, String>()
         val rig = PhoneRig()
-        rig.keysMayBeStale = hidden == KEYS_ON_CALL || hidden == KEYS_ON_MEDIA
         try {
             var opens = 0
             var events = 0
@@ -137,12 +135,8 @@ class CallAudioHuntTest {
         return found
     }
 
-    /**
-     * The trace of [problem] in [steps], or null. The defects in
-     * [SWITCHED_OFF] do not show.
-     */
-    private fun traceOf(problem: String, steps: List<Step>): String? =
-        play(steps, hidden = problem)[problem]
+    /** The trace of [problem] in [steps], or null. */
+    private fun traceOf(problem: String, steps: List<Step>): String? = play(steps)[problem]
 
     /** Drops steps, then waits, while [problem] still shows. */
     private fun shrink(problem: String, from: List<Step>, fromTrace: String): Failure {
@@ -170,7 +164,7 @@ class CallAudioHuntTest {
      */
     private fun unexplained(problem: String, steps: List<Step>, trace: String, defects: List<Failure>): Pair<List<Step>, String>? {
         var left = steps
-        var shown = if (SWITCHED_OFF.any { it.problem == problem }) traceOf(problem, left) ?: return null else trace
+        var shown = trace
         for (defect in defects) {
             if (defect.problem != problem || !left.map { it.event.cause }.containsAll(defect.causes)) continue
             if (defect.causes.isEmpty()) return null
@@ -188,7 +182,7 @@ class CallAudioHuntTest {
     }
 
     @Test fun knownDefectsStillShow() {
-        val fixed = (SWITCHED_OFF.filterNot { it.problem in play(it.steps) } + KNOWN.filter { traceOf(it.problem, it.steps) == null })
+        val fixed = KNOWN.filter { traceOf(it.problem, it.steps) == null }
             .map { "${it.name}: fixed, remove it" }
         assertEquals(emptyList<String>(), fixed)
     }
@@ -230,25 +224,8 @@ class CallAudioHuntTest {
             Failure(problem, events.mapIndexed { i, e -> Step(e, arg, wait.takeIf { i < events.lastIndex }) }, "")
 
         const val NO_STREAMS = "in a call without voice streams"
-        const val KEYS_ON_CALL = "volume keys on call, next call is media"
-        const val KEYS_ON_MEDIA = "volume keys on media, next call is voice"
 
-        /**
-         * Open defects that [play] can switch off at their cause, as their
-         * smallest repro. Leaving out their events instead would take a
-         * plain call or every headset out of the session.
-         */
-        val SWITCHED_OFF = listOf(
-            // Device changes outside a call do not update the media route.
-            known(KEYS_ON_CALL, HEADSET_ON),
-            known(KEYS_ON_CALL, WIRED_IN),
-            known(KEYS_ON_MEDIA, START, HEADSET_ON, END, HEADSET_OFF),
-            known(KEYS_ON_MEDIA, START, WIRED_IN, END, WIRED_OUT),
-            // useMediaRoute ignores that the next call will use SCO.
-            known(KEYS_ON_MEDIA, SCO_PREF_ON, HEADSET_ON),
-        )
-
-        /** The other open defects, ruled out by leaving out their trigger. Remove an entry with its fix. */
+        /** Open defects as their smallest repro. Remove an entry with its fix. */
         val KNOWN = listOf(
             // Two stream disconnects within 5 s give up, and an open that
             // fails is not tried again, until the route or a device changes.

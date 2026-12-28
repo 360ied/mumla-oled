@@ -234,9 +234,6 @@ class SimPhone {
 
     fun outputs(): Array<AudioDeviceInfo> = synchronized(lock) { outputTypes().map(::device).toTypedArray() }
 
-    /** Whether a device other than the built-in ones is there to play to. */
-    fun hasExternalOutput() = synchronized(lock) { outputTypes().any { it != EARPIECE && it != SPEAKER } }
-
     fun communicationDevices(): List<AudioDeviceInfo> = synchronized(lock) {
         outputTypes().filter { it != AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }.map(::device)
     }

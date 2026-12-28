@@ -79,7 +79,7 @@ class CallAudioScenarioTest {
     @Test fun twoWayBluetoothFromTheStart() = scenario(sco) {
         phone.connectHeadset(); settle()
         startCall(); settled()
-        endCall(); settled(WRONG_KEYS)
+        endCall(); settled()
     }
 
     @Test fun twoWayBluetoothToggledRepeatedly() = scenario {
@@ -123,7 +123,7 @@ class CallAudioScenarioTest {
             phone.scoWorks = works
             phone.connectHeadset(); settle()
             startCall(); advance(300); endCall()
-            if (works) settled(WRONG_KEYS) else settled()
+            settled()
             close()
         }
     }
@@ -192,7 +192,6 @@ class CallAudioScenarioTest {
 
     private companion object {
         // Open defects this suite found; see the scenarios that name them.
-        const val WRONG_KEYS = "volume keys on media, next call is voice"
         const val SCO_NOT_RESTORED = "heard on A2DP, expected SCO"
         const val VOICE_LOST = "in a call without voice streams"
     }

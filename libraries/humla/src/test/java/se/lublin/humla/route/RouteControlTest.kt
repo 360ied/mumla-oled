@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
@@ -494,6 +495,27 @@ class RouteControlTest {
         assertEquals(listOf(true, false), seen)
         assertEquals(RouteState.Idle, control.state.value)
         collector.cancel()
+    }
+
+    @Test
+    fun volumeKeysFollowTheNextCallBetweenCalls() = runTest {
+        val platform = FakePlatform()
+        val prefs = MutableStateFlow(RoutePreferences(bluetoothSco = false, earpiece = false))
+        val control = newControl(platform = platform, prefs = prefs, scope = this)
+        control.start()
+        runCurrent()
+        platform.devices = arrayOf(device(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+        platform.capturedCallback!!.onAudioDevicesAdded(platform.devices)
+        assertTrue(control.mediaRouteActive.value)
+        prefs.value = prefs.value.copy(bluetoothSco = true)
+        runCurrent()
+        assertFalse(control.mediaRouteActive.value)
+        prefs.value = prefs.value.copy(bluetoothSco = false)
+        runCurrent()
+        assertTrue(control.mediaRouteActive.value)
+        platform.devices = emptyArray()
+        platform.capturedCallback!!.onAudioDevicesRemoved(emptyArray())
+        assertFalse(control.mediaRouteActive.value)
     }
 
     @Test
