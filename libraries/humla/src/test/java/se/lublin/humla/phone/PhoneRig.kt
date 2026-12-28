@@ -191,6 +191,7 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         val heard = phone.heardOn()
         val callMode = phone.mode == AudioManager.MODE_IN_COMMUNICATION
         val voiceUsage = phone.usage == SimPhone.USAGE_VOICE
+        check(!phone.tookOverOtherCall) { "took call mode from another app's call" }
         if (inCall && phone.usage == null) {
             add("in a call without voice streams")
         } else if (inCall && phone.streamsDead) {

@@ -138,7 +138,12 @@ class SimPhone {
     fun addModeListener(e: Executor, l: AudioManager.OnModeChangedListener) =
         synchronized(lock) { modeListeners[l] = e }
 
+    /** The app claimed call mode during another app's call, which moves that call to our output. */
+    var tookOverOtherCall = false
+        private set
+
     fun setMode(mode: Int) = synchronized(lock) {
+        if (mode == AudioManager.MODE_IN_COMMUNICATION && otherAppCall) tookOverOtherCall = true
         log("app: setMode(${if (mode == 3) "IN_COMMUNICATION" else mode})")
         appMode = mode
         appModeSetAt = now

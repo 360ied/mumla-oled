@@ -278,21 +278,25 @@ class RouteControlTest {
         runCurrent()
     }
 
-    /** The mode another app or a ring has in force changes nothing. */
+    /** Another call keeps its mode; ours is claimed after it, and given back even during one. */
     @Test
-    fun callModeIsClaimedAndReleasedWhateverTheMode() = runTest {
+    fun callModeWaitsForAnotherCall() = runTest {
         for (other in listOf(
             AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_IN_CALL, AudioManager.MODE_RINGTONE,
         )) {
             val platform = FakePlatform()
-            platform.modeValue = other
             val control = newControl(platform = platform, scope = this)
+            control.start()
+            runCurrent()
+            platform.otherMode = other
             control.sessionStarted()
+            assertEquals(emptyList<Int>(), platform.modesSet)
+            platform.otherMode = null
+            platform.modeListener!!(AudioManager.MODE_NORMAL)
             assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION), platform.modesSet)
-            platform.modeValue = other
+            platform.otherMode = other
             control.sessionEnded()
-            assertEquals(AudioManager.MODE_NORMAL, platform.modesSet.last())
-            assertEquals(2, platform.modesSet.size)
+            assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_NORMAL), platform.modesSet)
         }
     }
 

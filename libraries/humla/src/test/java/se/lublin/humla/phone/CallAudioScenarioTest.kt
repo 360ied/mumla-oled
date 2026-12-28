@@ -205,6 +205,19 @@ class CallAudioScenarioTest {
         }
     }
 
+    /** Neither a reconnect nor an unplugged headset may move the other app's call. */
+    @Test fun otherAppsCallKeepsTheMode() {
+        for (reconnect in listOf(true, false)) scenario {
+            phone.plugWired(); settle()
+            startCall(); settled()
+            phone.startOtherAppCall(); advance(2_000)
+            phone.unplugWired(); advance(2_000)
+            if (reconnect) loseConnection()
+            advance(10_000)
+            phone.endOtherAppCall(); settled()
+        }
+    }
+
     @Test fun callStartedWhileAnotherAppHoldsTheMode() = scenario {
         phone.startOtherAppCall()
         startCall(); settle()

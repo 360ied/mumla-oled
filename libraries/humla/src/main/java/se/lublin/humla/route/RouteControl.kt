@@ -191,6 +191,7 @@ internal class RouteControl(
             platform.registerModeListener(deviceHandler) { mode ->
                 if (!hasSession) return@registerModeListener
                 if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE) interruptSco()
+                setVoiceMode(appliedRoute != AppliedRoute.MEDIA)
                 restoreSco()
             }
         } catch (e: Exception) {
@@ -451,12 +452,14 @@ internal class RouteControl(
     }
 
     /**
-     * Claims or gives back call mode, whoever else has a mode: the platform
-     * keeps one entry per app and lets a phone call win, and NORMAL removes
-     * only ours (AudioService.setMode). So the mode in force never matters.
+     * Claims or gives back call mode. The last app to claim it decides the
+     * output for every call, so a call already running elsewhere keeps it,
+     * and the mode listener claims it afterwards. Giving it back needs no
+     * such care: NORMAL removes only our own entry (AudioService.setMode).
      */
     private fun setVoiceMode(held: Boolean) {
         if (held == modeHeld || !platform.hasManager) return
+        if (held && otherCallRuns()) return
         try {
             platform.mode = if (held) AudioManager.MODE_IN_COMMUNICATION else AudioManager.MODE_NORMAL
             modeHeld = held
