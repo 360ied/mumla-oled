@@ -60,21 +60,22 @@ class CallAudioHuntTest {
         RING({ phone.startRinging(); advance(it); phone.stopRinging() }),
         PHONE_CALL({ phone.startCellCall(); advance(it); phone.endCellCall() }),
         VOIP_CALL({ phone.startOtherAppCall(); advance(it * 4); phone.endOtherAppCall() }),
-        RING_WITH_START({ phone.startRinging(); startCall(); advance(it); phone.stopRinging() }),
-        PHONE_CALL_WITH_START({ phone.startCellCall(); startCall(); advance(it * 4); phone.endCellCall() }),
-        VOIP_CALL_WITH_START({ phone.startOtherAppCall(); startCall(); advance(it * 4); phone.endOtherAppCall() }),
+        RING_WITH_START({ if (!inCall) { phone.startRinging(); startCall(); advance(it); phone.stopRinging() } }),
+        PHONE_CALL_WITH_START({ if (!inCall) { phone.startCellCall(); startCall(); advance(it * 4); phone.endCellCall() } }),
+        VOIP_CALL_WITH_START({ if (!inCall) { phone.startOtherAppCall(); startCall(); advance(it * 4); phone.endOtherAppCall() } }),
         STREAMS_REFUSED({ phone.refuseStreams(it) }),
         SLOW_DISCONNECTS({ phone.disconnectDelayMs = it / 8 }),
         ;
 
-        /** The defect-relevant part: starting during a ring is a ring, a quick call is an end. */
-        val cause get() = when (this) {
-            QUICK_CALL -> END
-            RING_WITH_START -> RING
-            PHONE_CALL_WITH_START -> PHONE_CALL
-            VOIP_CALL_WITH_START -> VOIP_CALL
-            else -> this
-        }
+        /**
+         * The defect-relevant part: a quick call is an end. Joining during a
+         * ring or another call stays apart from one that interrupts a call,
+         * so those events do nothing during a call.
+         */
+        val cause get() = if (this == QUICK_CALL) END else this
+
+        /** Leaves a call behind that later events may need, so it is replaced by a start, not dropped. */
+        val startsCall get() = this in setOf(QUICK_CALL, RING_WITH_START, PHONE_CALL_WITH_START, VOIP_CALL_WITH_START)
 
         /** Sets the scene for a defect and does not trigger one alone. */
         val isSetup get() = this in setOf(SCO_PREF_ON, EARPIECE_ON, EARPIECE_OFF, SPEAKER_MEDIA_ON, SPEAKER_MEDIA_OFF, HEADSET_ON, WIRED_IN)
@@ -177,7 +178,7 @@ class CallAudioHuntTest {
             left = left.mapNotNull {
                 when {
                     it.event.cause !in triggers -> it
-                    it.event.cause != it.event -> it.copy(event = Event.START)
+                    it.event.startsCall -> it.copy(event = Event.START)
                     else -> null
                 }
             }
@@ -260,6 +261,10 @@ class CallAudioHuntTest {
             known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, START, VOIP_CALL),
             known("heard on WIRED, expected SCO", SCO_PREF_ON, HEADSET_ON, WIRED_IN, START, PHONE_CALL),
             known("heard on WIRED, expected SCO", SCO_PREF_ON, HEADSET_ON, WIRED_IN, START, VOIP_CALL),
+            known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, PHONE_CALL_WITH_START),
+            known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, VOIP_CALL_WITH_START, arg = 5_000),
+            known("heard on WIRED, expected SCO", SCO_PREF_ON, HEADSET_ON, WIRED_IN, PHONE_CALL_WITH_START),
+            known("heard on WIRED, expected SCO", SCO_PREF_ON, HEADSET_ON, WIRED_IN, VOIP_CALL_WITH_START, arg = 5_000),
             // A call joined while the phone rings saves RINGTONE as the mode
             // to restore, so releasing call mode sets it.
             known(RINGTONE_MODE, RING_WITH_START, END, wait = 500),
