@@ -92,6 +92,7 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         callLooper = shadowOf(checkNotNull(phone.callbackLooper) { "no device callback registered" })
         callLooper.pause()
         advance(10)
+        noteKeys()
     }
 
     /** Lets time pass for the phone and the app together. */
@@ -147,6 +148,7 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         await("disconnect") { runtime.call.state.value is ClientState.Idle }
         if (speakerEndsWithVoiceCall && !mediaCall) phone.setSpeakerphone(false)
         inCall = false
+        noteKeys()
     }
 
     private fun await(what: String, stepMs: Long = 0, done: () -> Boolean) {
@@ -164,6 +166,19 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         if (!before.bluetoothSco && prefs.value.bluetoothSco) refusalsForgiven = phone.scoRefusals
         phone.note("prefs ${prefs.value}")
         advance(0)
+        if (!inCall && prefs.value != before) noteKeys()
+    }
+
+    /**
+     * True: accepts the known volume-key defects, which are that the app
+     * looks at the devices only when a call ends or a preference changes,
+     * and ignores that the next call will use SCO. Any other wrong key
+     * stream still shows.
+     */
+    var keysMayBeStale = false
+    private var staleKeysOnMedia = false
+    private fun noteKeys() {
+        staleKeysOnMedia = prefs.value.speakerMedia || phone.hasExternalOutput()
     }
 
     fun close() {
@@ -218,7 +233,8 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         } else {
             check(phone.usage == null) { "voice streams open without a call" }
             val next = playsAsMedia(outputOfCall(scoExcused = false))
-            check(runtime.mediaRouteActive.value == next) {
+            val onMedia = runtime.mediaRouteActive.value
+            check(onMedia == next || keysMayBeStale && onMedia == staleKeysOnMedia) {
                 if (next) "volume keys on call, next call is media" else "volume keys on media, next call is voice"
             }
             check(phone.appMode != AudioManager.MODE_RINGTONE) { "the app keeps the phone in ringtone mode" }

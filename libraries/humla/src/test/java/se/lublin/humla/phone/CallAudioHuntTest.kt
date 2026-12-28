@@ -30,10 +30,11 @@ import kotlin.random.Random
  * Looks for unknown call-audio bugs: random sessions of everyday events on
  * a [PhoneRig], each failure cut down to the fewest events that still show
  * it. A defect is a problem plus the events needed to cause it. A problem
- * counts as known only if it goes away without the event that triggers the
+ * counts as known only if it goes away without the cause or trigger of the
  * known defect, so that one bug does not hide another with the same symptom.
  *
- * The gate runs fixed seeds and fails on any defect not in [KNOWN].
+ * The gate runs fixed seeds and fails on any defect not in [KNOWN] or
+ * [SWITCHED_OFF].
  * scripts/hunt_call_audio.sh runs fresh seeds for as many sessions as asked
  * and reports everything.
  */
@@ -114,6 +115,7 @@ class CallAudioHuntTest {
         val rig = PhoneRig()
         rig.phone.silentOwnerLosesMode = hidden != MODE_LEAK
         rig.speakerEndsWithVoiceCall = hidden == REQUEST_LEAK
+        rig.keysMayBeStale = hidden == KEYS_ON_CALL || hidden == KEYS_ON_MEDIA
         try {
             var opens = 0
             var events = 0
@@ -138,9 +140,8 @@ class CallAudioHuntTest {
     }
 
     /**
-     * The trace of [problem] in [steps], or null. The known leaks in
-     * [PLAIN_CALL_LEAKS] need no event that could be left out to rule them
-     * out; their cause is switched off instead.
+     * The trace of [problem] in [steps], or null. The defects in
+     * [SWITCHED_OFF] do not show.
      */
     private fun traceOf(problem: String, steps: List<Step>): String? =
         play(steps, hidden = problem)[problem]
@@ -171,13 +172,10 @@ class CallAudioHuntTest {
      */
     private fun unexplained(problem: String, steps: List<Step>, trace: String, defects: List<Failure>): Pair<List<Step>, String>? {
         var left = steps
-        var shown = if (problem in PLAIN_CALL_LEAKS) traceOf(problem, left) ?: return null else trace
+        var shown = if (SWITCHED_OFF.any { it.problem == problem }) traceOf(problem, left) ?: return null else trace
         for (defect in defects) {
             if (defect.problem != problem || !left.map { it.event.cause }.containsAll(defect.causes)) continue
-            if (defect.causes.isEmpty()) {
-                if (problem in PLAIN_CALL_LEAKS) continue
-                return null
-            }
+            if (defect.causes.isEmpty()) return null
             val triggers = defect.causes.filterNot { it.isSetup }.ifEmpty { defect.causes }
             left = left.mapNotNull {
                 when {
@@ -192,8 +190,8 @@ class CallAudioHuntTest {
     }
 
     @Test fun knownDefectsStillShow() {
-        fun shows(it: Failure) = if (it.causes.isEmpty()) it.problem in play(it.steps) else traceOf(it.problem, it.steps) != null
-        val fixed = KNOWN.filterNot(::shows).map { "${it.name}: fixed, remove it from KNOWN" }
+        val fixed = (SWITCHED_OFF.filterNot { it.problem in play(it.steps) } + KNOWN.filter { traceOf(it.problem, it.steps) == null })
+            .map { "${it.name}: fixed, remove it" }
         assertEquals(emptyList<String>(), fixed)
     }
 
@@ -235,26 +233,40 @@ class CallAudioHuntTest {
 
         const val MODE_LEAK = "audio mode still held after the call"
         const val REQUEST_LEAK = "speaker request still held after the call"
-        val PLAIN_CALL_LEAKS = setOf(MODE_LEAK, REQUEST_LEAK)
         const val NO_STREAMS = "in a call without voice streams"
         const val NO_CALL_MODE = "call mode held=false but voice usage=true"
         const val RINGTONE_MODE = "the app keeps the phone in ringtone mode"
         const val KEYS_ON_CALL = "volume keys on call, next call is media"
         const val KEYS_ON_MEDIA = "volume keys on media, next call is voice"
 
-        /** Open defects as their smallest repro. Remove an entry with its fix. */
-        val KNOWN = listOf(
+        /**
+         * Open defects that [play] can switch off at their cause, as their
+         * smallest repro. Leaving out their events instead would take a
+         * plain call or every headset out of the session.
+         */
+        val SWITCHED_OFF = listOf(
             // RouteControl.releaseVoiceMode skips the release when getMode
             // already reads NORMAL because the streams closed first.
             known(MODE_LEAK),
-            // It also skips it while the phone rings, and ensureVoiceMode
+            // VoiceEngine never takes back speakerphone at the end of a call.
+            known(REQUEST_LEAK),
+            // Device changes outside a call do not update the media route.
+            known(KEYS_ON_CALL, HEADSET_ON),
+            known(KEYS_ON_CALL, WIRED_IN),
+            known(KEYS_ON_MEDIA, START, HEADSET_ON, END, HEADSET_OFF),
+            known(KEYS_ON_MEDIA, START, WIRED_IN, END, WIRED_OUT),
+            // useMediaRoute ignores that the next call will use SCO.
+            known(KEYS_ON_MEDIA, SCO_PREF_ON, HEADSET_ON),
+        )
+
+        /** The other open defects, ruled out by leaving out their trigger. Remove an entry with its fix. */
+        val KNOWN = listOf(
+            // releaseVoiceMode skips the release while the phone rings, and ensureVoiceMode
             // forgets the hold during a phone call without giving it back.
             known(MODE_LEAK, START, HEADSET_ON, RING, wait = 180),
             known(MODE_LEAK, START, WIRED_IN, RING, wait = 200),
             known(MODE_LEAK, HEADSET_ON, RING_WITH_START, wait = 1_000),
             known(MODE_LEAK, START, PHONE_CALL, wait = 1_000),
-            // VoiceEngine never takes back speakerphone at the end of a call.
-            known(REQUEST_LEAK),
             // Two stream disconnects within 5 s give up, and an open that
             // fails is not tried again, until the route or a device changes.
             known(NO_STREAMS, START, PHONE_CALL),
@@ -278,13 +290,6 @@ class CallAudioHuntTest {
             known(RINGTONE_MODE, RING_WITH_START, HEADSET_ON),
             known(RINGTONE_MODE, RING_WITH_START, WIRED_IN),
             known(RINGTONE_MODE, RING_WITH_START, SPEAKER_MEDIA_ON),
-            // Device changes outside a call do not update the media route.
-            known(KEYS_ON_CALL, HEADSET_ON),
-            known(KEYS_ON_CALL, WIRED_IN),
-            known(KEYS_ON_MEDIA, START, HEADSET_ON, END, HEADSET_OFF),
-            known(KEYS_ON_MEDIA, START, WIRED_IN, END, WIRED_OUT),
-            // useMediaRoute ignores that the next call will use SCO.
-            known(KEYS_ON_MEDIA, SCO_PREF_ON, HEADSET_ON),
         )
     }
 }

@@ -139,6 +139,16 @@ class CallAudioScenarioTest {
         }
     }
 
+    @Test fun volumeKeysStayOnMediaAfterAHeadsetCall() {
+        for (wired in listOf(true, false)) scenario {
+            if (wired) phone.plugWired() else phone.connectHeadset()
+            settle()
+            startCall(); settled()
+            endCall(); settled()
+            close()
+        }
+    }
+
     @Test fun mediaFollowsTheLastConnectedHeadset() = scenario {
         phone.plugWired(); settle()
         startCall(); settled()
