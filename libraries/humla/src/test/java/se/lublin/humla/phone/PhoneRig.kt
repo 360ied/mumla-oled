@@ -133,20 +133,11 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         sync()
     }
 
-    /**
-     * True: a voice call's speakerphone request goes away with the call. The
-     * app does not do this; it hides the known request leak, so that a
-     * request left behind by a media call can be seen.
-     */
-    var speakerEndsWithVoiceCall = false
-
     fun endCall() {
         if (!inCall) return
         phone.note("end call")
-        val mediaCall = phone.usage == SimPhone.USAGE_MEDIA
         runtime.call.disconnect()
         await("disconnect") { runtime.call.state.value is ClientState.Idle }
-        if (speakerEndsWithVoiceCall && !mediaCall) phone.setSpeakerphone(false)
         inCall = false
         noteKeys()
     }

@@ -53,7 +53,7 @@ class CallAudioScenarioTest {
     private val sco = RoutePreferences(bluetoothSco = true, earpiece = false)
     private val media = RoutePreferences(bluetoothSco = false, earpiece = false, speakerMedia = true)
 
-    @Test fun speakerCall() = scenario { startCall(); settled(); endCall(); settled(REQUEST_LEAK) }
+    @Test fun speakerCall() = scenario { startCall(); settled(); endCall(); settled() }
 
     @Test fun earpieceToggledMidCall() = scenario {
         startCall(); settled()
@@ -162,7 +162,7 @@ class CallAudioScenarioTest {
     @Test fun phoneCallInterruptsSpeakerCall() = scenario {
         startCall(); settled()
         phone.startCellCall(); settle(); phone.endCellCall(); settled()
-        endCall(); settled(REQUEST_LEAK)
+        endCall(); settled()
     }
 
     /** A declined or missed call: two route changes within the reopen window. */
@@ -193,7 +193,6 @@ class CallAudioScenarioTest {
     private companion object {
         // Open defects this suite found; see the scenarios that name them.
         const val WRONG_KEYS = "volume keys on media, next call is voice"
-        const val REQUEST_LEAK = "speaker request still held after the call"
         const val SCO_NOT_RESTORED = "heard on A2DP, expected SCO"
         const val VOICE_LOST = "in a call without voice streams"
     }

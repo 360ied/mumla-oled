@@ -113,7 +113,6 @@ class CallAudioHuntTest {
     private fun play(steps: List<Step>, hidden: String? = null): Map<String, String> {
         val found = linkedMapOf<String, String>()
         val rig = PhoneRig()
-        rig.speakerEndsWithVoiceCall = hidden == REQUEST_LEAK
         rig.keysMayBeStale = hidden == KEYS_ON_CALL || hidden == KEYS_ON_MEDIA
         try {
             var opens = 0
@@ -230,7 +229,6 @@ class CallAudioHuntTest {
         fun known(problem: String, vararg events: Event, arg: Long = 2_000, wait: Long? = null) =
             Failure(problem, events.mapIndexed { i, e -> Step(e, arg, wait.takeIf { i < events.lastIndex }) }, "")
 
-        const val REQUEST_LEAK = "speaker request still held after the call"
         const val NO_STREAMS = "in a call without voice streams"
         const val KEYS_ON_CALL = "volume keys on call, next call is media"
         const val KEYS_ON_MEDIA = "volume keys on media, next call is voice"
@@ -241,8 +239,6 @@ class CallAudioHuntTest {
          * plain call or every headset out of the session.
          */
         val SWITCHED_OFF = listOf(
-            // VoiceEngine never takes back speakerphone at the end of a call.
-            known(REQUEST_LEAK),
             // Device changes outside a call do not update the media route.
             known(KEYS_ON_CALL, HEADSET_ON),
             known(KEYS_ON_CALL, WIRED_IN),

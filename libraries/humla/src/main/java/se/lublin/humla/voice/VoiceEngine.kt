@@ -188,6 +188,8 @@ class VoiceEngine @JvmOverloads constructor(
         // Streams first, so no callback runs; then native stop closes the
         // socket and reports nobody talking.
         tearDownPipeline()
+        // The platform keeps the request until it is taken back.
+        setSpeakerphone(false)
         native?.stop()
     }
 
