@@ -48,7 +48,7 @@ import java.util.concurrent.Executor
  * drops those on delivery, so `stop()` truly never calls back.
  *
  * AudioManager mode is deliberately NOT owned here. The route controller
- * (`RouteControl`, its `ModeHold`) is the single owner of
+ * (`RouteControl`) is the single owner of
  * `MODE_IN_COMMUNICATION`: it holds the mode for the whole voice-route
  * duration, which covers confirmed SCO sessions. Setting it here as well
  * made the owner classify our own hold as externally owned and give up

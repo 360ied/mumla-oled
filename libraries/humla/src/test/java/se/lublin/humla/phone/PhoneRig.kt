@@ -92,7 +92,6 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         callLooper = shadowOf(checkNotNull(phone.callbackLooper) { "no device callback registered" })
         callLooper.pause()
         advance(10)
-        noteKeys()
     }
 
     /** Lets time pass for the phone and the app together. */
@@ -133,22 +132,12 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         sync()
     }
 
-    /**
-     * True: a voice call's speakerphone request goes away with the call. The
-     * app does not do this; it hides the known request leak, so that a
-     * request left behind by a media call can be seen.
-     */
-    var speakerEndsWithVoiceCall = false
-
     fun endCall() {
         if (!inCall) return
         phone.note("end call")
-        val mediaCall = phone.usage == SimPhone.USAGE_MEDIA
         runtime.call.disconnect()
         await("disconnect") { runtime.call.state.value is ClientState.Idle }
-        if (speakerEndsWithVoiceCall && !mediaCall) phone.setSpeakerphone(false)
         inCall = false
-        noteKeys()
     }
 
     private fun await(what: String, stepMs: Long = 0, done: () -> Boolean) {
@@ -166,19 +155,6 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         if (!before.bluetoothSco && prefs.value.bluetoothSco) refusalsForgiven = phone.scoRefusals
         phone.note("prefs ${prefs.value}")
         advance(0)
-        if (!inCall && prefs.value != before) noteKeys()
-    }
-
-    /**
-     * True: accepts the known volume-key defects, which are that the app
-     * looks at the devices only when a call ends or a preference changes,
-     * and ignores that the next call will use SCO. Any other wrong key
-     * stream still shows.
-     */
-    var keysMayBeStale = false
-    private var staleKeysOnMedia = false
-    private fun noteKeys() {
-        staleKeysOnMedia = prefs.value.speakerMedia || phone.hasExternalOutput()
     }
 
     fun close() {
@@ -192,10 +168,10 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
     private fun scoExcused() = phone.scoRefused && phone.scoRefusals > refusalsForgiven
 
     /** Where the user expects to hear the call, from settings and devices alone. */
-    fun expectedOutput(): Output = if (inCall) outputOfCall(scoExcused()) else Output.NONE
+    fun expectedOutput(): Output = if (inCall) outputOfCall(phone.scoWorks && !scoExcused()) else Output.NONE
 
-    private fun outputOfCall(scoExcused: Boolean): Output = when {
-        prefs.value.bluetoothSco && phone.headsetConnected && phone.scoWorks && !scoExcused -> Output.SCO
+    private fun outputOfCall(scoUsable: Boolean): Output = when {
+        prefs.value.bluetoothSco && phone.headsetConnected && scoUsable -> Output.SCO
         phone.wiredConnected && phone.mediaOutput != Output.A2DP -> Output.WIRED
         phone.headsetConnected -> Output.A2DP
         prefs.value.earpiece -> Output.EARPIECE
@@ -215,6 +191,7 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         val heard = phone.heardOn()
         val callMode = phone.mode == AudioManager.MODE_IN_COMMUNICATION
         val voiceUsage = phone.usage == SimPhone.USAGE_VOICE
+        check(!phone.tookOverOtherCall) { "took call mode from another app's call" }
         if (inCall && phone.usage == null) {
             add("in a call without voice streams")
         } else if (inCall && phone.streamsDead) {
@@ -232,9 +209,9 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
             check(!phone.scoUp || prefs.value.bluetoothSco) { "SCO is up without two-way Bluetooth" }
         } else {
             check(phone.usage == null) { "voice streams open without a call" }
-            val next = playsAsMedia(outputOfCall(scoExcused = false))
-            val onMedia = runtime.mediaRouteActive.value
-            check(onMedia == next || keysMayBeStale && onMedia == staleKeysOnMedia) {
+            // Nobody knows yet whether the headset will bring SCO up.
+            val next = playsAsMedia(outputOfCall(scoUsable = true))
+            check(runtime.mediaRouteActive.value == next) {
                 if (next) "volume keys on call, next call is media" else "volume keys on media, next call is voice"
             }
             check(phone.appMode != AudioManager.MODE_RINGTONE) { "the app keeps the phone in ringtone mode" }

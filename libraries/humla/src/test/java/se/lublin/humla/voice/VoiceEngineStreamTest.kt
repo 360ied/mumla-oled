@@ -19,9 +19,13 @@ package se.lublin.humla.voice
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -42,6 +46,7 @@ import se.lublin.humla.route.StreamProfile
 class VoiceEngineStreamTest {
     private class Harness(
         val fake: VoiceEngineTest.FakeEngineNative = VoiceEngineTest.FakeEngineNative(),
+        scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
     ) {
         val routes: MutableStateFlow<RouteState> = MutableStateFlow(RouteState.Idle)
         val prefs: MutableStateFlow<RoutePreferences> = MutableStateFlow(
@@ -50,7 +55,7 @@ class VoiceEngineStreamTest {
         val events = mutableListOf<VoiceEvent>()
         val engine = VoiceEngine(
             talkPublisher = TalkActivityPublisher(),
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+            scope = scope,
             engineFactory = { fake },
             context = null,
             routeStates = routes,
@@ -171,6 +176,29 @@ class VoiceEngineStreamTest {
         h.ready()
         assertNotNull(h.engine.pipelineForTests())
         assertEquals(2, h.fake.streamOpens.size)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `failed open is retried until it works and reported once`() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val h = Harness(scope = CoroutineScope(backgroundScope.coroutineContext + dispatcher))
+        h.engine.clock = { testScheduler.currentTime }
+        h.fake.openStreamsOk = false
+        h.start()
+        h.ready()
+        advanceTimeBy(2 * VoiceEngine.RETRY_MS + 1)
+        assertEquals(3, h.fake.streamOpens.size)
+        assertEquals(1, h.pipelineErrors().size)
+        h.fake.openStreamsOk = true
+        advanceTimeBy(VoiceEngine.RETRY_MS)
+        assertNotNull(h.engine.pipelineForTests())
+        // The retried pair breaks at once, and no retry outlives the call.
+        h.engine.onStreamDisconnect(h.engine.pipelineForTests()!!.generation, 0)
+        assertNull(h.engine.pipelineForTests())
+        h.engine.stop()
+        advanceTimeBy(10 * VoiceEngine.RETRY_MS)
+        assertEquals(4, h.fake.streamOpens.size)
     }
 
     @Test

@@ -30,11 +30,10 @@ import kotlin.random.Random
  * Looks for unknown call-audio bugs: random sessions of everyday events on
  * a [PhoneRig], each failure cut down to the fewest events that still show
  * it. A defect is a problem plus the events needed to cause it. A problem
- * counts as known only if it goes away without the cause or trigger of the
- * known defect, so that one bug does not hide another with the same symptom.
+ * counts as known only if it goes away without the trigger of the known
+ * defect, so that one bug does not hide another with the same symptom.
  *
- * The gate runs fixed seeds and fails on any defect not in [KNOWN] or
- * [SWITCHED_OFF].
+ * The gate runs fixed seeds and fails on any defect not in [KNOWN].
  * scripts/hunt_call_audio.sh runs fresh seeds for as many sessions as asked
  * and reports everything.
  */
@@ -65,6 +64,8 @@ class CallAudioHuntTest {
         PHONE_CALL_WITH_START({ if (!inCall) { phone.startCellCall(); startCall(); advance(it * 4); phone.endCellCall() } }),
         VOIP_CALL_WITH_START({ if (!inCall) { phone.startOtherAppCall(); startCall(); advance(it * 4); phone.endOtherAppCall() } }),
         STREAMS_REFUSED({ phone.refuseStreams(it) }),
+        IN_BAND_RING({ phone.inBandRing = true }),
+        SLOW_SCO_CLOSE({ phone.telecomScoCloseMs = it / 4 }),
         SLOW_DISCONNECTS({ phone.disconnectDelayMs = it / 8 }),
         ;
 
@@ -109,14 +110,10 @@ class CallAudioHuntTest {
         }
     }
 
-    /** Plays [steps], with the known cause of [hidden] switched off, and returns every problem seen at a settled point. */
-    private fun play(steps: List<Step>, hidden: String? = null): Map<String, String> {
+    /** Plays [steps] and returns every problem seen at a settled point. */
+    private fun play(steps: List<Step>): Map<String, String> {
         val found = linkedMapOf<String, String>()
         val rig = PhoneRig()
-        rig.phone.silentOwnerLosesMode = hidden != MODE_LEAK
-        rig.phone.ringtoneRestorable = hidden != RINGTONE_MODE
-        rig.speakerEndsWithVoiceCall = hidden == REQUEST_LEAK
-        rig.keysMayBeStale = hidden == KEYS_ON_CALL || hidden == KEYS_ON_MEDIA
         try {
             var opens = 0
             var events = 0
@@ -140,12 +137,8 @@ class CallAudioHuntTest {
         return found
     }
 
-    /**
-     * The trace of [problem] in [steps], or null. The defects in
-     * [SWITCHED_OFF] do not show.
-     */
-    private fun traceOf(problem: String, steps: List<Step>): String? =
-        play(steps, hidden = problem)[problem]
+    /** The trace of [problem] in [steps], or null. */
+    private fun traceOf(problem: String, steps: List<Step>): String? = play(steps)[problem]
 
     /** Drops steps, then waits, while [problem] still shows. */
     private fun shrink(problem: String, from: List<Step>, fromTrace: String): Failure {
@@ -173,7 +166,7 @@ class CallAudioHuntTest {
      */
     private fun unexplained(problem: String, steps: List<Step>, trace: String, defects: List<Failure>): Pair<List<Step>, String>? {
         var left = steps
-        var shown = if (SWITCHED_OFF.any { it.problem == problem }) traceOf(problem, left) ?: return null else trace
+        var shown = trace
         for (defect in defects) {
             if (defect.problem != problem || !left.map { it.event.cause }.containsAll(defect.causes)) continue
             if (defect.causes.isEmpty()) return null
@@ -191,7 +184,7 @@ class CallAudioHuntTest {
     }
 
     @Test fun knownDefectsStillShow() {
-        val fixed = (SWITCHED_OFF.filterNot { it.problem in play(it.steps) } + KNOWN.filter { traceOf(it.problem, it.steps) == null })
+        val fixed = KNOWN.filter { traceOf(it.problem, it.steps) == null }
             .map { "${it.name}: fixed, remove it" }
         assertEquals(emptyList<String>(), fixed)
     }
@@ -232,67 +225,7 @@ class CallAudioHuntTest {
         fun known(problem: String, vararg events: Event, arg: Long = 2_000, wait: Long? = null) =
             Failure(problem, events.mapIndexed { i, e -> Step(e, arg, wait.takeIf { i < events.lastIndex }) }, "")
 
-        const val MODE_LEAK = "audio mode still held after the call"
-        const val REQUEST_LEAK = "speaker request still held after the call"
-        const val NO_STREAMS = "in a call without voice streams"
-        const val NO_CALL_MODE = "call mode held=false but voice usage=true"
-        const val RINGTONE_MODE = "the app keeps the phone in ringtone mode"
-        const val KEYS_ON_CALL = "volume keys on call, next call is media"
-        const val KEYS_ON_MEDIA = "volume keys on media, next call is voice"
-
-        /**
-         * Open defects that [play] can switch off at their cause, as their
-         * smallest repro. Leaving out their events instead would take a
-         * plain call or every headset out of the session.
-         */
-        val SWITCHED_OFF = listOf(
-            // RouteControl.releaseVoiceMode skips the release when getMode
-            // already reads NORMAL because the streams closed first.
-            known(MODE_LEAK),
-            // VoiceEngine never takes back speakerphone at the end of a call.
-            known(REQUEST_LEAK),
-            // Call mode claimed while the phone rings, by joining or by moving
-            // to a voice route, saves RINGTONE as the mode to restore, so
-            // releasing call mode sets it.
-            known(RINGTONE_MODE, RING_WITH_START, END, wait = 500),
-            known(RINGTONE_MODE, RING_WITH_START, HEADSET_ON),
-            known(RINGTONE_MODE, RING_WITH_START, WIRED_IN),
-            known(RINGTONE_MODE, RING_WITH_START, SPEAKER_MEDIA_ON),
-            known(RINGTONE_MODE, HEADSET_ON, START, SCO_PREF_ON, RING, END, arg = 400, wait = 500),
-            // Device changes outside a call do not update the media route.
-            known(KEYS_ON_CALL, HEADSET_ON),
-            known(KEYS_ON_CALL, WIRED_IN),
-            known(KEYS_ON_MEDIA, START, HEADSET_ON, END, HEADSET_OFF),
-            known(KEYS_ON_MEDIA, START, WIRED_IN, END, WIRED_OUT),
-            // useMediaRoute ignores that the next call will use SCO.
-            known(KEYS_ON_MEDIA, SCO_PREF_ON, HEADSET_ON),
-        )
-
-        /** The other open defects, ruled out by leaving out their trigger. Remove an entry with its fix. */
-        val KNOWN = listOf(
-            // releaseVoiceMode skips the release while the phone rings, and ensureVoiceMode
-            // forgets the hold during a phone call without giving it back.
-            known(MODE_LEAK, START, HEADSET_ON, RING, wait = 180),
-            known(MODE_LEAK, START, WIRED_IN, RING, wait = 200),
-            known(MODE_LEAK, HEADSET_ON, RING_WITH_START, wait = 1_000),
-            known(MODE_LEAK, START, PHONE_CALL, wait = 1_000),
-            // Two stream disconnects within 5 s give up, and an open that
-            // fails is not tried again, until the route or a device changes.
-            known(NO_STREAMS, START, PHONE_CALL),
-            known(NO_STREAMS, START, VOIP_CALL, arg = 1_000),
-            known(NO_STREAMS, START, STREAMS_REFUSED),
-            // Call mode is not claimed while someone else has it, nor later.
-            known(NO_CALL_MODE, PHONE_CALL_WITH_START),
-            known(NO_CALL_MODE, VOIP_CALL_WITH_START),
-            // Another call takes SCO, and nothing asks for it again.
-            known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, START, PHONE_CALL),
-            known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, START, VOIP_CALL),
-            known("heard on WIRED, expected SCO", SCO_PREF_ON, HEADSET_ON, WIRED_IN, START, PHONE_CALL),
-            known("heard on WIRED, expected SCO", SCO_PREF_ON, HEADSET_ON, WIRED_IN, START, VOIP_CALL),
-            known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, PHONE_CALL_WITH_START),
-            known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, VOIP_CALL_WITH_START, arg = 5_000),
-            known("heard on WIRED, expected SCO", SCO_PREF_ON, HEADSET_ON, WIRED_IN, PHONE_CALL_WITH_START),
-            known("heard on WIRED, expected SCO", SCO_PREF_ON, HEADSET_ON, WIRED_IN, VOIP_CALL_WITH_START, arg = 5_000),
-        )
+        /** Open defects as their smallest repro. Remove an entry with its fix. */
+        val KNOWN = emptyList<Failure>()
     }
 }

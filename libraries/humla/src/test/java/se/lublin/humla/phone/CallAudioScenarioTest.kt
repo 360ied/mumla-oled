@@ -53,7 +53,7 @@ class CallAudioScenarioTest {
     private val sco = RoutePreferences(bluetoothSco = true, earpiece = false)
     private val media = RoutePreferences(bluetoothSco = false, earpiece = false, speakerMedia = true)
 
-    @Test fun speakerCall() = scenario { startCall(); settled(); endCall(); settled(MODE_LEAK, REQUEST_LEAK) }
+    @Test fun speakerCall() = scenario { startCall(); settled(); endCall(); settled() }
 
     @Test fun earpieceToggledMidCall() = scenario {
         startCall(); settled()
@@ -79,7 +79,7 @@ class CallAudioScenarioTest {
     @Test fun twoWayBluetoothFromTheStart() = scenario(sco) {
         phone.connectHeadset(); settle()
         startCall(); settled()
-        endCall(); settled(WRONG_KEYS, MODE_LEAK)
+        endCall(); settled()
     }
 
     @Test fun twoWayBluetoothToggledRepeatedly() = scenario {
@@ -123,7 +123,7 @@ class CallAudioScenarioTest {
             phone.scoWorks = works
             phone.connectHeadset(); settle()
             startCall(); advance(300); endCall()
-            if (works) settled(WRONG_KEYS) else settled()
+            settled()
             close()
         }
     }
@@ -162,13 +162,13 @@ class CallAudioScenarioTest {
     @Test fun phoneCallInterruptsSpeakerCall() = scenario {
         startCall(); settled()
         phone.startCellCall(); settle(); phone.endCellCall(); settled()
-        endCall(); settled(MODE_LEAK, REQUEST_LEAK)
+        endCall(); settled()
     }
 
     /** A declined or missed call: two route changes within the reopen window. */
     @Test fun shortPhoneCallInterruptsSpeakerCall() = scenario {
         startCall(); settled()
-        phone.startCellCall(); advance(2_000); phone.endCellCall(); settled(VOICE_LOST)
+        phone.startCellCall(); advance(2_000); phone.endCellCall(); settled()
     }
 
     @Test fun headsetSwapDuringPhoneCall() = scenario {
@@ -181,22 +181,50 @@ class CallAudioScenarioTest {
     @Test fun phoneCallInterruptsScoCall() = scenario(sco) {
         phone.connectHeadset(); settle()
         startCall(); settled()
-        phone.startCellCall(); settle(); phone.endCellCall(); settled(SCO_NOT_RESTORED)
+        phone.startCellCall(); settle(); phone.endCellCall(); settled()
+    }
+
+    /** Another app took SCO, so ours is idle when the phone call ends, but the phone call's is not. */
+    @Test fun phoneCallClosesScoLate() = scenario(sco) {
+        phone.telecomScoCloseMs = 1_000
+        phone.connectHeadset(); settle()
+        startCall(); settled()
+        phone.startOtherAppCall(); advance(2_000)
+        phone.startCellCall(); phone.endOtherAppCall(); advance(5_000)
+        phone.endCellCall(); settled()
+    }
+
+    @Test fun declinedCallRingsInTheHeadset() {
+        for (closeMs in listOf(0L, 1_000)) scenario(sco) {
+            phone.inBandRing = true
+            phone.telecomScoCloseMs = closeMs
+            phone.connectHeadset(); settle()
+            startCall(); settled()
+            phone.startRinging(); advance(5_000); phone.stopRinging(); settled()
+            close()
+        }
+    }
+
+    /** Neither a reconnect nor an unplugged headset may move the other app's call. */
+    @Test fun otherAppsCallKeepsTheMode() {
+        for (reconnect in listOf(true, false)) scenario {
+            phone.plugWired(); settle()
+            startCall(); settled()
+            phone.startOtherAppCall(); advance(2_000)
+            phone.unplugWired(); advance(2_000)
+            if (reconnect) loseConnection()
+            advance(10_000)
+            phone.endOtherAppCall(); settled()
+        }
     }
 
     @Test fun callStartedWhileAnotherAppHoldsTheMode() = scenario {
         phone.startOtherAppCall()
         startCall(); settle()
-        phone.endOtherAppCall(); settled(MODE_NOT_CLAIMED)
+        phone.endOtherAppCall(); settled()
     }
 
     private companion object {
         // Open defects this suite found; see the scenarios that name them.
-        const val MODE_LEAK = "audio mode still held after the call"
-        const val WRONG_KEYS = "volume keys on media, next call is voice"
-        const val REQUEST_LEAK = "speaker request still held after the call"
-        const val SCO_NOT_RESTORED = "heard on A2DP, expected SCO"
-        const val MODE_NOT_CLAIMED = "call mode held=false but voice usage=true"
-        const val VOICE_LOST = "in a call without voice streams"
     }
 }

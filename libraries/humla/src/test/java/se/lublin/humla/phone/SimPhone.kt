@@ -101,20 +101,13 @@ class SimPhone {
     // Of two unprivileged owners the one that set its mode last wins.
     private fun otherAppFirst() = otherAppCall && otherAppModeSetAt >= appModeSetAt
 
-    /**
-     * False: an IN_COMMUNICATION owner without voice streams still counts. No
-     * phone does this; it hides the known mode leak, which comes from exactly
-     * that, so that a leak with another cause can be seen.
-     */
-    var silentOwnerLosesMode = true
-
     // An unprivileged IN_COMMUNICATION owner counts only while it plays or
     // records voice communication, after a 6 s grace period
     // (SetModeDeathHandler.isActive, CHECK_MODE_FOR_UID_PERIOD_MS).
     private fun appOwnsMode(): Boolean = !cellCall && !otherAppFirst() && when (appMode) {
         AudioManager.MODE_NORMAL -> false
         AudioManager.MODE_IN_COMMUNICATION ->
-            usage == USAGE_VOICE || preset == PRESET_VOICE || now - appModeSetAt < 6_000 || !silentOwnerLosesMode
+            usage == USAGE_VOICE || preset == PRESET_VOICE || now - appModeSetAt < 6_000
         else -> true
     }
 
@@ -127,29 +120,30 @@ class SimPhone {
 
     private fun someoneDrivesRouting() = cellCall || otherAppCall || appDrivesRouting()
 
+    private fun modeInForce(appOwns: Boolean): Int = when {
+        cellCall -> AudioManager.MODE_IN_CALL
+        ringing -> AudioManager.MODE_RINGTONE
+        appOwns -> appMode
+        otherAppCall -> AudioManager.MODE_IN_COMMUNICATION
+        else -> AudioManager.MODE_NORMAL
+    }
+
     /** What getMode returns. */
-    val mode: Int
-        get() = synchronized(lock) {
-            when {
-                cellCall -> AudioManager.MODE_IN_CALL
-                ringing -> AudioManager.MODE_RINGTONE
-                appOwnsMode() -> appMode
-                otherAppCall -> AudioManager.MODE_IN_COMMUNICATION
-                else -> AudioManager.MODE_NORMAL
-            }
-        }
+    val mode: Int get() = synchronized(lock) { modeInForce(appOwnsMode()) }
 
-    /**
-     * False: RINGTONE set by an app that claimed call mode during a ring
-     * counts as NORMAL. No phone does this; it hides the known defect of
-     * restoring the mode found when claiming.
-     */
-    var ringtoneRestorable = true
-    private var claimedInRing = false
+    // Listeners hear each change of the applied mode (onUpdateAudioMode).
+    private val modeListeners = mutableMapOf<AudioManager.OnModeChangedListener, Executor>()
+    private var lastAppliedMode = AudioManager.MODE_NORMAL
 
-    fun setMode(requested: Int) = synchronized(lock) {
-        val mode = if (requested == AudioManager.MODE_RINGTONE && claimedInRing && !ringtoneRestorable) AudioManager.MODE_NORMAL else requested
-        claimedInRing = mode == AudioManager.MODE_IN_COMMUNICATION && (claimedInRing || ringing)
+    fun addModeListener(e: Executor, l: AudioManager.OnModeChangedListener) =
+        synchronized(lock) { modeListeners[l] = e }
+
+    /** The app claimed call mode during another app's call, which moves that call to our output. */
+    var tookOverOtherCall = false
+        private set
+
+    fun setMode(mode: Int) = synchronized(lock) {
+        if (mode == AudioManager.MODE_IN_COMMUNICATION && otherAppCall) tookOverOtherCall = true
         log("app: setMode(${if (mode == 3) "IN_COMMUNICATION" else mode})")
         appMode = mode
         appModeSetAt = now
@@ -251,9 +245,6 @@ class SimPhone {
 
     fun outputs(): Array<AudioDeviceInfo> = synchronized(lock) { outputTypes().map(::device).toTypedArray() }
 
-    /** Whether a device other than the built-in ones is there to play to. */
-    fun hasExternalOutput() = synchronized(lock) { outputTypes().any { it != EARPIECE && it != SPEAKER } }
-
     fun communicationDevices(): List<AudioDeviceInfo> = synchronized(lock) {
         outputTypes().filter { it != AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }.map(::device)
     }
@@ -346,11 +337,10 @@ class SimPhone {
     private fun scoFollowsRequest() {
         val requested = topRequest() == SCO && hfpActive
         when {
-            // Telecom runs its own SCO link for a phone call on the headset.
-            cellCall && hfpActive -> if (sco != Sco.ON || !scoIsSystem) {
+            telecomHasSco() && hfpActive -> if (sco != Sco.ON || !scoIsSystem) {
                 sco = Sco.ON
                 scoIsSystem = true
-                log("system: SCO carries the phone call")
+                log("system: SCO carries the phone call or ring")
             }
             requested && sco == Sco.OFF && !scoRefused -> {
                 sco = Sco.CONNECTING
@@ -367,6 +357,31 @@ class SimPhone {
             requested -> scoIsSystem = false
             scoIsSystem && someoneDrivesRouting() && hfpActive -> Unit
             sco != Sco.OFF -> dropSco()
+        }
+    }
+
+    /** The headset plays the ringtone itself, over SCO. */
+    var inBandRing = false
+
+    /** How long Telecom's SCO link outlives its phone call or ring. */
+    var telecomScoCloseMs = 0L
+    private var telecomScoClosing = false
+
+    // Telecom runs its own SCO link for a phone call on the headset, and for
+    // a ring if the headset rings in-band (HeadsetService.shouldCallAudioBeActive).
+    private fun telecomHasSco() = cellCall || (ringing && inBandRing) || telecomScoClosing
+
+    // The mode returns to NORMAL without waiting for the link to close
+    // (CallAudioModeStateMachine, UnfocusedState). BtHelper
+    // (SCO_STATE_ACTIVE_EXTERNAL) then connects again for a request that is
+    // still there, so there is a gap.
+    private fun telecomLeavesSco() {
+        if (sco != Sco.ON || telecomHasSco()) return
+        if (telecomScoCloseMs == 0L) return dropSco()
+        telecomScoClosing = true
+        afterIfStillConnected(telecomScoCloseMs) {
+            telecomScoClosing = false
+            if (sco == Sco.ON && !telecomHasSco()) dropSco()
         }
     }
 
@@ -467,6 +482,11 @@ class SimPhone {
             if (added.isNotEmpty()) handler.post { callback.onAudioDevicesAdded(added) }
             if (removed.isNotEmpty()) handler.post { callback.onAudioDevicesRemoved(removed) }
         }
+        val applied = modeInForce(appDrivesRouting())
+        if (applied != lastAppliedMode) {
+            lastAppliedMode = applied
+            for ((listener, executor) in modeListeners) executor.execute { listener.onModeChanged(applied) }
+        }
         val type = communicationType()
         if (type != lastCommunicationType) {
             lastCommunicationType = type
@@ -514,6 +534,7 @@ class SimPhone {
         hfpActive = false
         a2dpActive = false
         a2dpHeldOff = false
+        telecomScoClosing = false
         if (sco != Sco.OFF) log("SCO down")
         sco = Sco.OFF
         scoIsSystem = false
@@ -528,14 +549,15 @@ class SimPhone {
     fun startCellCall() = act("phone call starts") { cellCall = true }
     fun endCellCall() = act("phone call ends") {
         cellCall = false
-        // Telecom closes its link. BtHelper (SCO_STATE_ACTIVE_EXTERNAL) then
-        // connects again for a request that is still there, so there is a gap.
-        if (sco == Sco.ON) dropSco()
+        telecomLeavesSco()
     }
 
     // Telecom's MODE_RINGTONE leaves routing alone (MSG_I_SET_MODE_OWNER).
     fun startRinging() = act("phone rings") { ringing = true }
-    fun stopRinging() = act("phone stops ringing") { ringing = false }
+    fun stopRinging() = act("phone stops ringing") {
+        ringing = false
+        if (inBandRing) telecomLeavesSco()
+    }
 
     fun startOtherAppCall() = act("another app starts a VoIP call") {
         otherAppCall = true
@@ -544,7 +566,7 @@ class SimPhone {
     fun endOtherAppCall() = act("the other VoIP call ends") { otherAppCall = false }
 
     fun dropScoLink() = act("headset closes the SCO link") {
-        if (sco != Sco.ON || cellCall) return@act
+        if (sco != Sco.ON || telecomHasSco()) return@act
         scoRefused = true
         scoRefusals++
         dropSco()

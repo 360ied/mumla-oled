@@ -28,6 +28,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.mockito.Mockito.mock
@@ -39,13 +40,17 @@ class RouteControlTest {
     private class FakePlatform : AudioPlatform {
         var hasManagerValue = true
         var modeValue: Int = AudioManager.MODE_NORMAL
+        /** The mode of a phone call or ring, which wins over ours. */
+        var otherMode: Int? = null
+        val modesSet = mutableListOf<Int>()
         var devices: Array<AudioDeviceInfo>? = emptyArray()
         var capturedCallback: AudioDeviceCallback? = null
 
         override val hasManager: Boolean get() = hasManagerValue
         override var mode: Int
-            get() = modeValue
+            get() = otherMode ?: modeValue
             set(value) {
+                modesSet += value
                 modeValue = value
             }
         override fun getOutputDevices(): Array<AudioDeviceInfo>? = devices
@@ -54,6 +59,10 @@ class RouteControlTest {
         }
         override fun unregisterDeviceCallback(callback: AudioDeviceCallback) {
             if (capturedCallback === callback) capturedCallback = null
+        }
+        var modeListener: ((Int) -> Unit)? = null
+        override fun registerModeListener(handler: Handler, listener: (Int) -> Unit) {
+            modeListener = listener
         }
         override fun isSystemScoOn(): Boolean = false
         override fun clearSystemSco() {}
@@ -269,6 +278,28 @@ class RouteControlTest {
         runCurrent()
     }
 
+    /** Another call keeps its mode; ours is claimed after it, and given back even during one. */
+    @Test
+    fun callModeWaitsForAnotherCall() = runTest {
+        for (other in listOf(
+            AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_IN_CALL, AudioManager.MODE_RINGTONE,
+        )) {
+            val platform = FakePlatform()
+            val control = newControl(platform = platform, scope = this)
+            control.start()
+            runCurrent()
+            platform.otherMode = other
+            control.sessionStarted()
+            assertEquals(emptyList<Int>(), platform.modesSet)
+            platform.otherMode = null
+            platform.modeListener!!(AudioManager.MODE_NORMAL)
+            assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION), platform.modesSet)
+            platform.otherMode = other
+            control.sessionEnded()
+            assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_NORMAL), platform.modesSet)
+        }
+    }
+
     /**
      * The decision must follow the link, not a copy of it: a stop this
      * controller performs itself leaves the link silent by contract, so a
@@ -477,6 +508,27 @@ class RouteControlTest {
     }
 
     @Test
+    fun volumeKeysFollowTheNextCallBetweenCalls() = runTest {
+        val platform = FakePlatform()
+        val prefs = MutableStateFlow(RoutePreferences(bluetoothSco = false, earpiece = false))
+        val control = newControl(platform = platform, prefs = prefs, scope = this)
+        control.start()
+        runCurrent()
+        platform.devices = arrayOf(device(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP))
+        platform.capturedCallback!!.onAudioDevicesAdded(platform.devices)
+        assertTrue(control.mediaRouteActive.value)
+        prefs.value = prefs.value.copy(bluetoothSco = true)
+        runCurrent()
+        assertFalse(control.mediaRouteActive.value)
+        prefs.value = prefs.value.copy(bluetoothSco = false)
+        runCurrent()
+        assertTrue(control.mediaRouteActive.value)
+        platform.devices = emptyArray()
+        platform.capturedCallback!!.onAudioDevicesRemoved(emptyArray())
+        assertFalse(control.mediaRouteActive.value)
+    }
+
+    @Test
     fun scoWinsOverSpeakerMedia() = runTest {
         val sco = FakeSco()
         val prefs = MutableStateFlow(
@@ -493,6 +545,98 @@ class RouteControlTest {
         control.scoListener.onScoConnected()
         runCurrent()
         assertEquals(AppliedRoute.VOICE_SCO, (control.state.value as RouteState.Ready).route)
+    }
+
+    /** A session on SCO, and the ways the link can go. */
+    private inner class ScoSession(private val test: kotlinx.coroutines.test.TestScope) {
+        val platform = FakePlatform().also { it.devices = arrayOf(device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO)) }
+        val sco = FakeSco()
+        val prefs = MutableStateFlow(RoutePreferences(bluetoothSco = true, earpiece = false))
+        val control = newControl(platform = platform, sco = sco, prefs = prefs, scope = test)
+
+        init {
+            control.start()
+            test.runCurrent()
+            control.sessionStarted()
+            connect()
+        }
+
+        fun connect() {
+            sco.idleValue = false
+            sco.activeValue = true
+            control.scoListener.onScoConnected()
+            test.runCurrent()
+        }
+
+        fun lose(failed: Boolean = false) {
+            sco.idleValue = true
+            sco.activeValue = false
+            if (failed) control.scoListener.onScoFailed("timeout") else control.scoListener.onScoDisconnected()
+            test.runCurrent()
+        }
+
+        fun mode(mode: Int) {
+            platform.otherMode = mode.takeIf { it != AudioManager.MODE_NORMAL }
+            platform.modeListener!!(mode)
+        }
+    }
+
+    /** SCO comes back after another call or ring took it, not after the headset closed it. */
+    @Test
+    fun scoReturnsOnlyAfterAnotherCall() = runTest {
+        for (other in listOf(AudioManager.MODE_IN_CALL, AudioManager.MODE_RINGTONE, null)) {
+            val s = ScoSession(this)
+            other?.let { s.mode(it) }
+            s.lose()
+            assertEquals(1, s.sco.startCount)
+            s.mode(AudioManager.MODE_NORMAL)
+            assertEquals(if (other != null) 2 else 1, s.sco.startCount)
+        }
+    }
+
+    /** The other call's own link may close late and take the restored one down. */
+    @Test
+    fun scoReturnsAgainOnlyRightAfterAnotherCall() = runTest {
+        val s = ScoSession(this)
+        s.mode(AudioManager.MODE_IN_CALL)
+        s.lose()
+        s.mode(AudioManager.MODE_NORMAL)
+        s.connect()
+        s.lose()
+        assertEquals(3, s.sco.startCount)
+        s.connect()
+        advanceTimeBy(RouteControl.SCO_INTERRUPTION_TAIL_MS + 1)
+        s.lose()
+        assertEquals(3, s.sco.startCount)
+    }
+
+    /** A phone call that ended before the session, or while SCO was off, is forgotten. */
+    @Test
+    fun earlierCallDoesNotBringScoBack() = runTest {
+        for (betweenSessions in listOf(true, false)) {
+            val s = ScoSession(this)
+            if (betweenSessions) s.control.sessionEnded() else s.prefs.value = s.prefs.value.copy(bluetoothSco = false)
+            runCurrent()
+            s.mode(AudioManager.MODE_IN_CALL)
+            s.mode(AudioManager.MODE_NORMAL)
+            advanceTimeBy(RouteControl.SCO_INTERRUPTION_TAIL_MS + 1)
+            if (betweenSessions) s.control.sessionStarted() else s.prefs.value = s.prefs.value.copy(bluetoothSco = true)
+            runCurrent()
+            assertEquals(2, s.sco.startCount)
+            s.connect()
+            s.lose()
+            assertEquals(2, s.sco.startCount)
+        }
+    }
+
+    @Test
+    fun failedScoRestoreIsNotRepeated() = runTest {
+        val s = ScoSession(this)
+        s.mode(AudioManager.MODE_IN_CALL)
+        s.lose()
+        s.mode(AudioManager.MODE_NORMAL)
+        s.lose(failed = true)
+        assertEquals(2, s.sco.startCount)
     }
 
     @Test
