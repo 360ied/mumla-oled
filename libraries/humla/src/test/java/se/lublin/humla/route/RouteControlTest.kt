@@ -39,6 +39,7 @@ class RouteControlTest {
     private class FakePlatform : AudioPlatform {
         var hasManagerValue = true
         var modeValue: Int = AudioManager.MODE_NORMAL
+        val modesSet = mutableListOf<Int>()
         var devices: Array<AudioDeviceInfo>? = emptyArray()
         var capturedCallback: AudioDeviceCallback? = null
 
@@ -46,6 +47,7 @@ class RouteControlTest {
         override var mode: Int
             get() = modeValue
             set(value) {
+                modesSet += value
                 modeValue = value
             }
         override fun getOutputDevices(): Array<AudioDeviceInfo>? = devices
@@ -267,6 +269,24 @@ class RouteControlTest {
         assertEquals(AppliedRoute.MEDIA, (state as RouteState.Ready).route)
         assertEquals(AudioManager.MODE_NORMAL, platform.modeValue)
         runCurrent()
+    }
+
+    /** The mode another app or a ring has in force changes nothing. */
+    @Test
+    fun callModeIsClaimedAndReleasedWhateverTheMode() = runTest {
+        for (other in listOf(
+            AudioManager.MODE_IN_COMMUNICATION, AudioManager.MODE_IN_CALL, AudioManager.MODE_RINGTONE,
+        )) {
+            val platform = FakePlatform()
+            platform.modeValue = other
+            val control = newControl(platform = platform, scope = this)
+            control.sessionStarted()
+            assertEquals(listOf(AudioManager.MODE_IN_COMMUNICATION), platform.modesSet)
+            platform.modeValue = other
+            control.sessionEnded()
+            assertEquals(AudioManager.MODE_NORMAL, platform.modesSet.last())
+            assertEquals(2, platform.modesSet.size)
+        }
     }
 
     /**

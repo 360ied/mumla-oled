@@ -113,8 +113,6 @@ class CallAudioHuntTest {
     private fun play(steps: List<Step>, hidden: String? = null): Map<String, String> {
         val found = linkedMapOf<String, String>()
         val rig = PhoneRig()
-        rig.phone.silentOwnerLosesMode = hidden != MODE_LEAK
-        rig.phone.ringtoneRestorable = hidden != RINGTONE_MODE
         rig.speakerEndsWithVoiceCall = hidden == REQUEST_LEAK
         rig.keysMayBeStale = hidden == KEYS_ON_CALL || hidden == KEYS_ON_MEDIA
         try {
@@ -232,11 +230,8 @@ class CallAudioHuntTest {
         fun known(problem: String, vararg events: Event, arg: Long = 2_000, wait: Long? = null) =
             Failure(problem, events.mapIndexed { i, e -> Step(e, arg, wait.takeIf { i < events.lastIndex }) }, "")
 
-        const val MODE_LEAK = "audio mode still held after the call"
         const val REQUEST_LEAK = "speaker request still held after the call"
         const val NO_STREAMS = "in a call without voice streams"
-        const val NO_CALL_MODE = "call mode held=false but voice usage=true"
-        const val RINGTONE_MODE = "the app keeps the phone in ringtone mode"
         const val KEYS_ON_CALL = "volume keys on call, next call is media"
         const val KEYS_ON_MEDIA = "volume keys on media, next call is voice"
 
@@ -246,19 +241,8 @@ class CallAudioHuntTest {
          * plain call or every headset out of the session.
          */
         val SWITCHED_OFF = listOf(
-            // RouteControl.releaseVoiceMode skips the release when getMode
-            // already reads NORMAL because the streams closed first.
-            known(MODE_LEAK),
             // VoiceEngine never takes back speakerphone at the end of a call.
             known(REQUEST_LEAK),
-            // Call mode claimed while the phone rings, by joining or by moving
-            // to a voice route, saves RINGTONE as the mode to restore, so
-            // releasing call mode sets it.
-            known(RINGTONE_MODE, RING_WITH_START, END, wait = 500),
-            known(RINGTONE_MODE, RING_WITH_START, HEADSET_ON),
-            known(RINGTONE_MODE, RING_WITH_START, WIRED_IN),
-            known(RINGTONE_MODE, RING_WITH_START, SPEAKER_MEDIA_ON),
-            known(RINGTONE_MODE, HEADSET_ON, START, SCO_PREF_ON, RING, END, arg = 400, wait = 500),
             // Device changes outside a call do not update the media route.
             known(KEYS_ON_CALL, HEADSET_ON),
             known(KEYS_ON_CALL, WIRED_IN),
@@ -270,20 +254,11 @@ class CallAudioHuntTest {
 
         /** The other open defects, ruled out by leaving out their trigger. Remove an entry with its fix. */
         val KNOWN = listOf(
-            // releaseVoiceMode skips the release while the phone rings, and ensureVoiceMode
-            // forgets the hold during a phone call without giving it back.
-            known(MODE_LEAK, START, HEADSET_ON, RING, wait = 180),
-            known(MODE_LEAK, START, WIRED_IN, RING, wait = 200),
-            known(MODE_LEAK, HEADSET_ON, RING_WITH_START, wait = 1_000),
-            known(MODE_LEAK, START, PHONE_CALL, wait = 1_000),
             // Two stream disconnects within 5 s give up, and an open that
             // fails is not tried again, until the route or a device changes.
             known(NO_STREAMS, START, PHONE_CALL),
             known(NO_STREAMS, START, VOIP_CALL, arg = 1_000),
             known(NO_STREAMS, START, STREAMS_REFUSED),
-            // Call mode is not claimed while someone else has it, nor later.
-            known(NO_CALL_MODE, PHONE_CALL_WITH_START),
-            known(NO_CALL_MODE, VOIP_CALL_WITH_START),
             // Another call takes SCO, and nothing asks for it again.
             known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, START, PHONE_CALL),
             known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, START, VOIP_CALL),

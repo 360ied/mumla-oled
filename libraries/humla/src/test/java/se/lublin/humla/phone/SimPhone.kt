@@ -101,20 +101,13 @@ class SimPhone {
     // Of two unprivileged owners the one that set its mode last wins.
     private fun otherAppFirst() = otherAppCall && otherAppModeSetAt >= appModeSetAt
 
-    /**
-     * False: an IN_COMMUNICATION owner without voice streams still counts. No
-     * phone does this; it hides the known mode leak, which comes from exactly
-     * that, so that a leak with another cause can be seen.
-     */
-    var silentOwnerLosesMode = true
-
     // An unprivileged IN_COMMUNICATION owner counts only while it plays or
     // records voice communication, after a 6 s grace period
     // (SetModeDeathHandler.isActive, CHECK_MODE_FOR_UID_PERIOD_MS).
     private fun appOwnsMode(): Boolean = !cellCall && !otherAppFirst() && when (appMode) {
         AudioManager.MODE_NORMAL -> false
         AudioManager.MODE_IN_COMMUNICATION ->
-            usage == USAGE_VOICE || preset == PRESET_VOICE || now - appModeSetAt < 6_000 || !silentOwnerLosesMode
+            usage == USAGE_VOICE || preset == PRESET_VOICE || now - appModeSetAt < 6_000
         else -> true
     }
 
@@ -139,17 +132,7 @@ class SimPhone {
             }
         }
 
-    /**
-     * False: RINGTONE set by an app that claimed call mode during a ring
-     * counts as NORMAL. No phone does this; it hides the known defect of
-     * restoring the mode found when claiming.
-     */
-    var ringtoneRestorable = true
-    private var claimedInRing = false
-
-    fun setMode(requested: Int) = synchronized(lock) {
-        val mode = if (requested == AudioManager.MODE_RINGTONE && claimedInRing && !ringtoneRestorable) AudioManager.MODE_NORMAL else requested
-        claimedInRing = mode == AudioManager.MODE_IN_COMMUNICATION && (claimedInRing || ringing)
+    fun setMode(mode: Int) = synchronized(lock) {
         log("app: setMode(${if (mode == 3) "IN_COMMUNICATION" else mode})")
         appMode = mode
         appModeSetAt = now

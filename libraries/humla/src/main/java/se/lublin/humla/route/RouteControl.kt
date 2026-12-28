@@ -102,7 +102,7 @@ internal class RouteControl(
     private val _mediaRouteActive = MutableStateFlow(false)
     /** Also follows preferences without a session, while [state] stays Idle. */
     val mediaRouteActive: StateFlow<Boolean> = _mediaRouteActive.asStateFlow()
-    private var modeHold: ModeHold = ModeHold.Released
+    private var modeHeld = false
 
     private var settleAttempts: Int = 0
     private var debounceJob: Job? = null
@@ -209,7 +209,7 @@ internal class RouteControl(
         sco?.let { stopScoLink(it) }
         val liveMedia = useMediaRoute()
         setApplied(if (liveMedia) AppliedRoute.MEDIA else AppliedRoute.VOICE_HANDSET)
-        releaseVoiceMode()
+        setVoiceMode(false)
         _state.value = RouteState.Idle
     }
 
@@ -294,15 +294,9 @@ internal class RouteControl(
     private fun recompute(reason: String, forceReload: Boolean, isRecheck: Boolean, firstCreate: Boolean) {
         val update = updateRoute()
         val voice = update.voice
-        val wasClaimedHold = modeHold is ModeHold.Claimed
-        if (hasSession) {
-            applyVoiceMode(voice)
-            if (!voice) {
-                counterUnrequestedSystemSco(wasClaimedHold, update.scoActive)
-            }
-        } else {
-            releaseVoiceMode()
-        }
+        val wasHeld = modeHeld
+        setVoiceMode(hasSession && voice)
+        if (hasSession && !voice) counterUnrequestedSystemSco(wasHeld, update.scoActive)
         val shouldPublish = hasSession && (firstCreate || forceReload || update.changed)
         if (shouldPublish) {
             val profile = if (voice) StreamProfile.VOICE else StreamProfile.MEDIA
@@ -374,67 +368,25 @@ internal class RouteControl(
         return RouteUpdate(scoActive, voice, next, changed)
     }
 
-    private fun applyVoiceMode(voice: Boolean) {
-        if (voice) {
-            ensureVoiceMode()
-        } else {
-            releaseVoiceMode()
-        }
-    }
-
-    private fun ensureVoiceMode() {
-        if (!platform.hasManager) return
-        if (modeHold is ModeHold.Claimed) {
-            try {
-                val current = platform.mode
-                if (current == AudioManager.MODE_IN_COMMUNICATION) return
-                if (current == AudioManager.MODE_IN_CALL) {
-                    Log.i(TAG, "Cellular call stole voice mode, releasing hold")
-                    modeHold = ModeHold.Released
-                    return
-                }
-                Log.w(TAG, "Voice mode stolen, re-asserting IN_COMM")
-                platform.mode = AudioManager.MODE_IN_COMMUNICATION
-            } catch (e: Exception) {
-                Log.w(TAG, "Voice mode re-assert failed", e)
-            }
-            return
-        }
+    /**
+     * Claims or gives back call mode, whoever else has a mode: the platform
+     * keeps one entry per app and lets a phone call win, and NORMAL removes
+     * only ours (AudioService.setMode). So the mode in force never matters.
+     */
+    private fun setVoiceMode(held: Boolean) {
+        if (held == modeHeld || !platform.hasManager) return
         try {
-            val mode = platform.mode
-            if (mode == AudioManager.MODE_IN_COMMUNICATION) {
-                Log.i(TAG, "VoIP mode already held, not claiming")
-                return
-            }
-            if (mode == AudioManager.MODE_IN_CALL) {
-                Log.i(TAG, "Cellular call active, not claiming voice mode")
-                return
-            }
-            platform.mode = AudioManager.MODE_IN_COMMUNICATION
-            modeHold = ModeHold.Claimed(mode)
-            Log.i(TAG, "VoIP mode held (was $mode)")
+            platform.mode = if (held) AudioManager.MODE_IN_COMMUNICATION else AudioManager.MODE_NORMAL
+            modeHeld = held
+            Log.i(TAG, if (held) "Call mode claimed" else "Call mode released")
         } catch (e: Exception) {
-            Log.w(TAG, "VoIP mode hold failed", e)
+            Log.w(TAG, "Call mode change failed", e)
         }
     }
 
-    private fun releaseVoiceMode() {
-        val hold = modeHold
-        if (!platform.hasManager || hold !is ModeHold.Claimed) return
-        try {
-            if (platform.mode == AudioManager.MODE_IN_COMMUNICATION) {
-                platform.mode = hold.savedMode
-                Log.i(TAG, "VoIP mode released (restored ${hold.savedMode})")
-            }
-            modeHold = ModeHold.Released
-        } catch (e: Exception) {
-            Log.w(TAG, "VoIP mode release failed", e)
-        }
-    }
-
-    private fun counterUnrequestedSystemSco(wasClaimedHold: Boolean, scoActive: Boolean) {
+    private fun counterUnrequestedSystemSco(wasHeld: Boolean, scoActive: Boolean) {
         val requested = scoRequested
-        if (!wasClaimedHold || requested || scoActive) return
+        if (!wasHeld || requested || scoActive) return
         if (!hasSession) return
         try {
             if (platform.mode == AudioManager.MODE_IN_CALL) return
@@ -503,13 +455,4 @@ internal class RouteControl(
             false
         }
     }
-}
-
-/**
- * Voice-mode ownership: one snapshot. Claimed means we set IN_COMM
- * and saved the previous mode; Released means we hold nothing.
- */
-internal sealed interface ModeHold {
-    data object Released : ModeHold
-    data class Claimed(val savedMode: Int) : ModeHold
 }
