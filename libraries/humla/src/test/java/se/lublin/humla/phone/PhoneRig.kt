@@ -202,6 +202,8 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
         val voiceUsage = phone.usage == SimPhone.USAGE_VOICE
         if (inCall && phone.usage == null) {
             add("in a call without voice streams")
+        } else if (inCall && phone.streamsDead) {
+            add("in a call on disconnected voice streams")
         } else if (inCall) {
             // After the headset closed SCO, asking for it again is fine too.
             val scoAgain = heard == Output.SCO && prefs.value.bluetoothSco

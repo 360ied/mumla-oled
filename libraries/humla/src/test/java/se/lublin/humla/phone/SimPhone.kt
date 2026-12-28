@@ -382,6 +382,16 @@ class SimPhone {
     /** How long after a device change AAudio reports the disconnect. */
     var disconnectDelayMs = 50L
 
+    /** The open pair was disconnected: it stays silent until the app opens another. */
+    var streamsDead = false
+        private set
+
+    private fun disconnectStreams() {
+        streamsDead = true
+        log("streams disconnected")
+        onStreamDisconnect(streamGeneration)
+    }
+
     /** Set by the fake native engine; reports a disconnect like AAudio does. */
     var onStreamDisconnect: (Long) -> Unit = {}
 
@@ -395,6 +405,7 @@ class SimPhone {
         }
         this.preset = preset
         this.usage = usage
+        streamsDead = false
         streamOpens++
         streamGeneration++
         streamOutput = heardOn()
@@ -408,13 +419,14 @@ class SimPhone {
         if (usage == USAGE_VOICE) voiceClosedAt = now
         usage = null
         preset = null
+        streamsDead = false
         streamOutput = Output.NONE
         changed()
     }
 
     /** The physical output the user hears the call on. */
     fun heardOn(): Output = synchronized(lock) {
-        when (usage) {
+        if (streamsDead) Output.NONE else when (usage) {
             null -> Output.NONE
             USAGE_VOICE -> when (communicationType()) {
                 SCO -> Output.SCO
@@ -452,15 +464,12 @@ class SimPhone {
         }
         // AAudio disconnects a stream whose device changed, from its own thread.
         val output = heardOn()
-        if (usage != null && output != streamOutput) {
+        if (usage != null && !streamsDead && output != streamOutput) {
             log("voice moved $streamOutput -> $output")
             streamOutput = output
             val generation = streamGeneration
             after(disconnectDelayMs) {
-                if (generation == streamGeneration && usage != null) {
-                    log("streams disconnected")
-                    onStreamDisconnect(generation)
-                }
+                if (generation == streamGeneration && usage != null && !streamsDead) disconnectStreams()
             }
         }
         settling = false
@@ -531,7 +540,7 @@ class SimPhone {
     fun refuseStreams(ms: Long) = act("streams cannot open for ${ms}ms") {
         streamsBusyUntil = now + ms
         // The HAL restart that causes this also kills what is open.
-        if (usage != null) onStreamDisconnect(streamGeneration)
+        if (usage != null && !streamsDead) disconnectStreams()
     }
 
     val headsetConnected get() = headsetOn
@@ -539,7 +548,7 @@ class SimPhone {
     val callElsewhere get() = cellCall || otherAppCall || ringing
 
     fun describe() = "mode=$mode appMode=$appMode request=$requestName sco=$sco " +
-        "outputs=${outputTypes().map(::name)} usage=$usage preset=$preset heardOn=${heardOn()}"
+        "outputs=${outputTypes().map(::name)} usage=$usage preset=$preset dead=$streamsDead heardOn=${heardOn()}"
 
     companion object {
         private const val STEP_MS = 100L
