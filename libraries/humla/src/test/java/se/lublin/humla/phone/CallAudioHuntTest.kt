@@ -248,6 +248,7 @@ class CallAudioHuntTest {
             // forgets the hold during a phone call without giving it back.
             known(MODE_LEAK, START, HEADSET_ON, RING, wait = 180),
             known(MODE_LEAK, START, WIRED_IN, RING, wait = 200),
+            known(MODE_LEAK, HEADSET_ON, RING_WITH_START, wait = 1_000),
             known(MODE_LEAK, START, PHONE_CALL, wait = 1_000),
             // VoiceEngine never takes back speakerphone at the end of a call.
             known(REQUEST_LEAK),
