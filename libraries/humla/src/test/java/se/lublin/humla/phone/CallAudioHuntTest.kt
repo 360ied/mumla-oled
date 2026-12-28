@@ -223,15 +223,9 @@ class CallAudioHuntTest {
         fun known(problem: String, vararg events: Event, arg: Long = 2_000, wait: Long? = null) =
             Failure(problem, events.mapIndexed { i, e -> Step(e, arg, wait.takeIf { i < events.lastIndex }) }, "")
 
-        const val NO_STREAMS = "in a call without voice streams"
 
         /** Open defects as their smallest repro. Remove an entry with its fix. */
         val KNOWN = listOf(
-            // Two stream disconnects within 5 s give up, and an open that
-            // fails is not tried again, until the route or a device changes.
-            known(NO_STREAMS, START, PHONE_CALL),
-            known(NO_STREAMS, START, VOIP_CALL, arg = 1_000),
-            known(NO_STREAMS, START, STREAMS_REFUSED),
             // Another call takes SCO, and nothing asks for it again.
             known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, START, PHONE_CALL),
             known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, START, VOIP_CALL),

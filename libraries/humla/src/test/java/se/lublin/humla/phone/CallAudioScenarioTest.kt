@@ -168,7 +168,7 @@ class CallAudioScenarioTest {
     /** A declined or missed call: two route changes within the reopen window. */
     @Test fun shortPhoneCallInterruptsSpeakerCall() = scenario {
         startCall(); settled()
-        phone.startCellCall(); advance(2_000); phone.endCellCall(); settled(VOICE_LOST)
+        phone.startCellCall(); advance(2_000); phone.endCellCall(); settled()
     }
 
     @Test fun headsetSwapDuringPhoneCall() = scenario {
@@ -193,6 +193,5 @@ class CallAudioScenarioTest {
     private companion object {
         // Open defects this suite found; see the scenarios that name them.
         const val SCO_NOT_RESTORED = "heard on A2DP, expected SCO"
-        const val VOICE_LOST = "in a call without voice streams"
     }
 }

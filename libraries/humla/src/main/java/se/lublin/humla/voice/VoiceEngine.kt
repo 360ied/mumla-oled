@@ -25,6 +25,8 @@ import android.os.SystemClock
 import android.util.Log
 import com.google.protobuf.ByteString
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -75,6 +77,7 @@ class VoiceEngine @JvmOverloads constructor(
         private const val USAGE_VOICE_COMMUNICATION = 2
         private const val AAUDIO_SESSION_ID_NONE = -1L
         private const val REOPEN_FAILURE_WINDOW_MS = 5_000L
+        internal const val RETRY_MS = 3_000L
     }
 
     override var listener: VoiceLink.Listener? = null
@@ -101,6 +104,9 @@ class VoiceEngine @JvmOverloads constructor(
     // within the window means reopening does not help.
     private var lastReopenAt: Long? = null
     private var lastReopenGeneration: Long? = null
+    private var retryJob: Job? = null
+    // One report per failure, however often the retry fails.
+    private var failureReported = false
 
     internal fun pipelineForTests(): BuiltPipeline? = pipeline
 
@@ -121,8 +127,8 @@ class VoiceEngine @JvmOverloads constructor(
             scope.launch { listOfNotNull(routeStates, prefs).merge().collect { ensurePipeline() } }
         }
         // A headset swap can break the streams without changing the route.
-        // As a route change does, this reopens streams that were given up
-        // on and lets live ones reopen again.
+        // As a route change does, this reopens failed streams at once
+        // and lets live ones reopen again.
         if (routeEvents != null) {
             scope.launch {
                 routeEvents.collect { if (it is RouteEvent.DevicesChanged) ensurePipeline() }
@@ -183,6 +189,7 @@ class VoiceEngine @JvmOverloads constructor(
 
     override fun stop() {
         running = false
+        retryJob?.cancel()
         usingUdp = false
         host = null
         // Streams first, so no callback runs; then native stop closes the
@@ -307,9 +314,11 @@ class VoiceEngine @JvmOverloads constructor(
      * already open for it. Returns false when the open failed.
      */
     private fun ensurePipeline(force: Boolean = false): Boolean {
+        retryJob?.cancel()
         if (!force) {
             lastReopenAt = null
             lastReopenGeneration = null
+            failureReported = false
         }
         if (!running) {
             tearDownPipeline()
@@ -380,16 +389,22 @@ class VoiceEngine @JvmOverloads constructor(
     }
 
     /**
-     * Leaves voice without streams until the next route, device, or
-     * preference change, and tells the chat log. The session stays connected.
+     * Closes the streams, tells the chat log, and tries again shortly: what
+     * broke them, often another call, may be over by then.
      */
     private fun failPipeline(message: String) {
         pipeline = null
         lastReopenAt = null
         lastReopenGeneration = null
         closeStreams()
-        Log.w(TAG, "Voice streams failed; retrying on the next route change: $message")
-        _events.tryEmit(VoiceEvent.PipelineError(message))
+        Log.w(TAG, "Voice streams failed; retrying in $RETRY_MS ms: $message")
+        if (!failureReported) _events.tryEmit(VoiceEvent.PipelineError(message))
+        failureReported = true
+        retryJob = scope.launch {
+            delay(RETRY_MS)
+            retryJob = null
+            reopen()
+        }
     }
 
     // Echo cancellation only: native capture already runs RNNoise and the
@@ -411,7 +426,7 @@ class VoiceEngine @JvmOverloads constructor(
         return if (echoCancel) listOf("AEC") else emptyList()
     }
 
-    /** One reopen per disconnect; a quick second failure gives up. */
+    /** Reopens at once; after a quick second disconnect, only later. */
     private fun handleDisconnect(generation: Long) {
         val current = pipeline ?: return
         if (!running || generation != current.generation) return
@@ -423,8 +438,13 @@ class VoiceEngine @JvmOverloads constructor(
             failPipeline("stream reopen failed")
             return
         }
+        failureReported = false
+        reopen()
+    }
+
+    private fun reopen() {
         if (!ensurePipeline(force = true)) return
-        lastReopenAt = now
+        lastReopenAt = clock()
         lastReopenGeneration = pipeline?.generation
     }
 
