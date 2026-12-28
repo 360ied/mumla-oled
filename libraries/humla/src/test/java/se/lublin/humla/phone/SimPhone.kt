@@ -214,6 +214,17 @@ class SimPhone {
     // --- outputs --------------------------------------------------------------
 
     private var wired = false
+    private var a2dpIsNewest = false
+
+    // Media plays on the last connected of wired and A2DP (STRATEGY_MEDIA in
+    // audiopolicy Engine.cpp, LastRemovableMediaDevices).
+    val mediaOutput: Output
+        get() = when {
+            a2dpActive && (a2dpIsNewest || !wired) -> Output.A2DP
+            wired -> Output.WIRED
+            else -> Output.SPEAKER
+        }
+
     private val outputCallbacks = mutableMapOf<AudioDeviceCallback, Handler>()
     private var lastOutputs = listOf(EARPIECE, SPEAKER)
 
@@ -253,6 +264,10 @@ class SimPhone {
     private var a2dpConnected = false
     private var hfpActive = false
     private var a2dpActive = false
+        set(active) {
+            if (active && !field) a2dpIsNewest = true
+            field = active
+        }
     private var sco = Sco.OFF
     private var scoIsSystem = false
     private var scoAttempt = 0
@@ -407,11 +422,7 @@ class SimPhone {
                 WIRED -> Output.WIRED
                 else -> Output.EARPIECE
             }
-            else -> when {
-                wired -> Output.WIRED
-                a2dpActive -> Output.A2DP
-                else -> Output.SPEAKER
-            }
+            else -> mediaOutput
         }
     }
 
@@ -487,7 +498,10 @@ class SimPhone {
         if (appRequest == SCO) appRequest = null
     }
 
-    fun plugWired() = act("wired headset in") { wired = true }
+    fun plugWired() = act("wired headset in") {
+        if (!wired) a2dpIsNewest = false
+        wired = true
+    }
     fun unplugWired() = act("wired headset out") { wired = false }
     fun startCellCall() = act("phone call starts") { cellCall = true }
     fun endCellCall() = act("phone call ends") {

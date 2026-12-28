@@ -172,7 +172,7 @@ class PhoneRig(prefs: RoutePreferences = RoutePreferences(bluetoothSco = false, 
 
     private fun outputOfCall(scoExcused: Boolean): Output = when {
         prefs.value.bluetoothSco && phone.headsetConnected && phone.scoWorks && !scoExcused -> Output.SCO
-        phone.wiredConnected -> Output.WIRED
+        phone.wiredConnected && phone.mediaOutput != Output.A2DP -> Output.WIRED
         phone.headsetConnected -> Output.A2DP
         prefs.value.earpiece -> Output.EARPIECE
         else -> Output.SPEAKER

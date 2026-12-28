@@ -139,6 +139,16 @@ class CallAudioScenarioTest {
         }
     }
 
+    @Test fun mediaFollowsTheLastConnectedHeadset() = scenario {
+        phone.plugWired(); settle()
+        startCall(); settled()
+        assertEquals(SimPhone.Output.WIRED, phone.heardOn())
+        phone.connectHeadset(); settled()
+        assertEquals(SimPhone.Output.A2DP, phone.heardOn())
+        phone.unplugWired(); phone.plugWired(); settled()
+        assertEquals(SimPhone.Output.WIRED, phone.heardOn())
+    }
+
     @Test fun phoneCallInterruptsSpeakerCall() = scenario {
         startCall(); settled()
         phone.startCellCall(); settle(); phone.endCellCall(); settled()
