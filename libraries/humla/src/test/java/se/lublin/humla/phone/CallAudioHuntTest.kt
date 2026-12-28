@@ -114,6 +114,7 @@ class CallAudioHuntTest {
         val found = linkedMapOf<String, String>()
         val rig = PhoneRig()
         rig.phone.silentOwnerLosesMode = hidden != MODE_LEAK
+        rig.phone.ringtoneRestorable = hidden != RINGTONE_MODE
         rig.speakerEndsWithVoiceCall = hidden == REQUEST_LEAK
         rig.keysMayBeStale = hidden == KEYS_ON_CALL || hidden == KEYS_ON_MEDIA
         try {
@@ -250,6 +251,14 @@ class CallAudioHuntTest {
             known(MODE_LEAK),
             // VoiceEngine never takes back speakerphone at the end of a call.
             known(REQUEST_LEAK),
+            // Call mode claimed while the phone rings, by joining or by moving
+            // to a voice route, saves RINGTONE as the mode to restore, so
+            // releasing call mode sets it.
+            known(RINGTONE_MODE, RING_WITH_START, END, wait = 500),
+            known(RINGTONE_MODE, RING_WITH_START, HEADSET_ON),
+            known(RINGTONE_MODE, RING_WITH_START, WIRED_IN),
+            known(RINGTONE_MODE, RING_WITH_START, SPEAKER_MEDIA_ON),
+            known(RINGTONE_MODE, HEADSET_ON, START, SCO_PREF_ON, RING, END, arg = 400, wait = 500),
             // Device changes outside a call do not update the media route.
             known(KEYS_ON_CALL, HEADSET_ON),
             known(KEYS_ON_CALL, WIRED_IN),
@@ -284,12 +293,6 @@ class CallAudioHuntTest {
             known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, VOIP_CALL_WITH_START, arg = 5_000),
             known("heard on WIRED, expected SCO", SCO_PREF_ON, HEADSET_ON, WIRED_IN, PHONE_CALL_WITH_START),
             known("heard on WIRED, expected SCO", SCO_PREF_ON, HEADSET_ON, WIRED_IN, VOIP_CALL_WITH_START, arg = 5_000),
-            // A call joined while the phone rings saves RINGTONE as the mode
-            // to restore, so releasing call mode sets it.
-            known(RINGTONE_MODE, RING_WITH_START, END, wait = 500),
-            known(RINGTONE_MODE, RING_WITH_START, HEADSET_ON),
-            known(RINGTONE_MODE, RING_WITH_START, WIRED_IN),
-            known(RINGTONE_MODE, RING_WITH_START, SPEAKER_MEDIA_ON),
         )
     }
 }

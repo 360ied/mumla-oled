@@ -139,7 +139,17 @@ class SimPhone {
             }
         }
 
-    fun setMode(mode: Int) = synchronized(lock) {
+    /**
+     * False: RINGTONE set by an app that claimed call mode during a ring
+     * counts as NORMAL. No phone does this; it hides the known defect of
+     * restoring the mode found when claiming.
+     */
+    var ringtoneRestorable = true
+    private var claimedInRing = false
+
+    fun setMode(requested: Int) = synchronized(lock) {
+        val mode = if (requested == AudioManager.MODE_RINGTONE && claimedInRing && !ringtoneRestorable) AudioManager.MODE_NORMAL else requested
+        claimedInRing = mode == AudioManager.MODE_IN_COMMUNICATION && (claimedInRing || ringing)
         log("app: setMode(${if (mode == 3) "IN_COMMUNICATION" else mode})")
         appMode = mode
         appModeSetAt = now
