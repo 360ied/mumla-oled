@@ -74,11 +74,14 @@ class CallAudioHuntTest {
          */
         val cause get() = if (this == QUICK_CALL) END else this
 
-        /** Leaves a call behind that later events may need, so it is replaced by a start, not dropped. */
+        /** Starts a call that later events may need, so it is replaced by a start, not dropped. */
         val startsCall get() = this in setOf(QUICK_CALL, RING_WITH_START, PHONE_CALL_WITH_START, VOIP_CALL_WITH_START)
 
-        /** Sets the scene for a defect and does not trigger one alone. */
-        val isSetup get() = this in setOf(SCO_PREF_ON, EARPIECE_ON, EARPIECE_OFF, SPEAKER_MEDIA_ON, SPEAKER_MEDIA_OFF, HEADSET_ON, WIRED_IN)
+        /**
+         * Sets the scene for a defect that has another trigger. An end is one
+         * too: without it, later events would move into the call.
+         */
+        val isSetup get() = this in setOf(END, SCO_PREF_ON, EARPIECE_ON, EARPIECE_OFF, SPEAKER_MEDIA_ON, SPEAKER_MEDIA_OFF, HEADSET_ON, WIRED_IN)
     }
 
     /** [wait] after the event; null settles and checks. */
