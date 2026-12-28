@@ -64,6 +64,8 @@ class CallAudioHuntTest {
         PHONE_CALL_WITH_START({ if (!inCall) { phone.startCellCall(); startCall(); advance(it * 4); phone.endCellCall() } }),
         VOIP_CALL_WITH_START({ if (!inCall) { phone.startOtherAppCall(); startCall(); advance(it * 4); phone.endOtherAppCall() } }),
         STREAMS_REFUSED({ phone.refuseStreams(it) }),
+        IN_BAND_RING({ phone.inBandRing = true }),
+        SLOW_SCO_CLOSE({ phone.telecomScoCloseMs = it / 4 }),
         SLOW_DISCONNECTS({ phone.disconnectDelayMs = it / 8 }),
         ;
 

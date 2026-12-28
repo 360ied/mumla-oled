@@ -184,6 +184,27 @@ class CallAudioScenarioTest {
         phone.startCellCall(); settle(); phone.endCellCall(); settled()
     }
 
+    /** Another app took SCO, so ours is idle when the phone call ends, but the phone call's is not. */
+    @Test fun phoneCallClosesScoLate() = scenario(sco) {
+        phone.telecomScoCloseMs = 1_000
+        phone.connectHeadset(); settle()
+        startCall(); settled()
+        phone.startOtherAppCall(); advance(2_000)
+        phone.startCellCall(); phone.endOtherAppCall(); advance(5_000)
+        phone.endCellCall(); settled()
+    }
+
+    @Test fun declinedCallRingsInTheHeadset() {
+        for (closeMs in listOf(0L, 1_000)) scenario(sco) {
+            phone.inBandRing = true
+            phone.telecomScoCloseMs = closeMs
+            phone.connectHeadset(); settle()
+            startCall(); settled()
+            phone.startRinging(); advance(5_000); phone.stopRinging(); settled()
+            close()
+        }
+    }
+
     @Test fun callStartedWhileAnotherAppHoldsTheMode() = scenario {
         phone.startOtherAppCall()
         startCall(); settle()

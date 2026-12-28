@@ -40,13 +40,15 @@ class RouteControlTest {
     private class FakePlatform : AudioPlatform {
         var hasManagerValue = true
         var modeValue: Int = AudioManager.MODE_NORMAL
+        /** The mode of a phone call or ring, which wins over ours. */
+        var otherMode: Int? = null
         val modesSet = mutableListOf<Int>()
         var devices: Array<AudioDeviceInfo>? = emptyArray()
         var capturedCallback: AudioDeviceCallback? = null
 
         override val hasManager: Boolean get() = hasManagerValue
         override var mode: Int
-            get() = modeValue
+            get() = otherMode ?: modeValue
             set(value) {
                 modesSet += value
                 modeValue = value
@@ -541,29 +543,96 @@ class RouteControlTest {
         assertEquals(AppliedRoute.VOICE_SCO, (control.state.value as RouteState.Ready).route)
     }
 
-    /** SCO comes back after another call took it, not after the headset closed it. */
-    @Test
-    fun scoReturnsOnlyAfterAnotherCall() = runTest {
-        for (phoneCall in listOf(true, false)) {
-            val platform = FakePlatform()
-            platform.devices = arrayOf(device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
-            val sco = FakeSco()
-            val prefs = MutableStateFlow(RoutePreferences(bluetoothSco = true, earpiece = false))
-            val control = newControl(platform = platform, sco = sco, prefs = prefs, scope = this)
+    /** A session on SCO, and the ways the link can go. */
+    private inner class ScoSession(private val test: kotlinx.coroutines.test.TestScope) {
+        val platform = FakePlatform().also { it.devices = arrayOf(device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO)) }
+        val sco = FakeSco()
+        val prefs = MutableStateFlow(RoutePreferences(bluetoothSco = true, earpiece = false))
+        val control = newControl(platform = platform, sco = sco, prefs = prefs, scope = test)
+
+        init {
             control.start()
-            runCurrent()
+            test.runCurrent()
             control.sessionStarted()
+            connect()
+        }
+
+        fun connect() {
+            sco.idleValue = false
             sco.activeValue = true
             control.scoListener.onScoConnected()
-            runCurrent()
-            if (phoneCall) platform.modeListener!!(AudioManager.MODE_IN_CALL)
+            test.runCurrent()
+        }
+
+        fun lose(failed: Boolean = false) {
             sco.idleValue = true
             sco.activeValue = false
-            control.scoListener.onScoDisconnected()
-            runCurrent()
-            platform.modeListener!!(AudioManager.MODE_NORMAL)
-            assertEquals(if (phoneCall) 2 else 1, sco.startCount)
+            if (failed) control.scoListener.onScoFailed("timeout") else control.scoListener.onScoDisconnected()
+            test.runCurrent()
         }
+
+        fun mode(mode: Int) {
+            platform.otherMode = mode.takeIf { it != AudioManager.MODE_NORMAL }
+            platform.modeListener!!(mode)
+        }
+    }
+
+    /** SCO comes back after another call or ring took it, not after the headset closed it. */
+    @Test
+    fun scoReturnsOnlyAfterAnotherCall() = runTest {
+        for (other in listOf(AudioManager.MODE_IN_CALL, AudioManager.MODE_RINGTONE, null)) {
+            val s = ScoSession(this)
+            other?.let { s.mode(it) }
+            s.lose()
+            assertEquals(1, s.sco.startCount)
+            s.mode(AudioManager.MODE_NORMAL)
+            assertEquals(if (other != null) 2 else 1, s.sco.startCount)
+        }
+    }
+
+    /** The other call's own link may close late and take the restored one down. */
+    @Test
+    fun scoReturnsAgainOnlyRightAfterAnotherCall() = runTest {
+        val s = ScoSession(this)
+        s.mode(AudioManager.MODE_IN_CALL)
+        s.lose()
+        s.mode(AudioManager.MODE_NORMAL)
+        s.connect()
+        s.lose()
+        assertEquals(3, s.sco.startCount)
+        s.connect()
+        advanceTimeBy(RouteControl.SCO_INTERRUPTION_TAIL_MS + 1)
+        s.lose()
+        assertEquals(3, s.sco.startCount)
+    }
+
+    /** A phone call that ended before the session, or while SCO was off, is forgotten. */
+    @Test
+    fun earlierCallDoesNotBringScoBack() = runTest {
+        for (betweenSessions in listOf(true, false)) {
+            val s = ScoSession(this)
+            if (betweenSessions) s.control.sessionEnded() else s.prefs.value = s.prefs.value.copy(bluetoothSco = false)
+            runCurrent()
+            s.mode(AudioManager.MODE_IN_CALL)
+            s.mode(AudioManager.MODE_NORMAL)
+            advanceTimeBy(RouteControl.SCO_INTERRUPTION_TAIL_MS + 1)
+            if (betweenSessions) s.control.sessionStarted() else s.prefs.value = s.prefs.value.copy(bluetoothSco = true)
+            runCurrent()
+            assertEquals(2, s.sco.startCount)
+            s.connect()
+            s.lose()
+            assertEquals(2, s.sco.startCount)
+        }
+    }
+
+    @Test
+    fun failedScoRestoreIsNotRepeated() = runTest {
+        val s = ScoSession(this)
+        s.mode(AudioManager.MODE_IN_CALL)
+        s.lose()
+        s.mode(AudioManager.MODE_NORMAL)
+        s.lose(failed = true)
+        assertEquals(2, s.sco.startCount)
     }
 
     @Test

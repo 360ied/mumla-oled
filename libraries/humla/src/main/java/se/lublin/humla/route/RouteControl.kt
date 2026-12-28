@@ -65,6 +65,10 @@ internal class RouteControl(
         @VisibleForTesting
         internal const val ROUTE_RECOMPUTE_DEBOUNCE_MS = 300L
 
+        /** How long after another call a lost SCO link is still that call's doing. */
+        @VisibleForTesting
+        internal const val SCO_INTERRUPTION_TAIL_MS = 5000L
+
         /** Bluetooth media profiles whose arrival may precede an SCO-capable device. */
         private val BLUETOOTH_MEDIA = setOf(
             AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
@@ -103,8 +107,12 @@ internal class RouteControl(
     /** Also follows preferences and devices without a session, while [state] stays Idle. */
     val mediaRouteActive: StateFlow<Boolean> = _mediaRouteActive.asStateFlow()
     private var modeHeld = false
-    // Another call has, or had, the headset; SCO is asked for again after it.
+    // Another call or a ring has the headset, or had it until just now. SCO
+    // is asked for again after it, and again if that call's own link closes
+    // late and takes ours down.
     private var scoInterrupted = false
+    private var scoRestoring = false
+    private var interruptionEnd: Job? = null
 
     private var settleAttempts: Int = 0
     private var debounceJob: Job? = null
@@ -115,8 +123,8 @@ internal class RouteControl(
     /** The SCO link reports here, on the call thread. */
     val scoListener = object : ScoLink.Listener {
         override fun onScoConnected() = post { if (hasSession) onScoLinkChanged(true) }
-        override fun onScoDisconnected() = post { if (hasSession) onScoLost { onScoLinkChanged(false) } }
-        override fun onScoFailed(reason: String?) = post { if (hasSession) onScoLost { handleScoFailed(reason) } }
+        override fun onScoDisconnected() = post { if (hasSession) onScoLost(failed = false) { onScoLinkChanged(false) } }
+        override fun onScoFailed(reason: String?) = post { if (hasSession) onScoLost(failed = true) { handleScoFailed(reason) } }
     }
 
     init {
@@ -181,7 +189,8 @@ internal class RouteControl(
     private fun registerModeListener() {
         try {
             platform.registerModeListener(deviceHandler) { mode ->
-                if (mode == AudioManager.MODE_IN_CALL) scoInterrupted = true
+                if (!hasSession) return@registerModeListener
+                if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE) interruptSco()
                 restoreSco()
             }
         } catch (e: Exception) {
@@ -226,6 +235,8 @@ internal class RouteControl(
         cancelRouteDebounce()
         cancelRouteSettle()
         settleAttempts = 0
+        interruptionEnd?.cancel()
+        scoInterrupted = false
         sco?.let { stopScoLink(it) }
         followNextCall()
         setVoiceMode(false)
@@ -279,36 +290,55 @@ internal class RouteControl(
     private fun updateScoRoute() {
         val link = sco ?: return
         if (scoRequested && hasSession) {
-            scoInterrupted = otherCallRuns()
+            if (otherCallRuns()) interruptSco()
             link.start()
         } else {
             stopScoLink(link)
         }
     }
 
-    // A phone call, or call mode that is not ours. Another app's call beside
-    // our own mode shows only once SCO is lost and our mode is released.
+    // A phone call, a ring (which some headsets play over SCO), or call mode
+    // that is not ours. Another app's call beside our own mode shows only
+    // once SCO is lost and our mode is released.
     private fun otherCallRuns(): Boolean = try {
-        platform.mode == AudioManager.MODE_IN_CALL ||
-            (platform.mode == AudioManager.MODE_IN_COMMUNICATION && !modeHeld)
+        when (platform.mode) {
+            AudioManager.MODE_IN_CALL, AudioManager.MODE_RINGTONE -> true
+            AudioManager.MODE_IN_COMMUNICATION -> !modeHeld
+            else -> false
+        }
     } catch (e: Exception) {
         Log.w(TAG, "Mode query failed", e)
         false
     }
 
     // A headset may also close SCO itself, which must not be fought: only a
-    // link that another call took is asked for again.
-    private inline fun onScoLost(decide: () -> Unit) {
+    // link that another call took is asked for again, and not after that
+    // request failed.
+    private inline fun onScoLost(failed: Boolean, decide: () -> Unit) {
         decide()
-        if (otherCallRuns()) scoInterrupted = true
+        if (failed && scoRestoring) scoInterrupted = false
+        if (otherCallRuns()) interruptSco()
         restoreSco()
+    }
+
+    private fun interruptSco() {
+        interruptionEnd?.cancel()
+        scoInterrupted = true
+        scoRestoring = false
     }
 
     private fun restoreSco() {
         val link = sco ?: return
-        if (!scoInterrupted || !scoRequested || !hasSession || otherCallRuns()) return
-        if (!link.isIdle() || !link.isScoDeviceAvailable()) return
+        if (!scoInterrupted || !hasSession || otherCallRuns()) return
+        if (interruptionEnd?.isActive != true) {
+            interruptionEnd = scope.launch {
+                delay(SCO_INTERRUPTION_TAIL_MS)
+                scoInterrupted = false
+            }
+        }
+        if (!scoRequested || !link.isIdle() || !link.isScoDeviceAvailable()) return
         Log.i(TAG, "The other call is over; asking for SCO again")
+        scoRestoring = true
         updateScoRoute()
     }
 

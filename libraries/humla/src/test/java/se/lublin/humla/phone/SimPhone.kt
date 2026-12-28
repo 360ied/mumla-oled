@@ -332,11 +332,10 @@ class SimPhone {
     private fun scoFollowsRequest() {
         val requested = topRequest() == SCO && hfpActive
         when {
-            // Telecom runs its own SCO link for a phone call on the headset.
-            cellCall && hfpActive -> if (sco != Sco.ON || !scoIsSystem) {
+            telecomHasSco() && hfpActive -> if (sco != Sco.ON || !scoIsSystem) {
                 sco = Sco.ON
                 scoIsSystem = true
-                log("system: SCO carries the phone call")
+                log("system: SCO carries the phone call or ring")
             }
             requested && sco == Sco.OFF && !scoRefused -> {
                 sco = Sco.CONNECTING
@@ -353,6 +352,31 @@ class SimPhone {
             requested -> scoIsSystem = false
             scoIsSystem && someoneDrivesRouting() && hfpActive -> Unit
             sco != Sco.OFF -> dropSco()
+        }
+    }
+
+    /** The headset plays the ringtone itself, over SCO. */
+    var inBandRing = false
+
+    /** How long Telecom's SCO link outlives its phone call or ring. */
+    var telecomScoCloseMs = 0L
+    private var telecomScoClosing = false
+
+    // Telecom runs its own SCO link for a phone call on the headset, and for
+    // a ring if the headset rings in-band (HeadsetService.shouldCallAudioBeActive).
+    private fun telecomHasSco() = cellCall || (ringing && inBandRing) || telecomScoClosing
+
+    // The mode returns to NORMAL without waiting for the link to close
+    // (CallAudioModeStateMachine, UnfocusedState). BtHelper
+    // (SCO_STATE_ACTIVE_EXTERNAL) then connects again for a request that is
+    // still there, so there is a gap.
+    private fun telecomLeavesSco() {
+        if (sco != Sco.ON || telecomHasSco()) return
+        if (telecomScoCloseMs == 0L) return dropSco()
+        telecomScoClosing = true
+        afterIfStillConnected(telecomScoCloseMs) {
+            telecomScoClosing = false
+            if (sco == Sco.ON && !telecomHasSco()) dropSco()
         }
     }
 
@@ -505,6 +529,7 @@ class SimPhone {
         hfpActive = false
         a2dpActive = false
         a2dpHeldOff = false
+        telecomScoClosing = false
         if (sco != Sco.OFF) log("SCO down")
         sco = Sco.OFF
         scoIsSystem = false
@@ -519,14 +544,15 @@ class SimPhone {
     fun startCellCall() = act("phone call starts") { cellCall = true }
     fun endCellCall() = act("phone call ends") {
         cellCall = false
-        // Telecom closes its link. BtHelper (SCO_STATE_ACTIVE_EXTERNAL) then
-        // connects again for a request that is still there, so there is a gap.
-        if (sco == Sco.ON) dropSco()
+        telecomLeavesSco()
     }
 
     // Telecom's MODE_RINGTONE leaves routing alone (MSG_I_SET_MODE_OWNER).
     fun startRinging() = act("phone rings") { ringing = true }
-    fun stopRinging() = act("phone stops ringing") { ringing = false }
+    fun stopRinging() = act("phone stops ringing") {
+        ringing = false
+        if (inBandRing) telecomLeavesSco()
+    }
 
     fun startOtherAppCall() = act("another app starts a VoIP call") {
         otherAppCall = true
@@ -535,7 +561,7 @@ class SimPhone {
     fun endOtherAppCall() = act("the other VoIP call ends") { otherAppCall = false }
 
     fun dropScoLink() = act("headset closes the SCO link") {
-        if (sco != Sco.ON || cellCall) return@act
+        if (sco != Sco.ON || telecomHasSco()) return@act
         scoRefused = true
         scoRefusals++
         dropSco()
