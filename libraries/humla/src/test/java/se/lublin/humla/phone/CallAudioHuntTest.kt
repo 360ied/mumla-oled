@@ -105,11 +105,12 @@ class CallAudioHuntTest {
         }
     }
 
-    /** Plays [steps] and returns every problem seen at a settled point. */
-    private fun play(steps: List<Step>, silentOwnerLosesMode: Boolean = true): Map<String, String> {
+    /** Plays [steps], with the known cause of [hidden] switched off, and returns every problem seen at a settled point. */
+    private fun play(steps: List<Step>, hidden: String? = null): Map<String, String> {
         val found = linkedMapOf<String, String>()
         val rig = PhoneRig()
-        rig.phone.silentOwnerLosesMode = silentOwnerLosesMode
+        rig.phone.silentOwnerLosesMode = hidden != MODE_LEAK
+        rig.speakerEndsWithVoiceCall = hidden == REQUEST_LEAK
         try {
             var opens = 0
             var events = 0
@@ -134,12 +135,12 @@ class CallAudioHuntTest {
     }
 
     /**
-     * The trace of [problem] in [steps], or null. The known mode leak happens
-     * after any call, so no event can be left out to rule it out; its cause in
-     * the phone is switched off instead.
+     * The trace of [problem] in [steps], or null. The known leaks in
+     * [PLAIN_CALL_LEAKS] need no event that could be left out to rule them
+     * out; their cause is switched off instead.
      */
     private fun traceOf(problem: String, steps: List<Step>): String? =
-        play(steps, silentOwnerLosesMode = problem != MODE_LEAK)[problem]
+        play(steps, hidden = problem)[problem]
 
     /** Drops steps, then waits, while [problem] still shows. */
     private fun shrink(problem: String, from: List<Step>, fromTrace: String): Failure {
@@ -167,11 +168,11 @@ class CallAudioHuntTest {
      */
     private fun unexplained(problem: String, steps: List<Step>, trace: String, defects: List<Failure>): Pair<List<Step>, String>? {
         var left = steps
-        var shown = if (problem == MODE_LEAK) traceOf(problem, left) ?: return null else trace
+        var shown = if (problem in PLAIN_CALL_LEAKS) traceOf(problem, left) ?: return null else trace
         for (defect in defects) {
             if (defect.problem != problem || !left.map { it.event.cause }.containsAll(defect.causes)) continue
             if (defect.causes.isEmpty()) {
-                if (problem == MODE_LEAK) continue
+                if (problem in PLAIN_CALL_LEAKS) continue
                 return null
             }
             val triggers = defect.causes.filterNot { it.isSetup }.ifEmpty { defect.causes }
@@ -230,6 +231,8 @@ class CallAudioHuntTest {
             Failure(problem, events.mapIndexed { i, e -> Step(e, arg, wait.takeIf { i < events.lastIndex }) }, "")
 
         const val MODE_LEAK = "audio mode still held after the call"
+        const val REQUEST_LEAK = "speaker request still held after the call"
+        val PLAIN_CALL_LEAKS = setOf(MODE_LEAK, REQUEST_LEAK)
         const val NO_STREAMS = "in a call without voice streams"
         const val NO_CALL_MODE = "call mode held=false but voice usage=true"
         const val RINGTONE_MODE = "the app keeps the phone in ringtone mode"
@@ -247,7 +250,7 @@ class CallAudioHuntTest {
             known(MODE_LEAK, START, WIRED_IN, RING, wait = 200),
             known(MODE_LEAK, START, PHONE_CALL, wait = 1_000),
             // VoiceEngine never takes back speakerphone at the end of a call.
-            known("speaker request still held after the call"),
+            known(REQUEST_LEAK),
             // Two stream disconnects within 5 s give up, and an open that
             // fails is not tried again, until the route or a device changes.
             known(NO_STREAMS, START, PHONE_CALL),
