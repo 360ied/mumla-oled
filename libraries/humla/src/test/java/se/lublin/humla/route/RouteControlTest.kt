@@ -58,6 +58,10 @@ class RouteControlTest {
         override fun unregisterDeviceCallback(callback: AudioDeviceCallback) {
             if (capturedCallback === callback) capturedCallback = null
         }
+        var modeListener: ((Int) -> Unit)? = null
+        override fun registerModeListener(handler: Handler, listener: (Int) -> Unit) {
+            modeListener = listener
+        }
         override fun isSystemScoOn(): Boolean = false
         override fun clearSystemSco() {}
     }
@@ -535,6 +539,31 @@ class RouteControlTest {
         control.scoListener.onScoConnected()
         runCurrent()
         assertEquals(AppliedRoute.VOICE_SCO, (control.state.value as RouteState.Ready).route)
+    }
+
+    /** SCO comes back after another call took it, not after the headset closed it. */
+    @Test
+    fun scoReturnsOnlyAfterAnotherCall() = runTest {
+        for (phoneCall in listOf(true, false)) {
+            val platform = FakePlatform()
+            platform.devices = arrayOf(device(AudioDeviceInfo.TYPE_BLUETOOTH_SCO))
+            val sco = FakeSco()
+            val prefs = MutableStateFlow(RoutePreferences(bluetoothSco = true, earpiece = false))
+            val control = newControl(platform = platform, sco = sco, prefs = prefs, scope = this)
+            control.start()
+            runCurrent()
+            control.sessionStarted()
+            sco.activeValue = true
+            control.scoListener.onScoConnected()
+            runCurrent()
+            if (phoneCall) platform.modeListener!!(AudioManager.MODE_IN_CALL)
+            sco.idleValue = true
+            sco.activeValue = false
+            control.scoListener.onScoDisconnected()
+            runCurrent()
+            platform.modeListener!!(AudioManager.MODE_NORMAL)
+            assertEquals(if (phoneCall) 2 else 1, sco.startCount)
+        }
     }
 
     @Test

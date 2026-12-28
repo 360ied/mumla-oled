@@ -181,7 +181,7 @@ class CallAudioScenarioTest {
     @Test fun phoneCallInterruptsScoCall() = scenario(sco) {
         phone.connectHeadset(); settle()
         startCall(); settled()
-        phone.startCellCall(); settle(); phone.endCellCall(); settled(SCO_NOT_RESTORED)
+        phone.startCellCall(); settle(); phone.endCellCall(); settled()
     }
 
     @Test fun callStartedWhileAnotherAppHoldsTheMode() = scenario {
@@ -192,6 +192,5 @@ class CallAudioScenarioTest {
 
     private companion object {
         // Open defects this suite found; see the scenarios that name them.
-        const val SCO_NOT_RESTORED = "heard on A2DP, expected SCO"
     }
 }

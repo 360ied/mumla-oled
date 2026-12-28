@@ -120,17 +120,23 @@ class SimPhone {
 
     private fun someoneDrivesRouting() = cellCall || otherAppCall || appDrivesRouting()
 
+    private fun modeInForce(appOwns: Boolean): Int = when {
+        cellCall -> AudioManager.MODE_IN_CALL
+        ringing -> AudioManager.MODE_RINGTONE
+        appOwns -> appMode
+        otherAppCall -> AudioManager.MODE_IN_COMMUNICATION
+        else -> AudioManager.MODE_NORMAL
+    }
+
     /** What getMode returns. */
-    val mode: Int
-        get() = synchronized(lock) {
-            when {
-                cellCall -> AudioManager.MODE_IN_CALL
-                ringing -> AudioManager.MODE_RINGTONE
-                appOwnsMode() -> appMode
-                otherAppCall -> AudioManager.MODE_IN_COMMUNICATION
-                else -> AudioManager.MODE_NORMAL
-            }
-        }
+    val mode: Int get() = synchronized(lock) { modeInForce(appOwnsMode()) }
+
+    // Listeners hear each change of the applied mode (onUpdateAudioMode).
+    private val modeListeners = mutableMapOf<AudioManager.OnModeChangedListener, Executor>()
+    private var lastAppliedMode = AudioManager.MODE_NORMAL
+
+    fun addModeListener(e: Executor, l: AudioManager.OnModeChangedListener) =
+        synchronized(lock) { modeListeners[l] = e }
 
     fun setMode(mode: Int) = synchronized(lock) {
         log("app: setMode(${if (mode == 3) "IN_COMMUNICATION" else mode})")
@@ -446,6 +452,11 @@ class SimPhone {
         for ((callback, handler) in outputCallbacks) {
             if (added.isNotEmpty()) handler.post { callback.onAudioDevicesAdded(added) }
             if (removed.isNotEmpty()) handler.post { callback.onAudioDevicesRemoved(removed) }
+        }
+        val applied = modeInForce(appDrivesRouting())
+        if (applied != lastAppliedMode) {
+            lastAppliedMode = applied
+            for ((listener, executor) in modeListeners) executor.execute { listener.onModeChanged(applied) }
         }
         val type = communicationType()
         if (type != lastCommunicationType) {

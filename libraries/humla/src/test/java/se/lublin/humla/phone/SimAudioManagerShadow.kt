@@ -32,6 +32,11 @@ import java.util.concurrent.Executor
 class SimAudioManagerShadow : ShadowAudioManager() {
     @Implementation override fun getMode(): Int = phone.mode
     @Implementation override fun setMode(mode: Int) { phone.setMode(mode) }
+    @Implementation fun addOnModeChangedListener(
+        executor: Executor,
+        listener: AudioManager.OnModeChangedListener,
+    ) { phone.addModeListener(executor, listener) }
+
     @Implementation override fun setSpeakerphoneOn(on: Boolean) { phone.setSpeakerphone(on) }
     @Implementation override fun isSpeakerphoneOn(): Boolean =
         phone.communicationDevice().type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER

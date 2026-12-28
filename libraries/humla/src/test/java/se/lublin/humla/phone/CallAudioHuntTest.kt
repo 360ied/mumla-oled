@@ -223,18 +223,7 @@ class CallAudioHuntTest {
         fun known(problem: String, vararg events: Event, arg: Long = 2_000, wait: Long? = null) =
             Failure(problem, events.mapIndexed { i, e -> Step(e, arg, wait.takeIf { i < events.lastIndex }) }, "")
 
-
         /** Open defects as their smallest repro. Remove an entry with its fix. */
-        val KNOWN = listOf(
-            // Another call takes SCO, and nothing asks for it again.
-            known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, START, PHONE_CALL),
-            known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, START, VOIP_CALL),
-            known("heard on WIRED, expected SCO", SCO_PREF_ON, HEADSET_ON, WIRED_IN, START, PHONE_CALL),
-            known("heard on WIRED, expected SCO", SCO_PREF_ON, HEADSET_ON, WIRED_IN, START, VOIP_CALL),
-            known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, PHONE_CALL_WITH_START),
-            known("heard on A2DP, expected SCO", SCO_PREF_ON, HEADSET_ON, VOIP_CALL_WITH_START, arg = 5_000),
-            known("heard on WIRED, expected SCO", SCO_PREF_ON, HEADSET_ON, WIRED_IN, PHONE_CALL_WITH_START),
-            known("heard on WIRED, expected SCO", SCO_PREF_ON, HEADSET_ON, WIRED_IN, VOIP_CALL_WITH_START, arg = 5_000),
-        )
+        val KNOWN = emptyList<Failure>()
     }
 }

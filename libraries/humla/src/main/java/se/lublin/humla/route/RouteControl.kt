@@ -103,6 +103,8 @@ internal class RouteControl(
     /** Also follows preferences and devices without a session, while [state] stays Idle. */
     val mediaRouteActive: StateFlow<Boolean> = _mediaRouteActive.asStateFlow()
     private var modeHeld = false
+    // Another call has, or had, the headset; SCO is asked for again after it.
+    private var scoInterrupted = false
 
     private var settleAttempts: Int = 0
     private var debounceJob: Job? = null
@@ -113,8 +115,8 @@ internal class RouteControl(
     /** The SCO link reports here, on the call thread. */
     val scoListener = object : ScoLink.Listener {
         override fun onScoConnected() = post { if (hasSession) onScoLinkChanged(true) }
-        override fun onScoDisconnected() = post { if (hasSession) onScoLinkChanged(false) }
-        override fun onScoFailed(reason: String?) = post { handleScoFailed(reason) }
+        override fun onScoDisconnected() = post { if (hasSession) onScoLost { onScoLinkChanged(false) } }
+        override fun onScoFailed(reason: String?) = post { if (hasSession) onScoLost { handleScoFailed(reason) } }
     }
 
     init {
@@ -145,6 +147,7 @@ internal class RouteControl(
     fun start() {
         scope.launch {
             registerDeviceListener()
+            registerModeListener()
             try {
                 prefs.collect { p ->
                     onPrefsChanged(p.bluetoothSco, p.speakerMedia)
@@ -172,6 +175,17 @@ internal class RouteControl(
             platform.registerDeviceCallback(callback, deviceHandler)
         } catch (e: Exception) {
             Log.w(TAG, "Route device listener registration failed", e)
+        }
+    }
+
+    private fun registerModeListener() {
+        try {
+            platform.registerModeListener(deviceHandler) { mode ->
+                if (mode == AudioManager.MODE_IN_CALL) scoInterrupted = true
+                restoreSco()
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Mode listener registration failed", e)
         }
     }
 
@@ -264,7 +278,38 @@ internal class RouteControl(
 
     private fun updateScoRoute() {
         val link = sco ?: return
-        if (scoRequested && hasSession) link.start() else stopScoLink(link)
+        if (scoRequested && hasSession) {
+            scoInterrupted = otherCallRuns()
+            link.start()
+        } else {
+            stopScoLink(link)
+        }
+    }
+
+    // A phone call, or call mode that is not ours. Another app's call beside
+    // our own mode shows only once SCO is lost and our mode is released.
+    private fun otherCallRuns(): Boolean = try {
+        platform.mode == AudioManager.MODE_IN_CALL ||
+            (platform.mode == AudioManager.MODE_IN_COMMUNICATION && !modeHeld)
+    } catch (e: Exception) {
+        Log.w(TAG, "Mode query failed", e)
+        false
+    }
+
+    // A headset may also close SCO itself, which must not be fought: only a
+    // link that another call took is asked for again.
+    private inline fun onScoLost(decide: () -> Unit) {
+        decide()
+        if (otherCallRuns()) scoInterrupted = true
+        restoreSco()
+    }
+
+    private fun restoreSco() {
+        val link = sco ?: return
+        if (!scoInterrupted || !scoRequested || !hasSession || otherCallRuns()) return
+        if (!link.isIdle() || !link.isScoDeviceAvailable()) return
+        Log.i(TAG, "The other call is over; asking for SCO again")
+        updateScoRoute()
     }
 
     // Skips the platform round-trip when already idle: stop() is safe but

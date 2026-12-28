@@ -46,6 +46,9 @@ internal interface AudioPlatform {
     /** No-op when absent (mirrors the former safe-call). */
     fun unregisterDeviceCallback(callback: AudioDeviceCallback)
 
+    /** Reports each change of the mode in force; no-op when absent. */
+    fun registerModeListener(handler: Handler, listener: (Int) -> Unit)
+
     /**
      * Whether the communication device is SCO. False when the manager is
      * absent; HAL throws propagate to the caller, which treats them as
@@ -87,6 +90,10 @@ internal class AndroidAudioPlatform(private val manager: AudioManager?) : AudioP
 
     override fun unregisterDeviceCallback(callback: AudioDeviceCallback) {
         manager?.unregisterAudioDeviceCallback(callback)
+    }
+
+    override fun registerModeListener(handler: Handler, listener: (Int) -> Unit) {
+        manager?.addOnModeChangedListener({ handler.post(it) }, listener)
     }
 
     override fun isSystemScoOn(): Boolean =
