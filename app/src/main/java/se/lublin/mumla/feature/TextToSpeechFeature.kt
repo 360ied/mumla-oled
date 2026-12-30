@@ -20,11 +20,17 @@ package se.lublin.mumla.feature
 import android.content.Context
 import java.net.URI
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Log
+import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jsoup.Jsoup
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.state.SessionEvent
@@ -36,7 +42,11 @@ import se.lublin.mumla.util.NotificationSanitizer
 
 /**
  * Speaks received messages, connection announcements, optionally other users'
- * joins and leaves, and whatever else calls [speak]. The engine starts at the first connection attempt.
+ * joins and leaves, and whatever else calls [speakStatus]. The engine starts at
+ * the first connection attempt.
+ *
+ * Messages, joins and leaves are a log: spoken in order. Status lines say what
+ * is true now: the latest one is spoken next, ahead of the log.
  */
 class TextToSpeechFeature(
     private val context: Context,
@@ -52,31 +62,68 @@ class TextToSpeechFeature(
     /** The (enabled, engine) pair the engine was built for; null before the first attempt. */
     private var built: Pair<Boolean, String?>? = null
     private var wasReconnecting = false
+    private val status = Channel<String>(Channel.CONFLATED)
+    private val pending = Channel<SessionEventRecord>(Channel.UNLIMITED)
+    /** Completes when the engine finishes the current line. */
+    private var spoken = CompletableDeferred<Unit>()
 
     fun start(scope: CoroutineScope) {
         scope.launch {
             events.collect { record ->
-                when (val event = record.event) {
-                    is SessionEvent.TextMessageReceived -> format(event)?.let { speak(it) }
+                when (record.event) {
+                    is SessionEvent.TextMessageReceived,
                     is SessionEvent.UserJoinedServer,
                     is SessionEvent.UserLeft,
                     is SessionEvent.UserMoved,
-                    -> joinLeaveLine(record)?.let { speak(it) }
+                    -> pending.trySend(record)
                     else -> Unit
                 }
             }
         }
         scope.launch { settings.collect { if (built != null) buildEngine() } }
         scope.launch { clientState.collect { onClientState(it) } }
+        scope.launch {
+            while (true) {
+                // select prefers its first clause, so status skips the line.
+                val line = select<String?> {
+                    status.onReceive { it }
+                    pending.onReceive { logLine(it) }
+                }
+                if (line != null) say(line)
+            }
+        }
     }
 
-    fun speak(text: String) {
-        if (!settings.value.useTts || text.isEmpty()) return
-        try {
-            tts?.speak(text, TextToSpeech.QUEUE_ADD, null, null as String?)
+    /** Speaks [text] after the current line, replacing any status still waiting. */
+    fun speakStatus(text: String) {
+        status.trySend(text)
+    }
+
+    /** Speaks one line and waits for the engine to finish it. */
+    private suspend fun say(text: String) {
+        val engine = tts ?: return
+        val id = UUID.randomUUID().toString()
+        val done = CompletableDeferred<Unit>()
+        spoken = done
+        val result = try {
+            // Called on a binder thread. A late callback for an older line is ignored.
+            engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                private fun finish(utteranceId: String?) {
+                    if (utteranceId == id) done.complete(Unit)
+                }
+                override fun onStart(utteranceId: String?) = Unit
+                override fun onDone(utteranceId: String?) = finish(utteranceId)
+                override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(utteranceId)
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) = finish(utteranceId)
+            })
+            engine.speak(text, TextToSpeech.QUEUE_ADD, null, id)
         } catch (e: Exception) {
             Log.w(TAG, "TTS speak failed", e)
+            return
         }
+        // An engine that dies mid-line never calls back.
+        if (result == TextToSpeech.SUCCESS) withTimeoutOrNull(LINE_TIMEOUT_MS) { done.await() }
     }
 
     private fun onClientState(state: ClientState) {
@@ -85,17 +132,17 @@ class TextToSpeechFeature(
             is ClientState.Idle -> wasReconnecting = false
             is ClientState.Connecting -> Unit
             is ClientState.Connected -> {
-                if (wasReconnecting) speak(ConnectionLines.reconnected(context))
+                if (wasReconnecting) speakStatus(ConnectionLines.reconnected(context))
                 wasReconnecting = false
             }
             is ClientState.Reconnecting -> {
                 if (!wasReconnecting) {
-                    speak(ConnectionLines.disconnected(context, state.lastError.displayMessage()))
+                    speakStatus(ConnectionLines.disconnected(context, state.lastError.displayMessage()))
                 }
                 wasReconnecting = true
             }
             is ClientState.Failed -> {
-                state.error.displayMessage()?.let { speak(ConnectionLines.disconnected(context, it)) }
+                state.error.displayMessage()?.let { speakStatus(ConnectionLines.disconnected(context, it)) }
                 wasReconnecting = false
             }
         }
@@ -113,6 +160,7 @@ class TextToSpeechFeature(
             Log.w(TAG, "TTS shutdown failed", e)
         }
         tts = null
+        spoken.complete(Unit) // A shut-down engine does not call back.
         if (!snap.useTts) return
         val engine = snap.ttsEngine
         val onInit = TextToSpeech.OnInitListener { status ->
@@ -132,9 +180,16 @@ class TextToSpeechFeature(
         }
     }
 
+    /** The line to speak for a logged event, or null when it should not be heard now. */
+    private fun logLine(record: SessionEventRecord): String? {
+        if (!canHear()) return null
+        val event = record.event
+        return if (event is SessionEvent.TextMessageReceived) format(event) else joinLeaveLine(record)
+    }
+
     /** The chat log's line for a join, leave or move, as plain text. */
     private fun joinLeaveLine(record: SessionEventRecord): String? {
-        if (!settings.value.ttsJoinLeave || !canHear()) return null
+        if (!settings.value.ttsJoinLeave) return null
         val line = formatter.line(record) ?: return null
         return NotificationSanitizer.sanitizeBody(line).takeIf { it.length <= TTS_THRESHOLD }
     }
@@ -143,7 +198,6 @@ class TextToSpeechFeature(
 
     /** HTML stripped, bare links shortened, sanitized, capped at 250 characters. */
     private fun format(event: SessionEvent.TextMessageReceived): String? {
-        if (!canHear()) return null
         val parsed = Jsoup.parseBodyFragment(event.message)
         if (settings.value.shortTtsMessages) {
             for (anchor in parsed.getElementsByTag("A")) {
@@ -166,6 +220,7 @@ class TextToSpeechFeature(
     companion object {
         private const val TAG = "TextToSpeech"
         const val TTS_THRESHOLD = 250
+        const val LINE_TIMEOUT_MS = 60_000L
     }
 
     private fun hostOf(link: String): String? =
