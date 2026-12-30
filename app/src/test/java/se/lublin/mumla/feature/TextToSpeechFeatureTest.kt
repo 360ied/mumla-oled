@@ -35,6 +35,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowTextToSpeech
+import se.lublin.humla.client.ClientError
 import se.lublin.humla.client.ClientState
 import se.lublin.humla.client.emptyConnectTarget
 import se.lublin.humla.state.SessionEvent
@@ -82,7 +83,7 @@ class TextToSpeechFeatureTest {
         f.session.value = goldenState()
         f.state.value = ClientState.Connecting(emptyConnectTarget(), 0)
         f.events.emit(textRecord("hello"))
-        f.feature.speakStatus("Muted")
+        f.feature.speakMute("Muted")
         assertEquals(2, f.spoken().size)
         assertTrue(f.spoken()[0].contains("hello"))
     }
@@ -171,12 +172,23 @@ class TextToSpeechFeatureTest {
         assertEquals(listOf("Bob connected."), f.handed())
     }
 
-    @Test fun theLatestStatusSkipsTheLine() = runFeature { scope ->
+    @Test fun theLatestMuteSkipsTheLine() = runFeature { scope ->
         val f = connectedWithBacklog(scope)
-        f.feature.speakStatus("Muted")
-        f.feature.speakStatus("Unmuted")
+        f.feature.speakMute("Muted")
+        f.feature.speakMute("Unmuted")
         assertEquals(
             listOf("Bob connected.", "Unmuted", "Carol connected.", "Dave connected."),
+            f.spoken(),
+        )
+    }
+
+    @Test fun muteDoesNotReplaceAWaitingConnectionLine() = runFeature { scope ->
+        val f = connectedWithBacklog(scope)
+        val target = emptyConnectTarget()
+        f.state.value = ClientState.Reconnecting(target, 0, 0L, ClientError.Connection("lost", null), null)
+        f.feature.speakMute("Muted")
+        assertEquals(
+            listOf("Bob connected.", "Disconnected: lost", "Muted", "Carol connected.", "Dave connected."),
             f.spoken(),
         )
     }
@@ -184,8 +196,7 @@ class TextToSpeechFeatureTest {
     @Test fun disconnectingDropsTheBacklog() = runFeature { scope ->
         val f = connectedWithBacklog(scope)
         f.session.value = emptySessionState()
-        f.feature.speakStatus("Disconnected")
-        assertEquals(listOf("Bob connected.", "Disconnected"), f.spoken())
+        assertEquals(listOf("Bob connected."), f.spoken())
     }
 
     @Test fun turningAnnouncementsOffDropsWaitingJoins() = runFeature { scope ->
@@ -200,7 +211,7 @@ class TextToSpeechFeatureTest {
     @Test fun aLostCallbackDoesNotSilenceLaterLines() = runFeature { scope ->
         val f = connectedWithBacklog(scope)
         // The looper never runs, so the engine never reports Bob's line done.
-        TestScope().testScheduler.advanceTimeBy(TextToSpeechFeature.LINE_TIMEOUT_MS + 1)
+        TestScope().testScheduler.advanceTimeBy(TextToSpeechFeature.lineTimeoutMs("Bob connected.") + 1)
         assertEquals(listOf("Bob connected.", "Carol connected."), f.handed())
     }
 

@@ -42,11 +42,11 @@ import se.lublin.mumla.util.NotificationSanitizer
 
 /**
  * Speaks received messages, connection announcements, optionally other users'
- * joins and leaves, and whatever else calls [speakStatus]. The engine starts at
- * the first connection attempt.
+ * joins and leaves, and mute changes. The engine starts at the first connection
+ * attempt.
  *
- * Messages, joins and leaves are a log: spoken in order. Status lines say what
- * is true now: the latest one is spoken next, ahead of the log.
+ * Messages, joins and leaves are a log: spoken in order. Connection and mute
+ * lines say what is true now: the latest of each is spoken next, ahead of the log.
  */
 class TextToSpeechFeature(
     private val context: Context,
@@ -62,7 +62,8 @@ class TextToSpeechFeature(
     /** The (enabled, engine) pair the engine was built for; null before the first attempt. */
     private var built: Pair<Boolean, String?>? = null
     private var wasReconnecting = false
-    private val status = Channel<String>(Channel.CONFLATED)
+    private val connection = Channel<String>(Channel.CONFLATED)
+    private val mute = Channel<String>(Channel.CONFLATED)
     private val pending = Channel<SessionEventRecord>(Channel.UNLIMITED)
     /** Completes when the engine finishes the current line. */
     private var spoken = CompletableDeferred<Unit>()
@@ -84,9 +85,10 @@ class TextToSpeechFeature(
         scope.launch { clientState.collect { onClientState(it) } }
         scope.launch {
             while (true) {
-                // select prefers its first clause, so status skips the line.
+                // select prefers earlier clauses, so connection and mute skip the line.
                 val line = select<String?> {
-                    status.onReceive { it }
+                    connection.onReceive { it }
+                    mute.onReceive { it }
                     pending.onReceive { logLine(it) }
                 }
                 if (line != null) say(line)
@@ -94,9 +96,9 @@ class TextToSpeechFeature(
         }
     }
 
-    /** Speaks [text] after the current line, replacing any status still waiting. */
-    fun speakStatus(text: String) {
-        status.trySend(text)
+    /** Speaks a mute change after the current line, replacing any still waiting. */
+    fun speakMute(text: String) {
+        mute.trySend(text)
     }
 
     /** Speaks one line and waits for the engine to finish it. */
@@ -123,7 +125,7 @@ class TextToSpeechFeature(
             return
         }
         // An engine that dies mid-line never calls back.
-        if (result == TextToSpeech.SUCCESS) withTimeoutOrNull(LINE_TIMEOUT_MS) { done.await() }
+        if (result == TextToSpeech.SUCCESS) withTimeoutOrNull(lineTimeoutMs(text)) { done.await() }
     }
 
     private fun onClientState(state: ClientState) {
@@ -132,17 +134,17 @@ class TextToSpeechFeature(
             is ClientState.Idle -> wasReconnecting = false
             is ClientState.Connecting -> Unit
             is ClientState.Connected -> {
-                if (wasReconnecting) speakStatus(ConnectionLines.reconnected(context))
+                if (wasReconnecting) connection.trySend(ConnectionLines.reconnected(context))
                 wasReconnecting = false
             }
             is ClientState.Reconnecting -> {
                 if (!wasReconnecting) {
-                    speakStatus(ConnectionLines.disconnected(context, state.lastError.displayMessage()))
+                    connection.trySend(ConnectionLines.disconnected(context, state.lastError.displayMessage()))
                 }
                 wasReconnecting = true
             }
             is ClientState.Failed -> {
-                state.error.displayMessage()?.let { speakStatus(ConnectionLines.disconnected(context, it)) }
+                state.error.displayMessage()?.let { connection.trySend(ConnectionLines.disconnected(context, it)) }
                 wasReconnecting = false
             }
         }
@@ -220,7 +222,9 @@ class TextToSpeechFeature(
     companion object {
         private const val TAG = "TextToSpeech"
         const val TTS_THRESHOLD = 250
-        const val LINE_TIMEOUT_MS = 60_000L
+
+        /** Longer than a line normally takes; if it is too short, the next line just queues in the engine. */
+        fun lineTimeoutMs(text: String): Long = 5_000L + 200L * text.length
     }
 
     private fun hostOf(link: String): String? =

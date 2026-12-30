@@ -197,7 +197,7 @@ class AppContainer(
             ConnectionNotification.ACTION_MEDIA_KEY_MUTE -> {
                 val muted = toggleSelfMute()
                 if (muted != null && settingsRepository.current.mediaKeyMuteTts) {
-                    tts.speakStatus(context.getString(if (muted) R.string.tts_muted else R.string.tts_unmuted))
+                    tts.speakMute(context.getString(if (muted) R.string.tts_muted else R.string.tts_unmuted))
                 }
             }
         }
