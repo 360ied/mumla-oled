@@ -77,7 +77,7 @@
   `../mumble` resolves inside `.worktrees/`.
 - **Skills**: Operational workflows live in `.agents/skills/`
   (`.claude/skills` symlink): `mumla-merge`, `mumla-release`,
-  `mumla-worktree-cleanup`, `mumla-sensitive-redact`.
+  `mumla-worktree-cleanup`, `mumla-sensitive-redact`, `mumla-emulator`.
 
 ## Workflow & Commands
 
@@ -121,6 +121,10 @@
   Not run by `check.sh` (about a minute per 1000 sessions); run after
   changes to call mode, SCO, routing, or voice streams. Prints unknown
   defects with their smallest repro on the simulated phone.
+- **Emulator**: `./scripts/emulator.py`
+  Not run by `check.sh`. Runs the app in an isolated Android emulator
+  next to a local Mumble server, from any terminal; it cannot reach a
+  phone. Follow the `mumla-emulator` skill.
 - **Regenerate nanopb**:
   `nix develop --command ./scripts/gen_nanopb.sh`
   Rebuilds `voice_codec/generated/MumbleUDP.pb.{c,h}` from

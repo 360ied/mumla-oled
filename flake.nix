@@ -17,6 +17,33 @@
       forAllSystems = nixpkgs.lib.genAttrs systems;
     in
     {
+      # Only scripts/emulator.py uses these. The emulator SDK is a few GB, so it
+      # stays out of the dev shell and never affects ANDROID_HOME. The script
+      # reads the API level from the system image in here.
+      packages.x86_64-linux =
+        let
+          pkgs = import nixpkgs {
+            system = "x86_64-linux";
+            config = {
+              allowUnfree = true;
+              android_sdk.accept_license = true;
+            };
+          };
+        in
+        {
+          emulator-sdk =
+            (pkgs.androidenv.composeAndroidPackages {
+              platformVersions = [ "35" ];
+              buildToolsVersions = [ ];
+              includeNDK = false;
+              includeEmulator = true;
+              includeSystemImages = true;
+              systemImageTypes = [ "google_apis" ];
+              abiVersions = [ "x86_64" ];
+            }).androidsdk;
+          murmur = pkgs.murmur;
+        };
+
       devShells = forAllSystems (
         system:
         let
