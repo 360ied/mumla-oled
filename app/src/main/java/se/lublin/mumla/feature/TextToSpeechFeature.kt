@@ -65,20 +65,11 @@ class TextToSpeechFeature(
     private val connection = Channel<String>(Channel.CONFLATED)
     private val mute = Channel<String>(Channel.CONFLATED)
     private val pending = Channel<SessionEventRecord>(Channel.UNLIMITED)
-    /** Completes when the engine finishes the current line. */
-    private var spoken = CompletableDeferred<Unit>()
 
     fun start(scope: CoroutineScope) {
         scope.launch {
             events.collect { record ->
-                when (record.event) {
-                    is SessionEvent.TextMessageReceived,
-                    is SessionEvent.UserJoinedServer,
-                    is SessionEvent.UserLeft,
-                    is SessionEvent.UserMoved,
-                    -> pending.trySend(record)
-                    else -> Unit
-                }
+                if (wanted(record.event)) pending.trySend(record)
             }
         }
         scope.launch { settings.collect { if (built != null) buildEngine() } }
@@ -106,7 +97,6 @@ class TextToSpeechFeature(
         val engine = tts ?: return
         val id = UUID.randomUUID().toString()
         val done = CompletableDeferred<Unit>()
-        spoken = done
         val result = try {
             // Called on a binder thread. A late callback for an older line is ignored.
             engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
@@ -124,12 +114,17 @@ class TextToSpeechFeature(
             Log.w(TAG, "TTS speak failed", e)
             return
         }
-        // An engine that dies mid-line never calls back.
-        if (result == TextToSpeech.SUCCESS) withTimeoutOrNull(lineTimeoutMs(text)) { done.await() }
+        if (result != TextToSpeech.SUCCESS) return
+        // An engine that dies or is shut down mid-line never calls back.
+        do {
+            withTimeoutOrNull(ENGINE_CHECK_MS) { done.await() }
+        } while (!done.isCompleted && engine.isSpeaking)
     }
 
     private fun onClientState(state: ClientState) {
         if (state !is ClientState.Idle && state !is ClientState.Failed && built == null) buildEngine()
+        // Lines from a lost connection are not spoken on the next one.
+        if (state !is ClientState.Connected) while (pending.tryReceive().isSuccess) Unit
         when (state) {
             is ClientState.Idle -> wasReconnecting = false
             is ClientState.Connecting -> Unit
@@ -162,7 +157,6 @@ class TextToSpeechFeature(
             Log.w(TAG, "TTS shutdown failed", e)
         }
         tts = null
-        spoken.complete(Unit) // A shut-down engine does not call back.
         if (!snap.useTts) return
         val engine = snap.ttsEngine
         val onInit = TextToSpeech.OnInitListener { status ->
@@ -182,16 +176,24 @@ class TextToSpeechFeature(
         }
     }
 
-    /** The line to speak for a logged event, or null when it should not be heard now. */
+    /** Whether [event] should be spoken; checked when it arrives and again when its turn comes. */
+    private fun wanted(event: SessionEvent): Boolean = when (event) {
+        is SessionEvent.TextMessageReceived -> canHear()
+        is SessionEvent.UserJoinedServer,
+        is SessionEvent.UserLeft,
+        is SessionEvent.UserMoved,
+        -> canHear() && settings.value.ttsJoinLeave
+        else -> false
+    }
+
     private fun logLine(record: SessionEventRecord): String? {
-        if (!canHear()) return null
+        if (!wanted(record.event)) return null
         val event = record.event
         return if (event is SessionEvent.TextMessageReceived) format(event) else joinLeaveLine(record)
     }
 
     /** The chat log's line for a join, leave or move, as plain text. */
     private fun joinLeaveLine(record: SessionEventRecord): String? {
-        if (!settings.value.ttsJoinLeave) return null
         val line = formatter.line(record) ?: return null
         return NotificationSanitizer.sanitizeBody(line).takeIf { it.length <= TTS_THRESHOLD }
     }
@@ -222,9 +224,7 @@ class TextToSpeechFeature(
     companion object {
         private const val TAG = "TextToSpeech"
         const val TTS_THRESHOLD = 250
-
-        /** Longer than a line normally takes; if it is too short, the next line just queues in the engine. */
-        fun lineTimeoutMs(text: String): Long = 5_000L + 200L * text.length
+        const val ENGINE_CHECK_MS = 1_000L
     }
 
     private fun hostOf(link: String): String? =

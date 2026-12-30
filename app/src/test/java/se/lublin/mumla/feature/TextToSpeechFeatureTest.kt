@@ -188,7 +188,7 @@ class TextToSpeechFeatureTest {
         f.state.value = ClientState.Reconnecting(target, 0, 0L, ClientError.Connection("lost", null), null)
         f.feature.speakMute("Muted")
         assertEquals(
-            listOf("Bob connected.", "Disconnected: lost", "Muted", "Carol connected.", "Dave connected."),
+            listOf("Bob connected.", "Disconnected: lost", "Muted"),
             f.spoken(),
         )
     }
@@ -210,14 +210,38 @@ class TextToSpeechFeatureTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun aLostCallbackDoesNotSilenceLaterLines() = runFeature { scope ->
         val f = connectedWithBacklog(scope)
-        // The looper never runs, so the engine never reports Bob's line done.
-        TestScope().testScheduler.advanceTimeBy(TextToSpeechFeature.lineTimeoutMs("Bob connected.") + 1)
+        // The looper never runs, so the engine never reports Bob's line done;
+        // the unbound test engine says it is not speaking.
+        TestScope().testScheduler.advanceTimeBy(TextToSpeechFeature.ENGINE_CHECK_MS + 1)
         assertEquals(listOf("Bob connected.", "Carol connected."), f.handed())
     }
 
+    @Test fun aQuickReconnectDoesNotReviveTheBacklog() = runFeature { scope ->
+        val f = connectedWithBacklog(scope)
+        f.session.value = emptySessionState()
+        f.state.value = ClientState.Reconnecting(
+            emptyConnectTarget(), 0, 0L, ClientError.Connection("lost", null), null,
+        )
+        f.session.value = goldenState()
+        assertEquals(listOf("Bob connected.", "Disconnected: lost"), f.spoken())
+    }
+
+    @Test fun messagesMissedWhileDeafenedStayUnspoken() = runFeature { scope ->
+        val f = connectedWithBacklog(scope)
+        val server = goldenState().server
+        val self = server.users.getValue(1).copy(selfDeafened = true)
+        f.session.value = goldenState().copy(server = server.copy(users = server.users.putting(1, self)))
+        f.events.emit(textRecord("hello"))
+        f.session.value = goldenState()
+        assertEquals(listOf("Bob connected.", "Carol connected.", "Dave connected."), f.spoken())
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test fun anEngineChangeMovesOnToTheNextLine() = runFeature { scope ->
         val f = connectedWithBacklog(scope)
         f.settings.value = testSnapshot(ttsJoinLeave = true, ttsEngine = "other")
+        TestScope().testScheduler.advanceTimeBy(TextToSpeechFeature.ENGINE_CHECK_MS + 1)
+        assertEquals(listOf("Carol connected."), f.handed())
         assertEquals(listOf("Carol connected.", "Dave connected."), f.spoken())
     }
 
