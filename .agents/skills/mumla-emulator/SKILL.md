@@ -71,8 +71,8 @@ users[1].close()
 
 ## Maintenance
 
-- The Android version is set in `flake.nix` (`emulator-sdk`). Each version gets its
-  own virtual device.
+- The Android version is set in `flake.nix` (`emulator-sdk`). Each version gets
+  its own virtual device.
 - Everything is in `.emulator/` of the root repository, including the server's log
   (`murmur.log`). To free the space, stop the emulator, delete that directory,
   and run `nix-collect-garbage`.
